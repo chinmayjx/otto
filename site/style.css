@@ -62,8 +62,25 @@ main > section:first-child { border-top: 0; }
 .features { display: grid; gap: 48px; }
 .features article { display: grid; gap: 6px; }
 .features .phone { width: min(260px, 70vw); margin-bottom: 18px; }
-.features h2, .split h2, .how h2, .principles h2, .more h2, .status h2 { margin: 0 0 8px; font-size: 24px; }
-.features p, .split p, .lede, .more li, .principles li, .status p { color: var(--quiet); }
+.why h2, .section-head h2, .day h2, .split h2, .how h2, .status h2 { margin: 0 0 8px; font-size: clamp(26px, 5vw, 32px); }
+.features h3 { margin: 0 0 4px; font: 500 21px var(--serif); }
+.features p, .split p, .lede, .status p { color: var(--quiet); }
+.split p + p { margin-top: 14px; }
+.section-head { grid-column: 1 / -1; }
+
+.prose { max-width: 36em; margin-top: 12px; display: grid; gap: 16px; font: 18px/1.7 var(--serif); color: var(--ink); }
+.prose .sign { font-style: italic; color: var(--quiet); }
+
+.scenes { list-style: none; padding: 0; margin: 24px 0 0; display: grid; gap: 14px; max-width: none; }
+.scenes li { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 18px 20px; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; }
+.scenes .when { font: 14px var(--mono); color: var(--accent); padding-top: 3px; }
+.scenes p { color: var(--ink); }
+
+/* The voice card stands in for a call screen until there is a recording. */
+.phone.voice { display: grid; place-items: center; background: radial-gradient(120% 80% at 50% 30%, #1d2b22, #05090a); }
+.voice-card { display: grid; justify-items: center; gap: 18px; padding: 28px; text-align: center; font: italic 17px/1.5 var(--serif); color: #e7ebe6; }
+.voice-card .reply { font: 14px/1.5 var(--sans); color: #a2aea8; }
+.pulse { width: 74px; height: 74px; border-radius: 50%; background: #d9df9e; box-shadow: 0 0 0 14px rgb(217 223 158 / 0.14), 0 0 0 30px rgb(217 223 158 / 0.06); }
 
 .split { display: grid; gap: 48px; }
 pre { margin: 20px 0 0; padding: 18px 20px; background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; overflow-x: auto; font: 13.5px/1.7 var(--mono); }
@@ -93,5 +110,6 @@ footer { padding: 32px 22px 48px; border-top: 1px solid var(--rule); font-size: 
   main > section { padding: 96px 0; }
   .hero { grid-template-columns: 1.2fr 1fr; }
   .features { grid-template-columns: 1fr 1fr; column-gap: 64px; row-gap: 80px; }
+  .scenes { grid-template-columns: 1fr 1fr; }
   .split { grid-template-columns: 1fr 1fr; column-gap: 64px; }
 }

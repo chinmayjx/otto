@@ -3,11 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Otto: your phone and a Linux box, wired together for coding agents</title>
-    <meta name="description" content="Otto gives the coding agents on your Linux box what a phone otherwise lacks: a second screen, a browser they drive, control of the phone, and a hub for what they make." />
+    <title>Otto: you don't need a laptop anymore</title>
+    <meta name="description" content="Coding with agents is mostly chatting, and chatting works from a phone. Otto gives the agents on your Linux box your phone, its browser, a desktop and a voice you can call." />
     <meta name="color-scheme" content="dark light" />
     <meta property="og:title" content="Otto" />
-    <meta property="og:description" content="Your phone and a Linux box, wired together for any coding agent." />
+    <meta property="og:description" content="You don't need a laptop anymore. Your phone and a Linux box, wired together for coding agents." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,500;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet" />
@@ -25,69 +25,90 @@
     <main>
       <section class="hero">
         <div class="hero-text">
-          <p class="eyebrow">Open source · early</p>
-          <h1>Your agent gets a phone.</h1>
-          <p class="sub">Otto wires your phone and a Linux box together for any coding agent. The agent keeps its real shell and files on the box, and gets what a phone otherwise lacks: a second screen, a browser it drives, control of the phone, and a place for what it makes.</p>
-          <p class="aside">Doc Ock had four arms. Your agent gets a phone, a browser and a desktop.</p>
+          <p class="eyebrow">Open source · early · Android</p>
+          <h1>You don’t need a laptop anymore.</h1>
+          <p class="sub">Working with coding agents is mostly chatting, and you can chat from a phone. What a phone lacks is the screen: the agent’s browser, its desktop, the things it made. Otto adds those, for Claude Code, Codex and the agents to come.</p>
           <div class="actions">
             <a class="button primary" href="https://github.com/chinmayjx/otto">View on GitHub</a>
-            <a class="button" href="#how">How it works</a>
+            <a class="button" href="#why">Why I built it</a>
           </div>
         </div>
         <figure class="phone hero-phone">
-          <img src="media/browser.jpg" alt="The phone's browser, opened on a Wikipedia page by the agent" />
+          <img src="media/second-screen.jpg" alt="The second screen’s sections: artifacts, browser, files, clipboard, schedules, desktop and terminal" />
         </figure>
       </section>
 
-      <section class="features" aria-label="What Otto adds">
+      <section class="why" id="why">
+        <h2>Why I built it</h2>
+        <div class="prose">
+          <p>I’m a tech lead. A few weeks ago I noticed that almost everything I did on my laptop was talking to agents: discussing a change, writing it up, setting agents off to build it, reviewing what came back. None of that needs a keyboard and a big screen. It needs the agent to be able to show me things.</p>
+          <p>So I wired my phone to a Linux box in the cloud. The agents live there, with a real shell and files, and keep going when I put the phone down. I barely open my laptop now. I work between sets at the gym, on a walk by voice, and sometimes from a Kindle.</p>
+          <p class="sign">Chinmay</p>
+        </div>
+      </section>
+
+      <section class="features" aria-labelledby="adds-title">
+        <header class="section-head">
+          <h2 id="adds-title">What a phone was missing</h2>
+          <p class="lede">An agent on a box can write code, but it can’t show you anything. Otto gives it four ways to.</p>
+        </header>
         <article>
-          <figure class="phone"><img src="media/second-screen.jpg" alt="The second screen over a chat: the box's files, terminal and desktop, and the agent's artifacts" loading="lazy" /></figure>
-          <h2>A second screen</h2>
-          <p>An overlay on your phone, one tap on an edge handle away, over whatever chat you're in. The box's files, terminal and desktop, and everything the agent made.</p>
+          <figure class="phone"><img src="media/desktop.jpg" alt="The box’s desktop, seen from the phone" loading="lazy" /></figure>
+          <h3>See the box</h3>
+          <p>A second screen, one tap on an edge handle away, over whatever chat you’re in. The box’s files, terminal and desktop, your clipboard, your schedules.</p>
         </article>
         <article>
-          <figure class="phone"><img src="media/browser.jpg" alt="The phone's browser, opened and driven by the agent" loading="lazy" /></figure>
-          <h2>A browser it drives</h2>
-          <p>A real browser on your phone, signed in to your accounts. The agent reads pages, clicks and types; you watch, and take over for a login or a captcha.</p>
+          <figure class="phone"><img src="media/browser.jpg" alt="The phone’s browser, opened on a Wikipedia page by the agent" loading="lazy" /></figure>
+          <h3>A browser it drives</h3>
+          <p>A real browser on your phone, signed in to your accounts. The agent reads pages, clicks and types while you watch, and you take over for a login or a captcha.</p>
         </article>
         <article>
-          <figure class="phone"><img src="media/artifact.jpg" alt="A report the agent published, opened over the chat" loading="lazy" /></figure>
-          <h2>A hub for what it makes</h2>
-          <p>Reports, decks and pages the agent publishes open over your chat in one tap, with previews and real downloads. The hub stays up while the box sleeps.</p>
+          <figure class="phone"><img src="media/artifact.jpg" alt="A report the agent published" loading="lazy" /></figure>
+          <h3>Things it made</h3>
+          <p>Reports, decks and pages the agent publishes open over your chat in one tap, with versions, previews and real downloads. Share one publicly when you choose to.</p>
         </article>
         <article>
-          <figure class="phone"><img src="media/desktop.jpg" alt="The box's desktop, seen from the phone" loading="lazy" /></figure>
-          <h2>The phone itself</h2>
-          <p>Screenshots, the UI tree, taps and typing, installing the app it just built and reading its logs. And the box's own desktop when it needs one.</p>
+          <figure class="phone voice"><div class="voice-card" aria-hidden="true"><span class="pulse"></span><p>“Ask the website session to retake the screenshots.”</p><p class="reply">Sent. It’ll tell you when the preview is up.</p></div></figure>
+          <h3>A voice you can call</h3>
+          <p>Call your assistant from the Otto app and talk a task through. It can message your running sessions, start new ones and tell you when they’re done.</p>
         </article>
+      </section>
+
+      <section class="day" aria-labelledby="day-title">
+        <h2 id="day-title">A day with Otto</h2>
+        <ol class="scenes">
+          <li><span class="when">7:00</span><p>A schedule you set last week runs the nightly checks and sends one notification: two tests broke, here’s why.</p></li>
+          <li><span class="when">9:30</span><p>On a walk, you call your assistant and talk through the fix. It hands the plan to a coding session.</p></li>
+          <li><span class="when">13:00</span><p>Between sets, the session’s report opens over your chat. You read it, leave a note, and say go.</p></li>
+          <li><span class="when">16:00</span><p>The agent builds the Android app, installs it on your phone, taps through it and reads the logs.</p></li>
+        </ol>
       </section>
 
       <section class="split">
         <div>
-          <h2>Keep the chat you already use</h2>
-          <p>You talk to the agent through its own frontend: Claude's remote sessions, the ChatGPT app for Codex, Happy, a terminal. Otto never sits between you and the agent, and never holds your provider's credentials. Links the agent writes are plain https on your tailnet: they open in any browser, and the Otto app only opens them more nicely.</p>
+          <h2>Bring your own agent</h2>
+          <p>Use Claude Code or Codex with your own subscription, and talk to it through its own app: Claude’s remote sessions, the ChatGPT app, Happy, a terminal. Otto never sits between you and the agent, and never holds your provider’s credentials.</p>
+          <p>Everything stays on your <a href="https://tailscale.com">Tailscale</a> network. Links the agent writes are plain https, so they open in any browser.</p>
         </div>
         <div>
           <h2>One command</h2>
-          <p>Agents, people and scripts use the same <code>otto</code> CLI, plus a small MCP server that returns screenshots inline.</p>
+          <p>Agents, people and scripts all use the same <code>otto</code> CLI.</p>
 <pre><code><span class="c"># the phone's browser</span>
 otto browser open https://example.com
-otto browser snapshot
 otto browser click e12
 
 <span class="c"># the phone</span>
-otto phone screenshot
 otto phone install app-debug.apk
 
-<span class="c"># show you something</span>
+<span class="c"># tell you something</span>
 otto artifact publish report.html
-otto show https://…</code></pre>
+otto send otto_voice "The build is green."</code></pre>
         </div>
       </section>
 
       <section class="how" id="how">
         <h2>How it fits together</h2>
-        <p class="lede">Everything stays on your <a href="https://tailscale.com">Tailscale</a> network. The phone dials out to the box, and the box serves the phone's tools on localhost.</p>
+        <p class="lede">The agents run on a box you own. The phone dials out to it, so the phone listens on no ports, and the box serves the phone’s tools on localhost.</p>
         <svg class="diagram" viewBox="0 0 900 300" role="img" aria-label="The phone dials out over the tailnet to the box, where the relay, the otto CLI and the agent run; the box publishes to an always-on hub.">
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" /></marker>
@@ -148,30 +169,9 @@ otto show https://…</code></pre>
         </svg>
       </section>
 
-      <section class="principles">
-        <h2>What it holds to</h2>
-        <ol>
-          <li><strong>The agent runs on the box.</strong> Otto only adds what the box can't do: the phone, its browser, artifacts, a desktop.</li>
-          <li><strong>Any agent.</strong> Nothing in the core knows about one provider. What each agent needs lives in a small adapter.</li>
-          <li><strong>Tailscale only.</strong> No public URL in the core. Every service gets HTTPS on its tailnet name.</li>
-          <li><strong>Devices dial out.</strong> The phone opens the connections; it listens on no ports.</li>
-          <li><strong>Standard protocols.</strong> One tunnel, and inside it plain CDP and HTTP, never a home-made format.</li>
-        </ol>
-      </section>
-
-      <section class="more">
-        <h2>And around it</h2>
-        <ul>
-          <li><strong>Voice.</strong> Call your agent from the Otto app and talk it through a task.</li>
-          <li><strong>Bots.</strong> A long-running agent conversation you reach from Telegram.</li>
-          <li><strong>Schedules.</strong> A prompt run at a set time, as a fresh session on the box.</li>
-          <li><strong>Clips.</strong> Collect parts of the screen on your phone, add a note, hand them to the agent.</li>
-        </ul>
-      </section>
-
       <section class="status">
         <h2>Status</h2>
-        <p>Early. The pieces run every day on the author's own phone and box, and are moving into the repo one at a time. Setup is by hand for now; a one-command <code>otto setup</code> comes later. Follow along on <a href="https://github.com/chinmayjx/otto">GitHub</a>.</p>
+        <p>Early, and Android first. I use it every day, and the pieces are moving into the repo one at a time. Setup is by hand for now; a one-command <code>otto setup</code> comes later. Follow along on <a href="https://github.com/chinmayjx/otto">GitHub</a>.</p>
       </section>
     </main>
 
