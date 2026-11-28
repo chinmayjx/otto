@@ -206,6 +206,9 @@ class BrowserService : Service() {
         host?.release()
         for (t in tabs) t.web?.destroy()
         super.onDestroy()
+        // This process is the browser's alone: with it stopped (Otto turned off), it ends too, rather than sitting
+        // cached. Not if the browser has started again meanwhile.
+        main.postDelayed({ if (instance == null) android.os.Process.killProcess(android.os.Process.myPid()) }, 1000)
     }
 
     /**

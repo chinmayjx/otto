@@ -295,21 +295,20 @@ class OverlayService : Service(), Screen.Host {
         Tray(this, listOf(
             Tray.Item(R.drawable.ccm_lens, "Lens") { lens() },
             Tray.Item(R.drawable.ccm_wave, "Assistant") { VoiceService.start(this) },
-            Tray.Item(R.drawable.ccm_power, "Hide handle") { hideHandle() },
+            Tray.Item(R.drawable.ccm_power, "Turn off") { turnOff() },
         ), HANDLE) { morphPill(false) }.show(rightLp.y + (dp(HANDLE_H) - dp(Tray.SLAB_H)) / 2)
     }
 
     /**
-     * Hide handle, from the tray: the handle leaves the screen, for apps that won't run with another app's overlay
-     * over them (some banking apps). Only the handle: Otto stays on, with its link to the box, the browser, a call and
-     * the accessibility service. Tapping Otto's notification, or opening Otto, brings it back.
+     * Turn off, from the tray: Otto stops, as with the handle's switch off. The handle leaves the screen (for apps that
+     * won't run under another app's overlay, like some banking apps) and nothing of Otto keeps running: the link to
+     * the box, the browser and this service stop. Opening Otto and switching the handle on brings it back. (The
+     * accessibility service stays enabled, as only Settings can change that; with the handle off it does nothing.)
      */
-    private fun hideHandle() {
-        val h = right ?: return
-        hidden = true
-        if (h.isAttachedToWindow) wm.removeView(h)
-        Events.add(this, "handle hidden")
-        Notifications.refresh(this)
+    private fun turnOff() {
+        Events.add(this, "turned off from the tray")
+        prefs.edit().putBoolean("on", false).apply()
+        stopSelf()
     }
 
     /** The handle, back after Hide handle. */
@@ -420,6 +419,9 @@ class OverlayService : Service(), Screen.Host {
 
         /** The handle was on when last seen (and so should be again after a restart). */
         fun wanted(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", false)
+
+        /** The handle off, saved (for the next start), without a running service to stop. */
+        fun turnOffSaved(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("on", false).apply()
 
         /** A finger is on the handle: the screen may be about to come in (ScreenActivity stays up for it). */
         fun holding() = instance?.holding == true

@@ -385,19 +385,33 @@ class Commands(private val ctx: Context) {
             val target = clickable(n)
             if (!target.isEnabled || !n.isEnabled) return "$pkg isn't running (Force stop is greyed out)"
             target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            // the confirmation dialog, in its own window: OK on Pixel, "Force stop" again on Samsung
+            // The confirmation dialog, in a window of its own and of Settings (not some other app's text that
+            // happens to say OK): OK on Pixel, "Force stop" again on Samsung.
+            val settingsPkg = n.packageName
+            var confirmed = false
             deadline = System.currentTimeMillis() + 5000
-            while (System.currentTimeMillis() < deadline) {
+            while (!confirmed && System.currentTimeMillis() < deadline) {
                 Thread.sleep(250)
                 for (label in listOf("ok", "force stop")) {
-                    for (b in UiTree.find(s, UiTree.Selector(text = label))) {
-                        if (b.windowId == n.windowId || b.text?.toString()?.trim()?.equals(label, ignoreCase = true) != true) continue
-                        clickable(b).performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        return "force-stopped $pkg"
-                    }
+                    val b = UiTree.find(s, UiTree.Selector(text = label)).firstOrNull {
+                        it.windowId != n.windowId && it.packageName == settingsPkg && it.text?.toString()?.trim()?.equals(label, ignoreCase = true) == true
+                    } ?: continue
+                    clickable(b).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    confirmed = true
+                    break
                 }
             }
-            throw Exception("tapped Force stop but no confirmation dialog showed")
+            if (!confirmed) throw Exception("tapped Force stop but no confirmation dialog showed")
+            // Stopped: the page's Force stop greys out. Still enabled: the app is running (or came straight back).
+            deadline = System.currentTimeMillis() + 4000
+            while (System.currentTimeMillis() < deadline) {
+                Thread.sleep(300)
+                val again = UiTree.find(s, UiTree.Selector(text = "force stop")).firstOrNull {
+                    it.windowId == n.windowId && it.text?.toString()?.trim()?.equals("force stop", ignoreCase = true) == true
+                } ?: continue
+                if (!again.isEnabled || !clickable(again).isEnabled) return "force-stopped $pkg"
+            }
+            throw Exception("confirmed Force stop, but $pkg still shows as running (an enabled accessibility service or a foreground service can bring it straight back)")
         } finally {
             Thread.sleep(300)
             s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
