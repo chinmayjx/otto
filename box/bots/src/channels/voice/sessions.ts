@@ -10,7 +10,7 @@ export const SESSION_TOOLS = [
   {
     type: 'function', name: 'list_chats',
     description: "The user's chats (their Claude Code sessions on their computer), most recently active first: id, name "
-      + 'and title, folder, last active, busy/idle/not running, remote. Use it to find the chat the user names.',
+      + 'and title, folder, last active, busy/idle/not running, remote. Use it to find the chat the user names; if none clearly matches, hand the request to ask_otto instead of asking the user.',
     parameters: {
       type: 'object',
       properties: { all: { type: 'boolean', description: 'Include ones older than 3 days (default: running and recent only)' } },
@@ -28,7 +28,7 @@ export const SESSION_TOOLS = [
         text: { type: 'string', description: "The user's own words, as they said them, in the first person (\"I\", "
           + "\"my\"): no greeting, no \"the user wants…\", no summary. Leave out only the part that names the chat." },
       },
-      required: ['session', 'text'],
+      required: ['chat', 'text'],
     },
   },
 ];

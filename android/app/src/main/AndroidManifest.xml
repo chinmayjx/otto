@@ -125,6 +125,15 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="The browser the owner's agents on their own machine drive, kept connected while the screen is closed" />
         </service>
 
+        <!-- A page's file input asks another app for files through this (see Pickers), in the browser's process. -->
+        <activity
+            android:name=".FilePickActivity"
+            android:process=":browser"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:taskAffinity="io.github.otto.files" />
+
         <!-- The assistant: a voice call with Codex on the box, its orb over every app (see VoiceService). Started
              through VoiceActivity, which asks for the microphone and starts it from the foreground. -->
         <service

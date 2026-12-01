@@ -29,6 +29,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -564,6 +565,7 @@ class BrowserService : Service() {
         s.setSupportMultipleWindows(true)
         s.javaScriptCanOpenWindowsAutomatically = true
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        Pickers.install(web, ui) // dropdowns and date fields: WebView's own pickers can't open in a service
         web.webViewClient = object : WebViewClient() {
             // Entering a site shown the other way (mobile or desktop): switch, then load it afresh.
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
@@ -638,6 +640,9 @@ class BrowserService : Service() {
             override fun onCloseWindow(w: WebView) {
                 close(tab)
             }
+
+            override fun onShowFileChooser(v: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams) =
+                Pickers.files(this@BrowserService, callback, params)
         }
     }
 
