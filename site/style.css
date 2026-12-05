@@ -52,6 +52,7 @@ h2 { font-size: clamp(28px, 5.4vw, 40px); }
 .hero { display: grid; gap: 40px; padding-top: 28px !important; }
 .hero h1 { font-size: clamp(40px, 9.5vw, 66px); line-height: 1.02; letter-spacing: -0.035em; }
 .sub { margin-top: 22px; max-width: 33em; font-size: 18px; color: var(--quiet); }
+.who { margin-top: 14px; max-width: 33em; font-size: 15px; color: var(--ink); }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
 .button { padding: 11px 20px; border: 1px solid var(--rule); border-radius: 999px; color: var(--ink); font-weight: 500; font-size: 15px; }
 .button:hover { text-decoration: none; background: var(--panel); }
@@ -116,7 +117,7 @@ footer { padding: 28px 22px 48px; border-top: 1px solid var(--rule); font-size: 
   main > section { padding: 104px 0; }
   .hero { padding-top: 64px !important; gap: 56px; }
   .hero-text { text-align: center; }
-  .hero .sub { margin-left: auto; margin-right: auto; }
+  .hero .sub, .hero .who { margin-left: auto; margin-right: auto; }
   .hero .actions { justify-content: center; }
   .pair { grid-template-columns: 1fr 1fr; gap: 24px; }
   .pair figure { padding: 26px 40px 22px; }
