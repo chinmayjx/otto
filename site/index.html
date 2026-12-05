@@ -3,20 +3,21 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Otto: your phone, on steroids</title>
-    <meta name="description" content="Run and steer your AI agents from your phone, by voice or by tap. Everything they make lands in one hub, a tap away." />
+    <title>Otto: make AI agents work on your phone</title>
+    <meta name="description" content="On a phone, an AI agent is only a chat box. Otto sits beside Claude, ChatGPT or Gemini and gives their agents a browser, your screen, a voice and a place to show their work." />
     <meta name="color-scheme" content="dark light" />
     <meta property="og:title" content="Otto" />
-    <meta property="og:description" content="Your phone, on steroids: run and steer your AI agents from it, by voice or by tap." />
+    <meta property="og:description" content="Make AI agents work on your phone. Keep the app you use; Otto gives its agent hands." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,500;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <header class="bar">
-      <a class="mark" href="./">Otto</a>
+      <a class="mark" href="./"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
       <nav>
+        <a href="#adds">What it adds</a>
         <a href="#how">How it works</a>
         <a href="https://github.com/chinmayjx/otto">GitHub</a>
       </nav>
@@ -25,159 +26,301 @@
     <main>
       <section class="hero">
         <div class="hero-text">
-          <p class="eyebrow">Open source · early · Android</p>
-          <h1>Your phone, on steroids.</h1>
-          <p class="sub">Run and steer your AI agents from your phone. Message any of them, start new work and hear back, by tap or by voice. Let them drive your phone when they need to. Everything they make lands in one hub, a tap away.</p>
+          <h1>Make AI agents work on your phone.</h1>
+          <p class="sub">On a phone, an agent is only a chat box. Otto is a small handle on the edge of your screen. It sits beside Claude, ChatGPT or Gemini, the real apps, and gives their agents what a phone never did: a browser, your screen, a voice, and a place to show their work.</p>
           <div class="actions">
             <a class="button primary" href="https://github.com/chinmayjx/otto">View on GitHub</a>
-            <a class="button" href="#why">Why I built it</a>
+            <a class="button" href="#adds">See what it adds</a>
           </div>
+          <p class="fine">Open source · Android · early</p>
         </div>
-        <figure class="phone hero-phone">
-          <video src="media/second-screen.mp4" poster="media/second-screen.jpg" autoplay muted loop playsinline aria-label="Opening the second screen over a Claude chat, then switching to the browser, the desktop and the terminal"></video>
-        </figure>
-      </section>
 
-      <section class="why" id="why">
-        <h2>Why I built it</h2>
-        <div class="prose">
-          <p>I’m obsessed with doing everything from my phone. Not with reaching my computer from anywhere: with not needing it.</p>
-          <p>Working with AI agents is mostly talking to them: discussing a change, setting them off, reviewing what comes back. None of that needs a desk. So I stopped sitting at one. I work between sets at the gym, on walks by voice, and sometimes from a Kindle. Otto is everything my phone was missing to make that work.</p>
-          <p class="sign">Chinmay</p>
+        <div class="hero-demo">
+          <div class="app-tabs" role="tablist" aria-label="Chat app shown in the mock-up">
+            <button role="tab" data-app="claude" aria-selected="true">Claude</button>
+            <button role="tab" data-app="chatgpt" aria-selected="false">ChatGPT</button>
+            <button role="tab" data-app="gemini" aria-selected="false">Gemini</button>
+          </div>
+          <figure class="phone" id="hero-phone" data-app="claude" aria-label="Mock-up: the Otto handle on the edge of the screen, beside a chat app">
+            <div class="screen">
+              <div class="status"><span>9:41</span><span class="status-icons"></span></div>
+
+              <div class="app claude">
+                <div class="app-head"><span class="glyph"></span><b>Claude</b><i>Code · website</i></div>
+                <div class="thread">
+                  <p class="me">How did launch week go?</p>
+                  <p class="ai">2,140 sign-ups, about double a normal week. Most came from the Tuesday post.</p>
+                  <p class="me">Compare this quarter with last year and write it up.</p>
+                  <p class="ai">Done. Revenue is up 18%. Churn is the weak spot, mostly in the starter plan.</p>
+                  <a class="art-card"><span class="art-icon"></span><span><b>Q3 review</b><i>Report · v1</i></span><span class="art-open">Open</span></a>
+                </div>
+                <div class="composer">Reply to Claude</div>
+              </div>
+
+              <div class="app chatgpt">
+                <div class="app-head"><span class="glyph"></span><b>ChatGPT</b><i>Codex · website</i></div>
+                <div class="thread">
+                  <p class="me">How did launch week go?</p>
+                  <p class="ai">2,140 sign-ups, about double a normal week. Most came from the Tuesday post.</p>
+                  <p class="me">Compare this quarter with last year and write it up.</p>
+                  <p class="ai">Done. Revenue is up 18%. Churn is the weak spot, mostly in the starter plan.</p>
+                  <a class="art-card"><span class="art-icon"></span><span><b>Q3 review</b><i>Report · v1</i></span><span class="art-open">Open</span></a>
+                </div>
+                <div class="composer">Ask anything</div>
+              </div>
+
+              <div class="app gemini">
+                <div class="app-head"><span class="glyph"></span><b>Gemini</b><i>website</i></div>
+                <div class="thread">
+                  <p class="me">How did launch week go?</p>
+                  <p class="ai">2,140 sign-ups, about double a normal week. Most came from the Tuesday post.</p>
+                  <p class="me">Compare this quarter with last year and write it up.</p>
+                  <p class="ai">Done. Revenue is up 18%. Churn is the weak spot, mostly in the starter plan.</p>
+                  <a class="art-card"><span class="art-icon"></span><span><b>Q3 review</b><i>Report · v1</i></span><span class="art-open">Open</span></a>
+                </div>
+                <div class="composer">Ask Gemini</div>
+              </div>
+
+              <span class="handle"></span>
+              <span class="handle-note">Otto</span>
+            </div>
+          </figure>
+          <p class="caption">The app changes. The handle stays.</p>
         </div>
       </section>
 
-      <section class="features" aria-labelledby="adds-title">
-        <header class="section-head">
-          <h2 id="adds-title">What Otto adds</h2>
-          <p class="lede">A phone is a fine place to talk to agents. It’s a poor place to see what they’re doing, or to work with more than one. Otto fixes both.</p>
-        </header>
-        <article>
-          <figure class="phone"><img src="media/terminal.jpg" alt="The box’s terminal in the second screen, showing a git log" loading="lazy" /></figure>
-          <h3>Every agent, one phone</h3>
-          <p>See your agents’ sessions in one list and message any of them, running or not. Claude Code and Codex today. When you need the machine itself, its files, terminal and desktop are an edge-swipe away.</p>
-        </article>
-        <article>
-          <figure class="phone"><video src="media/browser.mp4" poster="media/browser.jpg" autoplay muted loop playsinline preload="metadata" aria-label="The agent opens Wikipedia in the phone’s browser, scrolls and follows a link"></video></figure>
-          <h3>Hands on your phone</h3>
-          <p>Agents can use your phone: its browser, signed in to your accounts, its taps and typing, the app they just built. You watch, and take over for a login or a captcha.</p>
-        </article>
-        <article>
-          <figure class="phone"><img src="media/artifact.jpg" alt="A report the agent published" loading="lazy" /></figure>
-          <h3>One hub for what they make</h3>
-          <p>Reports, decks, pages and builds from every agent land in one place, with versions and previews, and open over your chat in one tap. Share one publicly when you choose to.</p>
-        </article>
-        <article>
-          <figure class="phone voice"><div class="voice-card" aria-hidden="true"><span class="pulse"></span><p>“Tell the website chat to retake the screenshots.”</p><p class="reply">Sent. It’ll tell you when the preview is up.</p></div></figure>
-          <h3>Run it by voice</h3>
-          <p>Call Otto and talk. It sends your words to the right chat, starts new work, works your phone, and tells you when things are done: spoken if you’re on the call, a notification if not.</p>
-        </article>
-      </section>
-
-      <section class="day" aria-labelledby="day-title">
-        <h2 id="day-title">A day with Otto</h2>
-        <ol class="scenes">
-          <li><span class="when">7:00</span><p>A schedule you set last week runs the nightly checks and sends one notification: two tests broke, here’s why.</p></li>
-          <li><span class="when">9:30</span><p>On a walk, you call Otto and talk through the fix. It hands the plan to the right coding chat and starts a second one on the docs.</p></li>
-          <li><span class="when">13:00</span><p>Between sets, both reports are waiting in the hub. You read them, leave a note on one, and say go.</p></li>
-          <li><span class="when">16:00</span><p>An agent builds the Android app, installs it on your phone, taps through it and reads the logs.</p></li>
-        </ol>
-      </section>
-
-      <section class="split">
-        <div>
-          <h2>Bring your own agent</h2>
-          <p>Use Claude Code or Codex on your own subscription, and keep talking to them in their own apps. Otto never sits between you and an agent, and never holds your provider’s credentials.</p>
-          <p>Your phone and your machines talk over your own <a href="https://tailscale.com">Tailscale</a> network. Links the agents write are plain https, so they open in any browser.</p>
+      <section class="gap">
+        <h2>On a phone, an agent is only a chat box.</h2>
+        <p class="lede">At a desk, an agent has your browser, your screen and your files. On a phone it has a text field. So the work stops at the edge of the chat.</p>
+        <div class="gap-grid">
+          <article>
+            <p class="bubble">Saved the report to <code>~/reports/q3.html</code></p>
+            <h3>You can’t see what it made.</h3>
+            <p>The file is on a machine somewhere. Your phone gets a path.</p>
+          </article>
+          <article>
+            <p class="bubble">I need you to sign in before I can continue.</p>
+            <h3>It can’t reach a browser.</h3>
+            <p>Its browser has no screen, and none of your accounts.</p>
+          </article>
+          <article>
+            <p class="bubble">Build finished: <code>app-debug.apk</code></p>
+            <h3>It can’t touch your phone.</h3>
+            <p>The app it built for you isn’t on the device in your hand.</p>
+          </article>
         </div>
-        <div>
-          <h2>One command</h2>
-          <p>Agents, people and scripts all use the same <code>otto</code> CLI.</p>
-<pre><code><span class="c"># your agents</span>
-otto sessions list
-otto sessions send website "Retake the screenshots"
+      </section>
 
-<span class="c"># your phone</span>
-otto browser open https://example.com
-otto phone install app-debug.apk
-
-<span class="c"># tell you something</span>
+      <section class="approach">
+        <div class="approach-text">
+          <h2>Keep the app. Extend the agent.</h2>
+          <p>The usual fix is a wrapper: another chat app, standing in for Claude or ChatGPT, always a step behind the real one.</p>
+          <p>Otto doesn’t touch the chat. You keep the app its maker builds. Otto adds two things around it:</p>
+          <ul class="two">
+            <li><b>One command for the agent.</b> <code>otto</code> gives it a browser on your phone, the phone itself, a hub for its work and ways to reach you.</li>
+            <li><b>One handle for you.</b> A swipe from the edge of the screen, over whatever app you’re in, shows what the agent is doing and what it made.</li>
+          </ul>
+        </div>
+<pre class="cli"><code><span class="c"># what the agent can now do</span>
 otto artifact publish report.html
+otto browser open https://…
+otto browser click e12
+otto phone install app-debug.apk
+otto phone tap --text "Add expense"
+otto phone logcat --level E
 otto send otto_voice "The build is green."</code></pre>
-        </div>
+      </section>
+
+      <section class="adds" id="adds">
+        <h2>What it adds</h2>
+
+        <article class="row" id="artifact-row">
+          <div class="row-text">
+            <p class="kicker">Artifacts</p>
+            <h3>Its work opens over your chat.</h3>
+            <p>The agent publishes a report, a deck or a page, and leaves a link in the chat. Tap it, and it opens right there, over the app you’re in. Every version is kept in one hub, from every agent.</p>
+            <p class="try">Tap the card in the mock-up.</p>
+          </div>
+          <figure class="phone" id="artifact-phone" aria-label="Mock-up: an artifact opening over the chat">
+            <div class="screen">
+              <div class="status"><span>9:41</span><span class="status-icons"></span></div>
+              <div class="app claude shown">
+                <div class="app-head"><span class="glyph"></span><b>Claude</b><i>Code · website</i></div>
+                <div class="thread">
+                  <p class="me">How did launch week go?</p>
+                  <p class="ai">2,140 sign-ups, about double a normal week. Most came from the Tuesday post.</p>
+                  <p class="me">Compare this quarter with last year and write it up.</p>
+                  <p class="ai">Done. Revenue is up 18%. Churn is the weak spot, mostly in the starter plan.</p>
+                  <a class="art-card tappable" role="button" tabindex="0"><span class="art-icon"></span><span><b>Q3 review</b><i>Report · v1</i></span><span class="art-open">Open</span></a>
+                </div>
+                <div class="composer">Reply to Claude</div>
+              </div>
+              <div class="sheet">
+                <div class="sheet-bar"><b>Artifacts</b><span class="chev"></span><span class="grow"></span><i>Q3 review · v1</i><button class="sheet-close" aria-label="Close the artifact"></button></div>
+                <div class="report">
+                  <h4>Q3 review</h4>
+                  <div class="tiles"><span><b>₹4.2 cr</b><i>revenue</i></span><span><b>+18%</b><i>year on year</i></span><span class="bad"><b>3.1%</b><i>churn</i></span></div>
+                  <div class="bars" aria-hidden="true"><i style="--h:38%"></i><i style="--h:46%"></i><i style="--h:52%"></i><i style="--h:49%"></i><i style="--h:64%"></i><i style="--h:71%"></i><i style="--h:83%"></i></div>
+                  <h5>What changed</h5>
+                  <p class="lines"><i></i><i></i><i class="short"></i></p>
+                  <h5>By plan</h5>
+                  <ul class="plan"><li><span>Starter</span><b class="bad">−4%</b></li><li><span>Team</span><b>+22%</b></li><li><span>Business</span><b>+31%</b></li></ul>
+                  <p class="lines"><i></i><i class="short"></i></p>
+                </div>
+              </div>
+              <span class="handle"></span>
+            </div>
+          </figure>
+        </article>
+
+        <article class="row flip">
+          <div class="row-text">
+            <p class="kicker">Browser</p>
+            <h3>A browser on your phone that the agent drives.</h3>
+            <p>It’s a real browser, signed in to your accounts. The agent reads the page, clicks and types. You watch it work, and take over for a password or a captcha, then hand it back.</p>
+          </div>
+          <figure class="phone" aria-label="Mock-up: the agent filling a form in the phone’s browser">
+            <div class="screen">
+              <div class="status"><span>9:41</span><span class="status-icons"></span></div>
+              <div class="sheet full shown">
+                <div class="sheet-bar"><b>Browser</b><span class="chev"></span><span class="url">skyways.example/book</span><span class="tabs-n">3</span></div>
+                <div class="web">
+                  <h4>Bengaluru → Delhi</h4>
+                  <label>Passenger<span>Chinmay Jain</span></label>
+                  <label>Date<span>20 Dec, morning</span></label>
+                  <label class="active">Seat<span>14A, window<em class="caret"></em></span></label>
+                  <label class="todo">Payment<span></span></label>
+                  <p class="fare"><span>1 adult · Skyways SK 213</span><b>₹6,480</b></p>
+                  <span class="web-btn">Continue</span>
+                  <span class="cursor" aria-hidden="true"></span>
+                </div>
+                <div class="driving"><span class="dot"></span>Claude is driving<button>Take over</button></div>
+              </div>
+            </div>
+          </figure>
+        </article>
+
+        <article class="row">
+          <div class="row-text">
+            <p class="kicker">The phone</p>
+            <h3>It builds an app, and puts it in your hand.</h3>
+            <p>The agent can see your screen, tap, type and read the logs. So it installs the app it just built on your phone, tries it the way you would, and fixes what breaks, before you’ve opened it.</p>
+<pre class="cli small"><code>otto phone install app-debug.apk
+otto phone tap --text "Add expense"
+otto phone logcat --level E
+<span class="c">E  NullPointerException  AddExpense.kt:88</span></code></pre>
+          </div>
+          <figure class="phone" aria-label="Mock-up: the agent testing an app it installed on the phone">
+            <div class="screen light">
+              <div class="status"><span>9:41</span><span class="status-icons"></span></div>
+              <div class="built">
+                <div class="built-head"><b>Expenses</b><i>December</i></div>
+                <div class="built-total"><i>Spent</i><b>₹18,240</b></div>
+                <ul>
+                  <li><span>Groceries</span><b>₹2,310</b></li>
+                  <li><span>Gym</span><b>₹1,500</b></li>
+                  <li><span>Flights</span><b>₹6,480</b></li>
+                  <li><span>Books</span><b>₹940</b></li>
+                  <li><span>Coffee</span><b>₹1,120</b></li>
+                  <li><span>Rent share</span><b>₹5,890</b></li>
+                </ul>
+                <span class="fab">Add expense</span>
+                <span class="tap" aria-hidden="true"></span>
+              </div>
+              <div class="toast-top"><span class="dot"></span>Installed by your agent · build 12</div>
+            </div>
+          </figure>
+        </article>
+
+        <article class="row flip">
+          <div class="row-text">
+            <p class="kicker">Voice</p>
+            <h3>Call it, and talk.</h3>
+            <p>Otto’s voice floats over any app. Ask it to do something on your phone, to start a piece of work, or to pass a message to one of your running chats. It tells you when things are done: out loud on a call, as a notification otherwise.</p>
+          </div>
+          <figure class="phone" aria-label="Mock-up: a voice call with Otto over another app">
+            <div class="screen">
+              <div class="status"><span>9:41</span><span class="status-icons"></span></div>
+              <div class="app chatgpt shown dim">
+                <div class="app-head"><span class="glyph"></span><b>ChatGPT</b><i>Codex · api</i></div>
+                <div class="thread">
+                  <p class="me">Add rate limiting to the upload endpoint.</p>
+                  <p class="ai">Working on it. I’ll run the tests when the change is in.</p>
+                </div>
+                <div class="composer">Ask anything</div>
+              </div>
+              <div class="call">
+                <p class="said">“Tell the website chat to ship it, and open my flight booking.”</p>
+                <p class="heard">Sent. Opening your booking in the browser.</p>
+              </div>
+              <div class="pill"><span class="orb"></span>Speaking<span class="x"></span></div>
+              <span class="handle"></span>
+            </div>
+          </figure>
+        </article>
+
+        <article class="row">
+          <div class="row-text">
+            <p class="kicker">Telegram</p>
+            <h3>Or just text it.</h3>
+            <p>A Telegram bot is one long-running agent with everything above. Message it like a person. It works on your machine and answers in the chat, with files and artifact links.</p>
+          </div>
+          <figure class="phone" aria-label="Mock-up: a Telegram chat with the Otto bot">
+            <div class="screen">
+              <div class="status"><span>9:41</span><span class="status-icons"></span></div>
+              <div class="app telegram shown">
+                <div class="app-head"><span class="glyph"></span><b>Otto</b><i>bot</i></div>
+                <div class="thread">
+                  <p class="me">Did the nightly run pass?</p>
+                  <p class="ai">Two tests failed, both in sync. The retry change from yesterday caused it.</p>
+                  <a class="art-card"><span class="art-icon"></span><span><b>Nightly run</b><i>Report · v1</i></span><span class="art-open">Open</span></a>
+                  <p class="me">Fix it and tell me when it’s green.</p>
+                  <p class="ai">On it.</p>
+                </div>
+                <div class="composer">Message</div>
+              </div>
+            </div>
+          </figure>
+        </article>
+
+        <ul class="also">
+          <li><b>Schedules</b>A prompt that runs at a set time and tells you only what matters.</li>
+          <li><b>Clips</b>Circle part of your screen, add a note, hand it to the agent.</li>
+          <li><b>Files, terminal, desktop</b>The agent’s machine, behind the same handle.</li>
+          <li><b>Dictation</b>Speak a long reply instead of typing it.</li>
+        </ul>
       </section>
 
       <section class="how" id="how">
-        <h2>How it fits together</h2>
-        <p class="lede">The agents run on your machines. Your phone dials out to them, so it listens on no ports, and each machine serves the phone’s tools to its agents.</p>
-        <svg class="diagram" viewBox="0 0 900 300" role="img" aria-label="The phone dials out over the tailnet to the box, where the relay, the otto CLI and the agent run; the box publishes to an always-on hub.">
-          <defs>
-            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" /></marker>
-          </defs>
-          <g class="node">
-            <rect x="10" y="40" width="230" height="200" rx="14" />
-            <text class="title" x="34" y="78">Phone</text>
-            <text x="34" y="112">Otto app</text>
-            <text x="34" y="140">voice · second screen</text>
-            <text x="34" y="168">browser · device</text>
-            <text class="dim" x="34" y="212">your chat app beside it</text>
-          </g>
-          <g class="node accent">
-            <rect x="320" y="40" width="300" height="200" rx="14" />
-            <text class="title" x="344" y="78">Your machines</text>
-            <text x="344" y="112">agents: Claude Code, Codex</text>
-            <text x="344" y="140">files · terminal · desktop</text>
-            <text x="344" y="168">otto CLI · relay</text>
-            <text class="dim" x="344" y="212">a cloud box today; more next</text>
-          </g>
-          <g class="node">
-            <rect x="700" y="40" width="190" height="200" rx="14" />
-            <text class="title" x="724" y="78">Hub</text>
-            <text class="dim" x="724" y="100">always on</text>
-            <text x="724" y="140">artifact hub</text>
-            <text x="724" y="168">wakes your box</text>
-          </g>
-          <g class="edge">
-            <path d="M244 140H314" marker-end="url(#arrow)" />
-            <text class="dim" x="252" y="128">tailnet</text>
-            <path d="M624 140H694" marker-end="url(#arrow)" />
-          </g>
-        </svg>
-        <svg class="diagram tall" viewBox="0 0 360 640" role="img" aria-label="The phone dials out over the tailnet to the box, where the relay, the otto CLI and the agent run; the box publishes to an always-on hub.">
-          <g class="node">
-            <rect x="2" y="2" width="356" height="150" rx="14" />
-            <text class="title" x="24" y="38">Phone</text>
-            <text x="24" y="72">Otto app: voice · second screen</text>
-            <text x="24" y="98">browser · device</text>
-            <text class="dim" x="24" y="128">your chat app beside it</text>
-          </g>
-          <g class="edge"><path d="M180 156V214" marker-end="url(#arrow)" /><text class="dim" x="194" y="190">tailnet</text></g>
-          <g class="node accent">
-            <rect x="2" y="220" width="356" height="176" rx="14" />
-            <text class="title" x="24" y="256">Your machines</text>
-            <text x="24" y="290">agents: Claude Code, Codex</text>
-            <text x="24" y="316">files · terminal · desktop</text>
-            <text x="24" y="342">otto CLI · relay</text>
-            <text class="dim" x="24" y="372">a cloud box today; more next</text>
-          </g>
-          <g class="edge"><path d="M180 400V458" marker-end="url(#arrow)" /></g>
-          <g class="node">
-            <rect x="2" y="464" width="356" height="130" rx="14" />
-            <text class="title" x="24" y="500">Hub <tspan class="dim">always on</tspan></text>
-            <text x="24" y="534">artifact hub</text>
-            <text x="24" y="560">wakes your box</text>
-          </g>
-        </svg>
+        <h2>How it works</h2>
+        <ol class="steps">
+          <li><b>Your agent runs where it already runs.</b> Claude Code or Codex, on your own machine or a cloud box, on your own subscription. You talk to it in its own app.</li>
+          <li><b>Otto gives it one command.</b> A small adapter puts <code>otto</code> on the agent’s path and tells it what the command can do. Adapters for Claude Code and Codex are in the repo; anything that can run a command can use it.</li>
+          <li><b>The Otto app answers on your phone.</b> It dials out to your machine over your own Tailscale network. Nothing is exposed to the internet, and Otto never sees your provider’s login.</li>
+        </ol>
       </section>
 
-      <section class="status">
-        <h2>Status</h2>
-        <p>Early, and Android first. I use it every day. Today Otto works with one machine, a cloud box; steering agents across several machines from one phone is what comes next. Setup is by hand for now. Follow along on <a href="https://github.com/chinmayjx/otto">GitHub</a>.</p>
+      <section class="why">
+        <h2>Why I built it</h2>
+        <div class="prose">
+          <p>I’m obsessed with doing everything from my phone. Working with agents is mostly talking to them, and none of that needs a desk. But every time the agent had something to show me, or needed a browser, I was back at my laptop.</p>
+          <p>Otto is what my phone was missing. I now do most of my work from it: between sets at the gym, on walks by voice, sometimes from a Kindle.</p>
+          <p class="sign"><a href="https://chinmayjain.me">Chinmay Jain</a></p>
+        </div>
+      </section>
+
+      <section class="end">
+        <h2>It’s early, and it’s open.</h2>
+        <p>I use Otto every day on my own phone. Setup is by hand for now, and a demo video is on the way.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/chinmayjx/otto">Follow on GitHub</a>
+        </div>
       </section>
     </main>
 
     <footer>
-      <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
+      <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed · The app screens on this page are mock-ups. Claude, ChatGPT and Gemini are trademarks of their owners; Otto isn’t affiliated with them.</p>
     </footer>
+    <script src="site.js" defer></script>
   </body>
 </html>
