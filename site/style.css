@@ -227,10 +227,24 @@ h2 { font-size: clamp(28px, 5.4vw, 40px); }
 .also li { display: grid; gap: 4px; font-size: 15px; }
 
 /* How, why, end */
-.steps { margin-top: 32px; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 24px; }
-.steps li { counter-increment: step; display: grid; gap: 6px; align-content: start; padding-top: 16px; border-top: 1px solid var(--rule); }
-.steps li::before { content: counter(step); font: 500 13px var(--mono); color: var(--accent); }
+.how { display: grid; gap: 40px; justify-items: center; }
+.how-text { justify-self: stretch; }
+.steps { margin-top: 28px; padding: 0; list-style: none; display: grid; gap: 16px; }
+.steps li { padding-left: 16px; border-left: 3px solid var(--accent); }
 .steps b { font-size: 17px; }
+
+/* The architecture, drawn: devices, the hub, the phone. */
+.arch { --dev: #7ee0f0; --hub: #ab9cf2; --phone: #f29cd8; --glow: url(#glow); display: block; width: 100%; max-width: 420px; height: auto; font-family: var(--sans); }
+@media (prefers-color-scheme: light) { .arch { --dev: #0f8fa6; --hub: #5f49d1; --phone: #c2408f; --glow: none; } }
+.arch .ic { fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; filter: var(--glow); }
+.arch .dev { stroke: var(--dev); } .arch .hubc { stroke: var(--hub); } .arch .ph { stroke: var(--phone); }
+.arch .fill-hub { fill: var(--hub); }
+.arch .panel { fill: var(--panel); }
+.arch .t { fill: var(--ink); font-size: 13px; font-weight: 600; } .arch .c { fill: var(--ink); font-size: 11px; } .arch .d { fill: var(--quiet); font-size: 10px; }
+.arch .tag { fill: none; stroke: var(--rule); } .arch .mid { text-anchor: middle; }
+.arch .wire { fill: none; stroke-width: 1.4; opacity: 0.35; }
+.arch .flow { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 1 11; animation: flow 1.4s linear infinite; filter: var(--glow); }
+@keyframes flow { to { stroke-dashoffset: -12; } }
 .prose { max-width: 34em; margin-top: 20px; display: grid; gap: 16px; font-size: 19px; line-height: 1.6; }
 .sign { font-size: 15px; }
 .end { text-align: center; }
@@ -248,10 +262,10 @@ footer { padding: 28px 22px 48px; border-top: 1px solid var(--rule); font-size: 
   .row { grid-template-columns: 1fr 1fr; gap: 64px; padding: 88px 0; align-items: center; }
   .row.flip .row-text { order: 2; }
   .also { grid-template-columns: repeat(4, 1fr); gap: 32px; }
-  .steps { grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  .how { grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tappable, .tap, .orb, .caret { animation: none; }
+  .tappable, .tap, .orb, .caret, .arch .flow { animation: none; }
   .app, .sheet { transition: none; }
 }
