@@ -1,17 +1,19 @@
 # Otto
 
-Your phone and a Linux box, wired together for any coding agent.
+Make AI agents work on your phone. **[chinmayjain.me/otto](https://chinmayjain.me/otto/)**
 
-Doc Ock had four arms. Your agent gets a phone, a browser and a desktop.
+On a phone, an AI agent is only a chat box. At a desk it has your browser, your screen and your files; on a phone it has a text field, so the work stops at the edge of the chat.
 
-Coding agents (Claude Code, Codex, …) run their sessions on a box you own, with its real shell and files. You talk to them from your phone through whatever frontend you like: Claude's remote sessions, the ChatGPT app, Happy, a terminal. Otto gives the agents, and you, what a phone otherwise lacks:
+Otto doesn't replace the chat. You keep the app you already use (Claude, the ChatGPT app for Codex, a terminal), and the agent keeps running on a machine you own. Otto adds one command for the agent, `otto`, and one handle on the edge of your phone's screen for you:
 
-- **a second screen**: an overlay on your phone, one tap on an edge handle away, with the box's files, terminal and desktop, and the agent's artifacts;
-- **a browser the agent drives**, on your phone, signed in to your accounts, where you can watch and take over;
-- **control of the phone itself**: screenshots, taps, typing, installing the app it just built, reading the logs;
-- **an artifact hub**: reports, decks and pages an agent publishes, opened over your chat with one tap.
+- **artifacts**: reports, decks and pages the agent publishes open over your chat with one tap, every version kept in one hub;
+- **a browser the agent drives**, on your phone, signed in to your accounts, where you watch and take over for a login;
+- **the phone itself**: the agent sees the screen, taps and types, installs the app it just built and reads its logs;
+- **a voice**: call Otto, talk a task through, and have it message your running sessions or work your phone;
+- **bots, schedules and clips**: a long-running agent in Telegram, prompts that run at a set time, and parts of your screen handed to the agent with a note;
+- **the machine behind it**: its files, terminal and desktop, behind the same handle.
 
-Everything stays on your [Tailscale](https://tailscale.com) network. Otto never sits between you and the agent.
+Everything stays on your [Tailscale](https://tailscale.com) network. Otto never sits between you and the agent, and never holds your provider's credentials.
 
 > Status: early. The pieces run daily on the author's setup and are being moved into this repo one at a time; see [docs/architecture.md](docs/architecture.md) for the design and the order of work.
 
