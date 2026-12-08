@@ -44,6 +44,8 @@ export interface DeviceConfig {
   desktopPasswordFile: string | null;
   /** The Mac user the device logs in to Screen Sharing as (with password_file), when set. */
   desktopUser: string | null;
+  /** The one display passed on, out of a VNC desktop of several ([device.desktop] display = "1080x2160"), when set. */
+  desktopDisplay: { w: number; h: number } | null;
   /** otto-bots' port on this machine, when the relay reaches it through this link. */
   botsPort: number | null;
 }
@@ -82,6 +84,15 @@ export function loadConfig(file = configPath()): DeviceConfig {
     desktopVnc: d.desktop?.vnc ?? null,
     desktopPasswordFile: d.desktop?.password_file ?? null,
     desktopUser: d.desktop?.user ?? null,
+    desktopDisplay: size(d.desktop?.display),
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
   };
+}
+
+/** "1080x2160" as a size; null when not set. */
+function size(s: string | undefined): { w: number; h: number } | null {
+  if (!s) return null;
+  const m = /^(\d+)x(\d+)$/.exec(s.trim());
+  if (!m) throw new Error(`[device.desktop] display should be like "1080x2160", not ${JSON.stringify(s)}`);
+  return { w: Number(m[1]), h: Number(m[2]) };
 }

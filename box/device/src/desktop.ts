@@ -6,6 +6,7 @@
 //   vnc = "127.0.0.1:5901"
 //   user = "<login>"                                  (macOS: log in as this user, Apple's way)
 //   password_file = "~/.config/otto/desktop-password" (only for a server that asks for one)
+//   display = "1080x2160"                            (macOS: only Otto's virtual display; vnc-crop.ts)
 //
 // linux-virtual (install/desktop/linux-virtual.sh): TigerVNC's own display with an XFCE session, no password (it
 // listens on loopback only). macOS: Screen Sharing's server, 127.0.0.1:5900. With a user, the device logs in as that
@@ -20,8 +21,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WebSocket } from 'ws';
 import { expand } from './config.js';
+import { Cropper } from './vnc-crop.js';
 
-export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string | null, user: string | null, log = console.log) {
+export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string | null, user: string | null,
+                              display: { w: number; h: number } | null, log = console.log) {
   const at = vnc.lastIndexOf(':');
   const [host, port] = at >= 0 ? [vnc.slice(0, at) || '127.0.0.1', Number(vnc.slice(at + 1))] : ['127.0.0.1', Number(vnc)];
   const up = net.connect(port, host);
@@ -40,10 +43,15 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
     ws.on('message', (d: Buffer) => up.write(d));
   };
 
-  if (!passwordFile) return bridge();
-  let password: string;
-  try { password = fs.readFileSync(expand(passwordFile), 'utf8').replace(/\r?\n$/, ''); } catch (e: any) { return fail(`no VNC password: ${e.message}`); }
-  // Both handshakes, then the bytes as they come. Until then, each side's bytes are read here.
+  if (!passwordFile && !display) return bridge();
+  let password: string | null = null;
+  if (passwordFile) {
+    try { password = fs.readFileSync(expand(passwordFile), 'utf8').replace(/\r?\n$/, ''); } catch (e: any) { return fail(`no VNC password: ${e.message}`); }
+  }
+  let closed = false;
+  ws.on('close', () => { closed = true; });
+  up.on('close', () => { closed = true; });
+  // Both handshakes, then the bytes as they come (or, cropping, every message read here).
   const fromUp = new Reader(), fromWs = new Reader();
   const onUp = (d: Buffer) => fromUp.push(d), onWs = (d: Buffer) => fromWs.push(d);
   up.on('data', onUp);
@@ -57,6 +65,14 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
     up.write(await fromWs.take(1));
     const head = await fromUp.take(24);
     const name = await fromUp.take(head.readUInt32BE(20));
+    if (display) {
+      const crop = new Cropper(display, up, ws, log);
+      ws.send(crop.serverInit(head, name), { binary: true });
+      // As below: Screen Sharing's first frame is black.
+      for (const ms of [1200, 3500]) setTimeout(() => { if (!up.destroyed) up.write(crop.request(false)); }, ms).unref();
+      await Promise.all([crop.fromApp(fromWs), crop.fromServer(fromUp)]);
+      return;
+    }
     ws.send(Buffer.concat([head, name]), { binary: true });
     up.off('data', onUp);
     ws.off('message', onWs);
@@ -69,17 +85,23 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
     full.writeUInt16BE(w, 6);
     full.writeUInt16BE(h, 8);
     for (const ms of [1200, 3500]) setTimeout(() => { if (!up.destroyed) up.write(full); }, ms).unref();
-  })().catch((e: Error) => fail(e.message));
+  })().catch((e: Error) => { if (!closed) fail(e.message); });
 }
 
-/** RFB 3.8 with the server, as a client: Apple's authentication as a user, or VNC authentication. */
-async function loginUpstream(up: net.Socket, r: Reader, password: string, user: string | null) {
+/** RFB 3.8 with the server, as a client: Apple's authentication as a user, VNC authentication, or none. */
+async function loginUpstream(up: net.Socket, r: Reader, password: string | null, user: string | null) {
   const version = (await r.take(12)).toString('latin1');
   if (!version.startsWith('RFB ')) throw new Error(`not a VNC server (${JSON.stringify(version)})`);
   up.write('RFB 003.008\n');
   const n = (await r.take(1))[0];
   if (n === 0) throw new Error(`the VNC server refused: ${await reason(r)}`);
   const types = [...await r.take(n)];
+  if (password === null) {
+    if (!types.includes(1)) throw new Error(`the VNC server wants a login (its types: ${types.join(', ')}); set [device.desktop] password_file`);
+    up.write(Buffer.from([1]));
+    if ((await r.take(4)).readUInt32BE(0) !== 0) throw new Error(`the VNC server refused: ${await reason(r)}`);
+    return;
+  }
   if (user) {
     if (!types.includes(30)) throw new Error(`the VNC server offers no Mac user login (its types: ${types.join(', ')})`);
     up.write(Buffer.from([30]));
@@ -161,6 +183,7 @@ class Reader {
   end() { this.ended = true; this.check(); }
 
   take(n: number): Promise<Buffer> {
+    if (n === 0) return Promise.resolve(Buffer.alloc(0));
     return new Promise((resolve, reject) => { this.wait = { n, resolve, reject }; this.check(); });
   }
 
@@ -171,14 +194,19 @@ class Reader {
     const w = this.wait;
     if (!w) return;
     if (this.len >= w.n) {
-      const all = Buffer.concat(this.bufs);
-      this.bufs = all.length > w.n ? [all.subarray(w.n)] : [];
-      this.len = all.length - w.n;
+      // Only what's asked for is joined: the rest may be megabytes of pixels still to read.
+      const parts: Buffer[] = [];
+      for (let need = w.n; need > 0;) {
+        const b = this.bufs[0];
+        if (b.length <= need) { parts.push(b); this.bufs.shift(); need -= b.length; }
+        else { parts.push(b.subarray(0, need)); this.bufs[0] = b.subarray(need); need = 0; }
+      }
+      this.len -= w.n;
       this.wait = null;
-      w.resolve(all.subarray(0, w.n));
+      w.resolve(parts.length === 1 ? parts[0] : Buffer.concat(parts));
     } else if (this.ended) {
       this.wait = null;
-      w.reject(new Error('the connection closed during the VNC handshake'));
+      w.reject(new Error('the connection closed'));
     }
   }
 }
