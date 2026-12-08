@@ -113,7 +113,8 @@ Sessions (the user's Claude Code sessions, read from what Claude Code keeps on d
 Another machine:
   otto exec --device D [--cwd DIR] [--timeout S] -- <command>
                                            runs it there (bash -lc; 60 s, up to 600), its output here, its exit
-                                           code otto's; the machine logs each run ([device] exec = false: off)
+                                           code otto's; the machine logs each run ([device] exec = false: off).
+                                           Quote the command as one string: '~' and '$…' are then that machine's
 
 Bots (chat bots, each one long-running agent conversation on this box; the otto-bots service runs them):
   otto bot add <name> --channel telegram [--cwd DIR] [--model M] [--permission-mode MODE]

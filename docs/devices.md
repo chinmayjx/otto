@@ -30,7 +30,15 @@ otto sessions list --device lenovo             # that machine's chats
 otto sessions list --device all                # every online machine's
 otto sessions send --device lenovo <chat> "…"   # a message into one, live (or continued in the background)
 otto sessions start --device lenovo --cwd ~/code/app "…"   # a new chat there, in the background
+otto exec --device lenovo -- 'ls ~/code'        # a command there: its output here, its exit code otto's
 ```
+
+`otto exec` runs `bash -lc '<command>'` on that machine (in its home, or `--cwd`), for 60 s unless `--timeout` says
+otherwise (up to 600), and gives back its output (512 KB of each at most) and exit code (124 when it ran out of time).
+Quote the command as one string: `~` and `$…` then mean that machine's, not yours. Each machine logs every run, with
+who asked (a device's name, or `hub` for the relay's own machine), in `~/.local/state/otto/exec.log`; `[device] exec =
+false` in its config turns exec off there. The app can't run commands: only machines can. Claude's own checks apply
+to `otto exec` like to any command (the Claude adapter allows only `otto send` without them).
 
 New chats start with `claude --bg`, on that machine only: never Remote Control. On a device, the rest of the CLI
 works as on the hub too (`otto phone`, `otto browser`, `otto send`), through its link.
