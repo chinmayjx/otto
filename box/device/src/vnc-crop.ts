@@ -26,6 +26,16 @@ export interface Take { take(n: number): Promise<Buffer>; rest(): Buffer[] }
 
 const ENC = { raw: 0, copyRect: 1, zrle: 16, cursor: -239, desktopSize: -223, lastRect: -224, extendedDesktopSize: -308 };
 
+const WHEEL = 8 | 16 | 32 | 64, WHEEL_CLICKS = 40;
+
+/**
+ * A pointer coordinate on the display: within it, and a finger's width from an edge taken as the edge itself (the
+ * Dock at the bottom, the menu bar of a full-screen app at the top, hot corners: macOS wants the very last pixel).
+ */
+function edge(v: number, size: number): number {
+  return v < 6 ? 0 : v >= size - 6 ? size - 1 : v;
+}
+
 /** The display's size as last asked for, which otto-display reads on SIGUSR1. */
 export const DISPLAY_SIZE_FILE = path.join(os.homedir(), '.local/state/otto/display-size');
 
@@ -96,9 +106,13 @@ export class Cropper {
         this.up.write(Buffer.concat([Buffer.from([t]), await r.take(7)]));
       } else if (t === 5) { // PointerEvent
         const m = Buffer.concat([Buffer.from([t]), await r.take(5)]);
-        m.writeUInt16BE(Math.min(m.readUInt16BE(2), this.crop.w - 1) + this.crop.x, 2);
-        m.writeUInt16BE(Math.min(m.readUInt16BE(4), this.crop.h - 1) + this.crop.y, 4);
-        this.up.write(m);
+        m.writeUInt16BE(edge(m.readUInt16BE(2), this.crop.w) + this.crop.x, 2);
+        m.writeUInt16BE(edge(m.readUInt16BE(4), this.crop.h) + this.crop.y, 4);
+        if (m[1] & WHEEL) { // macOS scrolls a pixel or so a click: many clicks for each of the app's
+          const off = Buffer.from(m);
+          off[1] &= ~WHEEL;
+          this.up.write(Buffer.concat(Array.from({ length: WHEEL_CLICKS }, () => [m, off]).flat()));
+        } else this.up.write(m);
       } else if (t === 6) { // ClientCutText
         const head = await r.take(7);
         this.up.write(Buffer.concat([Buffer.from([t]), head, await r.take(head.readUInt32BE(3))]));
