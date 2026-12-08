@@ -116,6 +116,11 @@ The brief's, and what this plan adds:
 - **Never message, start or stop anything in the owner's own chats.** On the devbox, otto-device lists the owner's real
   Claude Code sessions. Send and start only in chats the session makes for testing, named `poc-test-…`, started in a
   scratch folder (`~/scratch/otto-poc-test`); stop and remove them when done (`claude stop <id>`, `claude rm <id>`).
+- **On the devbox, `otto` on PATH is production's**, with production's config. A chat the dev otto-device starts there
+  runs under Claude Code's background service, which may not pass the dev environment on to it (step 1's first check
+  finds out). Until that check shows a started chat's `otto` reaching the dev relay, chats started on the devbox (the
+  fake device's, in steps 2 and 3) get prompts that run no `otto` at all, and are checked with `claude agents --json`
+  and `claude logs <id>`; notifications are tested only through chats on otto-poc, whose `otto` is the dev build.
 - No Remote Control and no claude.ai sessions: chats start with `claude --bg` only, and a started chat must list as not
   remote.
 - The repo is public: no secrets, tokens, personal names, emails or IPs in code, docs, tests or commits. Device tokens
@@ -169,7 +174,7 @@ Control connection, lines of UTF-8 text ending in `\n`:
 | relay → device | `ok` | accepted |
 | | `no <reason>` | refused (`unknown device`, `wrong token`); then closed |
 | | `open <pipe> sessions` | open a pipe to the device's chats API |
-| | `open <pipe> bots` | open a pipe to otto-bots on the device (only a device with `bots_port`: the assistant's container, step 4) |
+| | `open <pipe> bots` | open a pipe to otto-bots on the device (only a device with `serve_bots`: the assistant's container, step 4) |
 | | `dialed <req> <pipe>`, `dialed <req> -` | the pipe it asked for, or none |
 | | `bye <reason>` | the relay drops this link (`replaced` by a newer link with the same name, `removed`); then closed |
 | | `ping` | every 30 s |
@@ -184,9 +189,9 @@ as the client.
 half-open connection that TCP alone takes many minutes to notice. A clean stop closes the connection, and the device
 shows offline at once. (Test knobs: `OTTO_DEVICE_SILENCE_MS` on the relay, `OTTO_DEVICE_PING_MS` on the device.)
 
-**Redialling**: after 1 s, then 2, 4, 8, 15, and 30 s at most; back to 1 s after an `ok`. After `no …` or
-`bye replaced`, wait 60 s and log it loudly: a wrong token, or two machines with one name, which would otherwise take
-the link from each other in a loop.
+**Redialling**: after 1 s, then 2, 4, 8, 15, and 30 s at most; back to 1 s after an `ok`. After `no …`,
+`bye replaced` or `bye removed`, wait 60 s and log it loudly: a wrong or revoked token, or two machines with one name,
+which would otherwise take the link from each other in a loop.
 
 **`info`**:
 
@@ -199,7 +204,9 @@ the link from each other in a loop.
 environment, which the assistant's image sets, else `unknown`); `bots` the bots configured on the device
 (`{name, running}`, read as `otto bot list` reads them); `services` and `hubUrl` what the device's config says it has
 (the devbox: `files`, `terminal`, `desktop` and `status`, at its hub URL, so the app knows they're the ones it already
-opens); `serves` the pipes it answers: `sessions`, and `bots` on the assistant's container.
+opens); `serves` the pipes it answers: `sessions` (unless `[device] chats = false`), and `bots` (with
+`[device] serve_bots`). otto-device builds `info` again every 30 s, with its ping, and sends it when it differs from the
+last one sent (a bot started or stopped).
 
 ### 1.2 How a device proves itself
 
@@ -207,6 +214,9 @@ opens); `serves` the pipes it answers: `sessions`, and `bots` on the assistant's
   digits), keeps only `sha256:<hex>` of it in the registry, and gives the token back this once. With `--token-out FILE`
   the CLI writes it to that file (0600) instead of printing it. It goes to the device's `[device] token_file` (0600)
   by `scp` over the tailnet.
+- A device's name is 1 to 32 lowercase letters, digits and `-`, starting with a letter or digit, and not `all`
+  (`--device all`): it goes into URLs, session ids (`<device>:<id>`) and the registry. The relay refuses others with
+  `400`.
 - On `device <name> <token> 1`, the relay hashes the token and compares it with the registry's with `timingSafeEqual`.
   An unknown name or a wrong token gets `no …`, a log line with the remote address, and the connection closed.
 - The phone's token is never a device's, nor a device's the phone's: they come on different first lines and are
@@ -232,7 +242,9 @@ The relay keeps two files:
   ```
 
   `wake` is `{"ec2": {instance, region}}` or `{"command": "…"}` (a shell command, for tests and later for
-  Wake-on-LAN). `hub: true` marks the assistant's container: a device with no chats, and no column in the grid.
+  Wake-on-LAN). `hub: true` marks the assistant's container: a device with no chats (the relay never asks it for a
+  `sessions` pipe, and answers `409 hub is Otto's hub: it has no chats` on its sessions routes), left out of
+  `--device all`, and with no column in the grid.
 - **The state**, `[devices] state_file` (default `~/.local/state/otto/devices.json`; dev
   `~/.local/state/otto-dev/devices.json`): each device's `lastSeen`, `lastAddress` and last `info`, so an offline
   device still shows what it is. Written at connect and disconnect, on a new `info`, and at most once a minute for
@@ -264,8 +276,8 @@ Added to the **local API** (127.0.0.1:`[relay] local_port`, on the hub only):
 | `POST /devices/<name>/token` | a new token: `{name, token}`; the old one stops working and its link is dropped |
 | `PATCH /devices/<name>` | body `{hub?, wake?}` (`wake: null` removes it): the device |
 | `DELETE /devices/<name>` | removes it and drops its link |
-| `POST /devices/<name>/wake[?dry=1]` | `200 {state: "online"}` when it's up; `202 {state: "waking", detail}`; `409` no wake set; `502` the waker failed (its reason); `503` otto-bots unreachable. Step 3 |
-| `GET /devices/<name>/sessions[?all=1][&limit=N]` | its chats: `{sessions: [chat]}`, newest first; the relay asks the device with `since` = 3 days ago (`0` with `all`), as `otto sessions list` does here; `503` while it's offline |
+| `POST /devices/<name>/wake[?dry=1]` | `200 {state: "online"}` when it's up; `202 {state: "waking", detail}`; `409` no wake set; `502` the waker failed (its reason); `503` otto-bots unreachable. Built in step 2 |
+| `GET /devices/<name>/sessions[?all=1][&limit=N]` | its chats: `{sessions: [chat]}`, newest first; the relay asks the device with `since` = 3 days ago (`0` with `all`), as `otto sessions list` does here; `503` while it's offline; `409` for the hub |
 | `POST /devices/<name>/sessions` | body `{text, cwd?, name?, model?, agent?}`: starts a chat: `{id, name, cwd, how: "started", detail}` |
 | `POST /devices/<name>/sessions/send` | body `{chat, text}`: `{id, name, title, how: "live" \| "resumed", detail}` |
 | `POST /send`, `GET /channels/…`, `/schedules…` | passed on to otto-bots, wherever it runs (step 4: on a device) |
@@ -300,10 +312,10 @@ handler reads it from `req.socket`.
     generalized to any peer). Nothing of a device's goes to the `line` event, which belongs to the browser.
   - On close: out of `devices` (if it's still that name's link), its waiting pipes rejected, a `device-gone` event.
   - `openPipe(peer, service)` takes either kind of peer. `phone()` is unchanged: it only ever looks at `phones`.
-  - The ping timer pings devices too; a sweep every 15 s closes device links silent for `OTTO_DEVICE_SILENCE_MS`
-    (90 000 by default).
+  - The ping timer pings devices too; a sweep every `min(15 s, silence / 3)` closes device links
+    silent for `OTTO_DEVICE_SILENCE_MS` (90 000 by default), so a test's short setting is honoured too.
 - `box/relay/src/devices.ts` (new): the registry and the state (load, save, `verify(name, token)`), the live links
-  (from the tunnel's events), `list()` and `get()` as above, `add`, `token`, `set`, `remove`, `waking` (step 3), and
+  (from the tunnel's events), `list()` and `get()` as above, `add`, `token`, `set`, `remove`, `waking` (step 2), and
   HTTP to a device: one `PipeAgent` per linked device on its `sessions` pipes (one spare), and
   `request(name, method, path, body, timeoutMs)`. `serve(req, res, caller)` answers the `/devices…` routes; the admin
   ones only for `caller.kind === "local"`. `pipe(name, service)` and `agent(name, service)` for `bots` pipes (step 4).
@@ -344,7 +356,8 @@ after `cli` (`npm run build` builds them in that order, and it needs cli's types
   | `cwd` | `~/code`, or `~` without it | where new chats start |
   | `permission_mode` | `auto` | new chats' permission mode |
   | `hub_url`, `services` | none, `[]` | the files, terminal and desktop this machine serves, if any (the devbox's) |
-  | `bots_port` | none | otto-bots on this machine, served to the relay: the assistant's container only (step 4) |
+  | `serve_bots` | `false` | otto-bots runs on this machine (at `[voice] port`) and is served to the relay over `bots` pipes: the assistant's container only (step 4) |
+  | `chats` | `true` | `false`: no `sessions` pipes and no chats here (the assistant's container) |
 
 - `src/link.ts`: the control connection: dial, `device …`, `ok` or `no`, `info`, pings, the silence check, redialling;
   `open` lines handed to `chats.ts` (and `bots.ts`); `dial("box")`, which asks the relay and returns the connected pipe;
@@ -364,11 +377,12 @@ after `cli` (`npm run build` builds them in that order, and it needs cli's types
   (`{name, relay, state, since}`) and passes every other request to the relay over `box` pipes: an `http.Agent` whose
   `createConnection` is `link.dial("box")`, kept alive, bodies streamed both ways (long polls and APKs included). With
   the link down: `502 not linked to the hub (<relay>): <why>`.
-- `src/bots.ts` (step 4): a `bots` pipe joined to 127.0.0.1:`bots_port`, bytes both ways.
-- `src/main.ts`: config, link, proxy; `info` from the config, the version, the agents found (`claude` on PATH), and
-  the bots (a new `botsSummary()` exported from `cli/src/bots.ts`: each bot's name, and whether it's running, from
-  the same config folder and status files `otto bot list` reads); SIGTERM closes the link cleanly, so the relay marks
-  it offline at once.
+- `src/bots.ts` (step 4): with `serve_bots`, a `bots` pipe joined to otto-bots at 127.0.0.1:`[voice] port` (default
+  9336), bytes both ways.
+- `src/main.ts`: config, link, proxy; `info` from the config, the version, the agents found (`claude` where the
+  adapter looks for it: `CLAUDE_BIN`, else `~/.local/bin/claude`), and the bots (a new `botsSummary()` exported from
+  `cli/src/bots.ts`: each bot's name, and whether it's running, from the same config folder and status files
+  `otto bot list` reads); SIGTERM closes the link cleanly, so the relay marks it offline at once.
 
 **How it answers list, send and start.** `cli/src/sessions.ts` stays the one implementation:
 
@@ -378,28 +392,41 @@ after `cli` (`npm run build` builds them in that order, and it needs cli's types
   `claude --bg --resume <id> <text>`; a claude.ai chat with no process on the device is refused, as today.
 - `header(from)` (new): `[From <from> via Otto. Reply to the user with: otto send otto_voice "…"]`.
   `sendToSession(config, query, text)` becomes `deliver(query, header(sender(config)) + "\n\n" + text)`: the same
-  behaviour as now. Whoever sends composes the header (the CLI from its `sender()`, the app, the scheduler its own), so
-  the chat sees who it's really from; the device adds nothing.
-- `startSession({text, cwd, name, model, agent, permissionMode})` (new): the adapter's `start`.
+  behaviour as now. Whoever sends or starts composes the header: the CLI from its `sender()`, for `otto sessions send`
+  and `otto sessions start` alike; the app the same way; the scheduler writes its own preamble instead. So the chat
+  sees who it's really from, and the device adds nothing to either.
+- `startSession({text, cwd, name, model, agent, permissionMode})` (new): the adapter's `start`, with the text as
+  given. `otto sessions start` sends `header(sender(config)) + "\n\n" + text`, to this machine's or the device's API.
 - `cli/package.json` exports `"./sessions": "./dist/sessions.js"` beside `"."`.
 
 `adapters/claude/sessions.mjs` gets `start({text, cwd, name, model, permissionMode})`: a new UUID, then
 `claude --bg --session-id <uuid> --permission-mode <mode> [-n <name>] [--model <model>] <text>` in `cwd` (`~` expanded,
-created if missing), with `CLAUDECODE` and `CLAUDE_CODE_*` removed from the environment (as `schedules/agents.ts` does),
-a 60 s limit, and `{id: <uuid>, how: "started", detail: <what claude printed>}` back. Never `--remote-control`.
+created if missing), with `CLAUDECODE` and `CLAUDE_CODE_*` removed from the environment (as `schedules/agents.ts`
+does) and the caller's `OTTO_CONFIG`, `OTTO_BOTS_CONFIG` and `OTTO_BOTS_STATE` kept, a 60 s limit, and
+`{id: <uuid>, how: "started", detail: <what claude printed>}` back. Never `--remote-control`.
 
-Check this first, as the step's first task, in a scratch folder on the devbox: that `--bg` and `--session-id` work
-together, that `claude agents --json` then shows the session, and that `~/.claude/sessions/<pid>.json` carries that
-id; then stop and remove it. If `--session-id` isn't taken with `--bg`, start without it and find the new session in
-`claude agents --json` by its name and folder (so `start` always passes `-n`, defaulting to `poc <time>`). Note the
-answer in the adapter's comment.
+Check this first, as the step's first task, with one chat named `poc-test-check` in `~/scratch/otto-poc-test` on the
+devbox:
+
+1. That `--bg` and `--session-id` work together, that `claude agents --json` then shows the session, and that
+   `~/.claude/sessions/<pid>.json` carries that id. If `--session-id` isn't taken with `--bg`, start without it and
+   find the new session in `claude agents --json` by its name and folder (so `start` always passes `-n`, defaulting
+   to `poc <time>`).
+2. Which environment the chat's commands get: start it with a marker
+   (`OTTO_POC_MARK=1 OTTO_CONFIG=~/.config/otto/dev.toml claude --bg … 'Run env | grep -E "^(OTTO_|PATH=)" and end.'`)
+   and read `claude logs <id>`. If the marker isn't there, Claude Code's background service gives chats its own
+   environment, not the caller's: a devbox chat's `otto` is then production's (see Rules), and `start` can't change
+   it.
+
+Then stop and remove the chat, and note both answers in the adapter's comment.
 
 ### 1.7 The CLI, the voice's tools, the instructions
 
 - `cli/src/lib.ts` `loadConfig()`: where the relay and otto-bots are.
   - `relay`: `http://127.0.0.1:` `[device] local_port` when set (a device: its link), else `[relay] local_port`.
   - `bots`: otto-bots on this machine when it runs here, else the relay, which passes its routes on. It runs here on
-    the hub unless `[voice] device` is set, and on a device only when `[device] bots_port` is.
+    the hub unless `[voice] device` is set, and on a device only when `[device] serve_bots` is true; either way at
+    `[voice] port`.
   - On a device, "the relay isn't running" becomes "otto-device isn't running (expected at …); start it with: sudo
     systemctl start otto-device".
 - `cli/src/devices.ts` (new) and `cli/src/main.ts`:
@@ -410,7 +437,7 @@ answer in the adapter's comment.
   otto devices set <name> [--hub | --no-hub] [--wake-ec2 <id> --region <r> | --wake-command <cmd> | --no-wake]
   otto devices token <name> [--token-out F]  a new token; the old one stops working
   otto devices rm <name>
-  otto devices wake <name> [--dry-run]       start a device that's down, if it can be woken (step 3)
+  otto devices wake <name> [--dry-run]       start a device that's down, if it can be woken (step 2)
   otto sessions list [--device <name>|all] [--all] [--limit N] [--json]
   otto sessions send [--device <name>] <chat> [text]
   otto sessions start [--device <name>] [--cwd DIR] [--name N] [--model M] [text]   a new chat, in the background
@@ -422,6 +449,9 @@ answer in the adapter's comment.
   a line at the end: `otto-poc: offline, last seen 2h ago`). With `--device`, `--cwd` is passed as it is (a path on
   that device), never resolved here. `parseArgs`' booleans gain `hub`, `no-hub`, `no-wake`, `dry-run`. `otto status`
   on a device adds a line for its link (`GET /link`). The help text gets all of it.
+- `cli/src/sessions.ts` `botSessions()` also reads the bots in the default folder (`~/.config/otto/bots`) when
+  `OTTO_BOTS_CONFIG` points elsewhere. A dev instance on a machine that has production's bots (the devbox) then never
+  lists their conversations, so nothing can message or resume them.
 - `box/bots/src/channels/voice/sessions.ts`, the voice's chat tools, take a device:
   `list_chats({device?, all?})` runs `otto sessions list --device <device or all> --limit 20 [--all]`, and
   `message_chat({device, chat, text})` runs `otto sessions send --device <device> <chat>` (the text on stdin). Their
@@ -489,9 +519,10 @@ Automated (run with `npm test -w box/relay` and `-w box/device`; the device's te
 | relay: a wrong token, an unknown name | `no wrong token` / `no unknown device`, closed; alpha offline in `GET /devices` |
 | relay: the right token | `ok`; alpha online, with its `info` |
 | relay: `GET /devices/alpha/sessions`, `POST …/sessions/send` | the fake device's answer and status pass through; the body reaches it as sent |
-| relay: the fake closes; a fake that stops pinging (`OTTO_DEVICE_SILENCE_MS=1500`) | offline at once; offline after about 1.5 s |
+| relay: the fake closes; a fake that stops pinging (`OTTO_DEVICE_SILENCE_MS=1500`) | offline at once; offline within 2 s (the sweep runs every 500 ms at that setting) |
 | relay: a second link with alpha's token | the first gets `bye replaced` and is closed |
 | relay: `DELETE /devices/alpha`; `POST /devices/alpha/token` | `bye removed`; the old token is refused afterwards |
+| relay: `POST /devices` with the names `all`, `Alpha`, `a/b` | `400` each |
 | relay: box API from a fake phone and from the fake device | the phone reads `GET /devices` and gets `404` on `POST /devices`; the device gets `/status`, `503` on `POST /phone/info` (no phone), `404` on `POST /devices` and `/s/x/json/version` |
 | relay: a device linked, no phone | `POST /show` still `503` (a device is never taken for the phone); the existing tests all pass |
 | device e2e: a fake `~/.claude` (`HOME` set to a temp folder: a running session record with the test's own pid and `procStart`, transcripts) | `GET /devices/t1/sessions` lists them: the running one `idle`, the other `not running` |
@@ -499,6 +530,7 @@ Automated (run with `npm test -w box/relay` and `-w box/device`; the device's te
 | device e2e: send to a stopped one; start (`CLAUDE_BIN` a fake that records its arguments and folder) | `--bg --resume <id> <text>` in the transcript's folder; `--bg --session-id <uuid> --permission-mode auto -n <name> <text>` in the given folder, and that uuid back |
 | device e2e: the proxy (a device with `local_port`) | `otto devices` through it lists t1 online; `otto send notify hi` reaches a fake otto-bots on the relay's `[voice] port` |
 | device e2e: stop otto-device; restart the relay | `503 t1 is offline …`; linked again within 3 s |
+| device e2e: a bot's session in the default bots folder (under the test's `HOME`), `OTTO_BOTS_CONFIG` elsewhere | that session isn't in t1's list |
 
 By hand, on the devbox (dev relay, dev otto-bots and the devbox's otto-device running) and otto-poc (set up as below):
 
@@ -506,7 +538,7 @@ By hand, on the devbox (dev relay, dev otto-bots and the devbox's otto-device ru
 |---|---|---|
 | 1 | `dotto devices` | devbox and otto-poc online, with host, `claude`, and each one's commit |
 | 2 | `dotto sessions list --device devbox` and `dotto sessions list` | the same rows |
-| 3 | `dotto sessions start --device otto-poc --cwd '~/scratch' --name poc-test-1 'Run hostname and uptime, then tell me with: otto send notify "<what you found>"'` | an id at once; `ssh ubuntu@otto-poc claude agents --json` lists it; a notification on the emulator from otto-poc within a minute |
+| 3 | `dotto sessions start --device otto-poc --cwd '~/scratch/otto-poc-test' --name poc-test-1 'Run hostname and uptime, then tell me with: otto send notify "<what you found>"'` | an id at once; `ssh ubuntu@otto-poc claude agents --json` lists it; a notification on the emulator from otto-poc within a minute |
 | 4 | `dotto sessions list --device otto-poc` | poc-test-1, busy then idle, not remote |
 | 5 | `dotto sessions send --device otto-poc poc-test-1 'Now run df -h / and tell me the same way'` | `sent …, live`; the next notification |
 | 6 | on otto-poc: `otto devices`, `otto sessions list --device devbox --limit 3` | the same list as on the devbox; the devbox's newest three chats |
@@ -522,7 +554,8 @@ Clean up after: `claude stop` and `claude rm` the `poc-test-…` chats on both m
 1. `relay: devices on the tunnel: their links, the registry, /devices on the local API` (tunnel.ts, devices.ts,
    device.ts, config.ts, main.ts, tests).
 2. `cli: otto devices; sessions list|send|start --device; a chat's start in the Claude adapter`.
-3. `device: otto-device, a device's link to the hub: its chats, and the hub for the CLI here` (box/device, tests).
+3. `device: otto-device, a device's link to the hub: its chats, and the hub for the CLI here` (box/device, tests, and
+   `package-lock.json` as `npm install` rewrites it: `npm ci`, here and in step 4's image, needs it to match).
 4. `relay: the box API for devices (the local API's routes, otto-bots' routes)`.
 5. `voice: the chat tools take a device; instructions: devices`.
 6. `install: otto-device.service, link.sh, config.example.toml; docs: devices`.
@@ -530,7 +563,8 @@ Clean up after: `claude stop` and `claude rm` the `poc-test-…` chats on both m
 ## Step 2: the grid on the phone
 
 Done when the section menu has become the grid on Otto Dev, on the emulator, with a column per device, live chats,
-offline devices dimmed, and new chats and messages sent from it.
+offline devices dimmed, new chats and messages sent from it, and a device that's down woken from it. The waker
+([3.3](#33-the-waker)) is built in this step, as the Wake button needs it; step 3's schedules use it.
 
 ### 2.1 Layout
 
@@ -581,9 +615,9 @@ under it, one column per device.
 | Opening | the last grid at once (from `Store`, key `grid`), refreshed behind it, with a thin progress line under the chips |
 | Online | full strength; chats can be tapped |
 | Offline | the column at 40% opacity; `offline · <since>`; the chats as last seen, not tappable (a tap says `otto-poc is offline`); a **Wake** button when `wake` is set, else `can't be woken from here` in small type |
-| Waking | the header's spinner and `waking…`, from the tap (or the relay's `waking` state) until it's online; after 3 minutes without it: `didn't come up`, and the button again |
+| Waking | the header's spinner and `waking…`, from the tap (or the relay's `waking` state) until it's online; when the relay's `waking` ends without it (5 minutes, the same as the schedules' wait): `didn't come up`, and the button again |
 | Chats can't be listed | the column as online, with the error in the chats' place (`couldn't list chats: …`) |
-| No link to the box | the cache, dimmed, under a line: `Not connected to the box: turn on Otto's handle` |
+| No link to the box | the cache, dimmed, under a line: `Not connected to the box` |
 | No devices | one line: `No devices yet. On the box: otto devices add <name>` |
 
 While the panel is open it refreshes every 10 s: `GET /devices` and `/schedules`, then each online device's chats in
@@ -614,7 +648,8 @@ The grid's items are tapped. Dragging from the section icon onto an item and let
     `(untitled)`).
   - `DevicesApi`, blocking calls off the main thread on `Clips.client()` (`http://otto-relay`, the box API through the
     tunnel), as `SchedulesApi` does: `list()`, `chats(device, limit)`, `start(device, text, cwd, name)`,
-    `send(device, chat, text)`, `wake(device)`.
+    `send(device, chat, text)`, `wake(device)`. `start` and `send` can take the relay's 70 s, more than the client's
+    60 s read limit: those two use `Clips.client().newBuilder().readTimeout(90, TimeUnit.SECONDS).build()`.
   - `DevicesModel`: the devices, chats by device, errors by device, schedules by device; `shown(on)` starts and stops
     the 10 s refresh; the `Store` cache.
   - `DeviceGrid(model, …)` and its chat and new-chat views, in Compose with `OttoTheme`'s colours.
@@ -625,6 +660,9 @@ The grid's items are tapped. Dragging from the section icon onto an item and let
   `device`, `woke` and `told`; a row shows `on otto-poc` (or `on devbox → notes`); the `offline` status has its
   colour; `SchedulesModel` gets a device filter, shown as a chip with × at the top. (The fields arrive in step 3;
   until then they're empty.)
+- The waker, all of [3.3](#33-the-waker): `box/bots/src/wake.ts`, `POST /wake` in `box/bots/src/local.ts`, the relay's
+  wake route and `waking` state, `otto devices wake`, and `@aws-sdk/client-ec2` in `box/bots/package.json` (with
+  `package-lock.json`).
 
 No change to the tunnel or the app's other parts: everything goes through the box API's pipes.
 
@@ -639,11 +677,24 @@ screenshot of each:
 | 1 | tap the handle, then the section icon | the chips row, and the devbox and otto-poc columns with their chats; devbox's column has the four tools |
 | 2 | each chip and each tool | its section opens, as from the old menu |
 | 3 | `ssh ubuntu@otto-poc sudo systemctl stop otto-device`, wait 15 s with the grid open | otto-poc's column dims: `offline · just now`, `can't be woken from here` |
-| 4 | a fake device with a command waker (see step 3's tests), offline; tap Wake | `waking…`, then online within the command's time |
+| 4 | the fake device (below), down; tap Wake in its column | `waking…`, then online within seconds; `pkill -f 'box/device/dist/main.js fakepoc'` and it dims again |
 | 5 | + New chat on otto-poc: `Say hi with otto send notify "hi from the grid"` | `Started on otto-poc`; the notification on the emulator; the chat in the column |
 | 6 | tap that chat, send `Now say bye the same way` | `Sent (live)`; the second notification |
-| 7 | turn the handle off and on; open the grid while it's off | the cached grid, dimmed, with the not-connected line |
+| 7 | with the grid open, stop the dev relay (`pkill -f 'otto-dev/box/relay/dist/main.js'`); close the grid and open it again; start the relay again | the grid dims under `Not connected to the box`; it opens again from the cache, dimmed; live again within about 30 s of the relay's return |
 | 8 | the grid at 360 dp wide (the emulator's width setting) | two columns, no text cut but the ellipsized titles |
+
+**The fake device**, here and in step 3: a second otto-device on the devbox, named `fakepoc`, with a config of its own
+outside the repo, `~/.config/otto-dev/fakepoc.toml` (`[device]`: `name = "fakepoc"`, the dev relay's address and ports,
+`token_file = "~/.config/otto-dev/fakepoc-token"`, `cwd = "~/scratch/otto-poc-test"`, no `local_port`). Register it
+with its waker:
+
+```sh
+dotto devices add fakepoc --token-out ~/.config/otto-dev/fakepoc-token --wake-command 'setsid env OTTO_CONFIG=$HOME/.config/otto-dev/fakepoc.toml node $HOME/code/personal/otto-dev/box/device/dist/main.js fakepoc >> $HOME/.local/state/otto-dev/fakepoc.log 2>&1 < /dev/null &'
+```
+
+It's down until the waker (the dev otto-bots, on the devbox) runs that command. The `fakepoc` argument is ignored by
+otto-device and only marks the process: `pkill -f 'box/device/dist/main.js fakepoc'` takes it down again without
+touching the devbox's own otto-device. Its chats run on the devbox, so their prompts run no `otto` (see Rules).
 
 ## Step 3: schedules on the hub, aimed at a device
 
@@ -704,7 +755,9 @@ When a device schedule comes due (the guards are as now: one run at a time, miss
             → ok (session: the chat's id), or failed with the device's reason
 ```
 
-A schedule without `cwd` leaves it out of the start, and the device uses its own `[device] cwd`.
+A schedule without `cwd` leaves it out of the start, and the device uses its own `[device] cwd`. A device already
+`waking` (a Wake from the grid, or another schedule's run) is waited for the same way, without a second wake, and the
+run's `woke` stays unset.
 
 The preamble, for a new chat: `[Scheduled run of "<name>" (run <id>), <when> (<time zone>), started on <device> by
 Otto's hub. Nobody is watching this chat. To reach the user, use otto send (otto send telegram|otto_voice|notify "…",
@@ -714,7 +767,8 @@ adapter's title reading strips `[Scheduled run of …]` as it strips `[From … 
 prompt's.
 
 **Telling** goes out on `[schedules] tell` (`telegram` by default; add `tell = "notify"` under `[schedules]` in
-`dev.toml`, as the dev assistant has no Telegram), through otto-bots' own `send()`, as `schedule <name> (run <id>)`, so it's in that channel's log:
+`dev.toml`, as the dev assistant has no Telegram), through otto-bots' own `send()`, as `schedule <name> (run <id>)`,
+so it's in that channel's log:
 
 - `Schedule "morning" didn't run: otto-poc is offline (last seen 23:14 yesterday) and can't be woken from here. Next:
   tomorrow 08:00.`
@@ -724,6 +778,8 @@ prompt's.
 (`Next:` is left out for a one-time schedule.) When no running bot has Telegram, the tell falls back to `notify`.
 
 ### 3.3 The waker
+
+Built in step 2, for the grid's Wake button; the schedules use it in this step.
 
 - `box/bots/src/wake.ts` (new): `wake(device, setting, dryRun)`.
   - `command`: `/bin/sh -c` with a 60 s limit; exit 0 is woken; otherwise the reason is its last stderr line.
@@ -752,14 +808,13 @@ prompt's.
 - `box/bots/src/hub.ts` (new): the relay's API for otto-bots, on `http://127.0.0.1:<relay port>`: `device(name)`,
   `wake(name)`, `start(name, body)`, `send(name, body)`.
 - `box/bots/src/local.ts`: the new fields in `shaped()` (`chat` and `chatName` only with `device`; `wake` a
-  boolean), the device checked with the relay on add and edit, and `/wake`.
+  boolean), the device checked with the relay on add and edit (`/wake` is step 2's).
 - `box/bots/src/main.ts`: the relay's port is `[device] local_port`, else `[relay] local_port` (the same rule as the
   CLI's, for the container); `[schedules] tell` and `wake_wait_minutes`; the scheduler's new deps.
-- `box/bots/package.json`: `@aws-sdk/client-ec2`.
 - `cli/src/schedules.ts`: `fields()` takes `--device`, `--chat`, `--chat-name` (as `chatName`) and `--no-wake` (as
   `wake: false`), and leaves `--cwd` as written when there's a `--device`; the lines above; `BOOLEAN` gets `no-wake`.
 - `adapters/claude/sessions.mjs`: the title strip.
-- `box/relay/src/devices.ts`: the wake route and `waking`, if not already in from step 1.
+- The waker: step 2's (3.3).
 - The app's Schedules section: from step 2.
 
 ### 3.5 Tests
@@ -791,11 +846,12 @@ the emulator on for notifications):
 | 1 | `dotto schedule add poc-start --device otto-poc --once "<in 2 min>" --chat-name poc-test-sched --prompt 'Run hostname, then otto send notify "scheduled hello from <hostname>"'` | at the time: a new chat on otto-poc; the notification; `dotto schedule runs poc-start`: `ok`, the chat's id, `on otto-poc` |
 | 2 | the same with `--chat poc-test-1` | the message reaches poc-test-1; `ok` |
 | 3 | stop otto-device on otto-poc; schedule one in 2 minutes | the notification `Schedule "…" didn't run: otto-poc is offline …`; the run `offline`, `told on notify` |
-| 4 | a fake device: `dotto devices add fakepoc --wake-command '<start a second otto-device on the devbox, with its own config, token and name fakepoc>' --token-out …`; schedule a start on it in 2 minutes while it's down | the command runs; fakepoc links; the chat starts in the scratch folder; the run `ok`, `woke` |
+| 4 | step 2's fake device, down: `dotto schedule add poc-wake --device fakepoc --once "<in 2 min>" --chat-name poc-test-wake --prompt 'Run hostname and end.'` | the waker runs its command; fakepoc links; `claude agents --json` on the devbox shows poc-test-wake in `~/scratch/otto-poc-test`; the run `ok`, `woke` |
 | 5 | `dotto devices set otto-poc --wake-ec2 <instance-id> --region <region>`; `dotto devices wake otto-poc --dry-run` | refused with the SDK's credentials error (the devbox has no AWS access): the tell path is what runs here |
 | 6 | the app's Schedules section | each schedule's device; the `offline` and woken runs |
 
-Clean up the test chats and the fake device after (`dotto devices rm fakepoc`).
+Clean up the test chats, and the fake device once step 3 is done (`pkill -f 'box/device/dist/main.js fakepoc'`,
+`dotto devices rm fakepoc`).
 
 ## Step 4: the assistant in its container on the deploy box
 
@@ -817,14 +873,14 @@ the deploy box. The relay stays on the devbox. The container links to the relay 
   show`), lists the devices and dispatches to them.
 - **In**, to the container: the relay's otto-bots routes (the phone's `/voice/…` and `/schedules…`, `/send`,
   `/channels/…`, the wakes) go over `bots` pipes to the device `[voice] device` names, whose otto-device joins each to
-  127.0.0.1:9436 (`bots_port`), HTTP and WebSockets alike.
+  otto-bots on 127.0.0.1:9436 (its `[voice] port`; `[device] serve_bots` turns this on), HTTP and WebSockets alike.
 
 Changes in code (beyond steps 1-3):
 
 - `box/relay/src/api.ts` and `config.ts`: with `[voice] device = "hub"`, the otto-bots helper opens `bots` pipes to
   that device (`devices.agent(name, "bots")` for requests, kept alive; `devices.pipe(name, "bots")` for each
   WebSocket); while it's offline, `503 the assistant's hub (hub) is offline`.
-- `box/device/src/bots.ts`, and `serves` gaining `bots` when `bots_port` is set.
+- `box/device/src/bots.ts`; `serves` gains `bots` with `serve_bots`, and loses `sessions` with `chats = false`.
 - `install/assistant/Dockerfile`, `install/assistant/start.sh`, `install/assistant/hub.md` (new), and a `.dockerignore`
   at the repo's root (`.git`, `.github`, `android`, `site`, `web`, `**/node_modules`, `**/dist`: no build reads them).
 - `box/bots/src/core.ts`: no change; what's particular to the hub goes in `hub.md`, which Claude Code reads as the
@@ -913,7 +969,8 @@ port = 9501
 pipe_port = 9502
 token_file = "~/.config/otto/device-token"
 local_port = 9434      # the CLI, the scheduler and otto-bots' notifications reach the relay here
-bots_port = 9436       # otto-bots here, served to the relay: voice, schedules, send, wake
+serve_bots = true      # otto-bots here (at [voice] port), served to the relay: voice, schedules, send, wake
+chats = false          # the hub has no chats of its own
 
 [voice]
 port = 9436
@@ -1019,7 +1076,7 @@ isn't installed. These steps make it a device; they become `docs/devices.md`.
    logs it in (`ssh -t ubuntu@otto-poc ~/.local/bin/claude`, `/login`). Then `node ~/otto/adapters/claude/setup.mjs`:
    otto allowed without a prompt, Otto's instructions in `~/.claude/CLAUDE.md`, the session command, the eyes MCP
    server.
-4. **Folders**: `mkdir -p ~/code ~/scratch`.
+4. **Folders**: `mkdir -p ~/code ~/scratch/otto-poc-test`.
 5. **Its token**, from the devbox: `dotto devices add otto-poc --token-out ~/otto-poc.token`, then `ssh ubuntu@otto-poc
    'mkdir -p -m 700 ~/.config/otto'`, `scp ~/otto-poc.token ubuntu@otto-poc:.config/otto/device-token`, `ssh
    ubuntu@otto-poc chmod 600 .config/otto/device-token`, `rm ~/otto-poc.token`.
