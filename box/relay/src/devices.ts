@@ -13,6 +13,9 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
+//   POST   /devices/<name>/exec               {command, cwd?, timeout?}: a command run there (box/device/src/exec.ts):
+//                                             {code, signal, timedOut, stdout, stderr, truncated, ms, cwd}. Not from
+//                                             the app: from this machine's CLI (local) and the devices' only
 // A device: {name, state: online | offline, since, lastSeen, address, info}.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -127,12 +130,12 @@ export class Devices implements DeviceCheck {
   }
 
   /** HTTP to a linked device's chats API: its status and body (JSON parsed when it is). */
-  request(name: string, method: string, p: string, body: unknown, timeoutMs: number): Promise<{ status: number; body: any }> {
+  request(name: string, method: string, p: string, body: unknown, timeoutMs: number, extra: Record<string, string> = {}): Promise<{ status: number; body: any }> {
     const agent = this.agents.get(name);
     if (!agent) return Promise.resolve({ status: 503, body: this.offline(name) });
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
     return new Promise(resolve => {
-      const req = http.request({ agent, host: name, method, path: p, headers: payload ? { 'content-type': 'application/json', 'content-length': String(payload.length) } : {} }, res => {
+      const req = http.request({ agent, host: name, method, path: p, headers: { ...extra, ...(payload ? { 'content-type': 'application/json', 'content-length': String(payload.length) } : {}) } }, res => {
         const chunks: Buffer[] = [];
         res.on('data', c => chunks.push(c));
         res.on('end', () => {
@@ -158,7 +161,7 @@ export class Devices implements DeviceCheck {
   /** Answers the /devices… routes; false for any other path. */
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send)?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send)?|\/exec)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -177,6 +180,17 @@ export class Devices implements DeviceCheck {
       return send(405, 'GET or DELETE'), true;
     }
     let r;
+    if (sessions === '/exec') {
+      if (caller.kind === 'phone') return send(403, 'commands come from your machines, not the app'), true;
+      if (req.method !== 'POST') return send(405, 'POST only'), true;
+      let body: any;
+      try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
+      const limit = Math.min(Math.max(1, Number(body.timeout) || 60), 600);
+      r = await this.request(name, 'POST', '/exec', { ...body, timeout: limit }, (limit + 15) * 1000,
+        { 'x-otto-from': caller.kind === 'device' ? caller.name : 'hub' });
+      send(r.status, r.body);
+      return true;
+    }
     if (!toChat && req.method === 'GET') {
       const since = u.searchParams.get('all') ? 0 : Date.now() - RECENT;
       const q = new URLSearchParams({ since: String(since) });

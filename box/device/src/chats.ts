@@ -5,9 +5,11 @@
 //   GET  /sessions?since=MS&limit=N   {sessions}: running ones and those active since MS, newest first
 //   POST /sessions                    {text, cwd?, name?, model?}: a new chat, in the background (claude --bg)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
+//   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
 import { deliver, listSessions, startSession } from '@otto/cli/sessions';
+import { run } from './exec.js';
 import type { DeviceConfig } from './config.js';
 
 const CACHE_MS = 5000;
@@ -21,6 +23,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
     };
     try {
+      if (u.pathname.startsWith('/sessions') && !config.chats) return send(404, `${config.name} has no chats`);
       if (u.pathname === '/sessions' && req.method === 'GET') {
         const since = Number(u.searchParams.get('since') ?? 0) || 0;
         const limit = Number(u.searchParams.get('limit')) || 0;
@@ -30,6 +33,14 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       }
       if (req.method !== 'POST') return send(404, 'not found');
       const body = JSON.parse((await read(req)).toString('utf8') || '{}');
+      if (u.pathname === '/exec') {
+        if (!config.exec) return send(403, `${config.name} doesn't take commands from the hub ([device] exec = false)`);
+        if (typeof body.command !== 'string' || !body.command.trim()) return send(400, 'command, please');
+        const from = String(req.headers['x-otto-from'] ?? 'hub');
+        const r = await run(body.command, body.cwd, Number(body.timeout) || 60, from);
+        log(`exec: from ${from}: ${body.command.slice(0, 80)} → ${r.timedOut ? 'timed out' : r.code ?? r.signal} in ${r.ms} ms`);
+        return send(200, r);
+      }
       if (u.pathname === '/sessions/send') {
         if (!body.chat || !body.text) return send(400, 'chat and text, please');
         const r = await deliver(String(body.chat), String(body.text));

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { bot } from './bots.js';
 import { channel, schedule, send } from './schedules.js';
 import { sessions } from './sessions.js';
+import { exec } from './exec.js';
 import { devices, setup } from './devices.js';
 import { loadConfig, session, relay, browser, phone, saveShot, desktopShot, pairing, pairingLink, OttoError } from './lib.js';
 
@@ -108,6 +109,11 @@ Sessions (the user's Claude Code sessions, read from what Claude Code keeps on d
   otto sessions start [--device D] [--cwd DIR] [--name N] [--model M] [text]
                                            a new chat in the background there (claude --bg, never Remote Control),
                                            headed like a message; --cwd is a folder on that machine
+
+Another machine:
+  otto exec --device D [--cwd DIR] [--timeout S] -- <command>
+                                           runs it there (bash -lc; 60 s, up to 600), its output here, its exit
+                                           code otto's; the machine logs each run ([device] exec = false: off)
 
 Bots (chat bots, each one long-running agent conversation on this box; the otto-bots service runs them):
   otto bot add <name> --channel telegram [--cwd DIR] [--model M] [--permission-mode MODE]
@@ -314,6 +320,9 @@ async function main(argv: string[]) {
 
     case 'devices': case 'device':
       return devices(config, cmd, a, out);
+
+    case 'exec':
+      return exec(config, argv.slice(1), out);
 
     case 'setup':
       return setup(config, parseArgs(argv.slice(1)), out);

@@ -154,6 +154,30 @@ test('linked: online with its info, and its chats pass through the hub', async (
   assert.match(await off.text(), /alpha is offline/);
 });
 
+test('exec: the command goes to the device, with who asked and a time limit', async () => {
+  let got: any = null;
+  const d = new FakeDevice((req, res) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      got = { url: req.url, from: req.headers['x-otto-from'], body: JSON.parse(body) };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ code: 0, signal: null, timedOut: false, stdout: 'hi\n', stderr: '', truncated: false, ms: 5, cwd: '~' }));
+    });
+  });
+  assert.equal(await d.link('alpha', token), 'ok');
+  await wait(200);
+  const r = await fetch(api + '/devices/alpha/exec', { method: 'POST', body: JSON.stringify({ command: 'echo hi', timeout: 9999 }) });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).stdout, 'hi\n');
+  assert.equal(got.url, '/exec');
+  assert.equal(got.from, 'hub');
+  assert.deepEqual(got.body, { command: 'echo hi', timeout: 600 });
+  assert.equal((await fetch(api + '/devices/alpha/exec')).status, 405);
+  d.close();
+  await wait(300);
+});
+
 test('a device that goes silent is dropped', async () => {
   const d = new FakeDevice((_q, r) => r.end());
   assert.equal(await d.link('alpha', token, true), 'ok');
