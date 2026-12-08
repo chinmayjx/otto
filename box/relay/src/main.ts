@@ -8,15 +8,18 @@ import { Device } from './device.js';
 import { Tunnel } from './tunnel.js';
 import { Clips } from './clips.js';
 import { serve, serveBox } from './api.js';
+import { Devices } from './devices.js';
 
 const config = loadConfig();
 const sessions = new Sessions(config.stateFile);
-const tunnel = new Tunnel(config.token);
+const devices = new Devices(config.devicesFile, config.devicesState);
+const tunnel = new Tunnel(config.token, console.log, devices);
+devices.attach(tunnel);
 const browser = new Browser(tunnel, sessions);
 const device = new Device(tunnel);
 const clips = new Clips(config.clipsDir);
 
 tunnel.listen(config.tailnetHost, config.tunnelPort, config.pipePort);
-serve(config.localPort, browser, device, sessions, clips);
-serveBox(tunnel, clips, config.voicePort);
+const { handle } = serve(config.localPort, browser, device, sessions, clips, devices);
+serveBox(tunnel, clips, config.voicePort, devices, handle);
 clips.prune();

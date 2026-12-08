@@ -32,6 +32,9 @@ clips_dir = "${dir}/clips"
 token_file = "${dir}/token"
 [voice]
 port = ${ports.voice}
+[devices]
+registry = "${dir}/devices.json"
+state_file = "${dir}/devices-state.json"
 `);
   const main = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'main.js');
   relay = spawn(process.execPath, [main], { env: { ...process.env, OTTO_CONFIG: path.join(dir, 'config.toml') }, stdio: ['ignore', 'pipe', 'inherit'] });

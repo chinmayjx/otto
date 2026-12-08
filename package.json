@@ -7,6 +7,7 @@
     "box/relay",
     "box/bots",
     "cli",
+    "box/device",
     "mcp",
     "adapters"
   ],

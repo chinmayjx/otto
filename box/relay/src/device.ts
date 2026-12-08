@@ -16,7 +16,7 @@
 // or 4xx/5xx with the reason as text.
 import http from 'node:http';
 import type net from 'node:net';
-import type { Phone, Tunnel } from './tunnel.js';
+import type { Peer, Phone, Service, Tunnel } from './tunnel.js';
 
 /** Commands that touch the screen. */
 const SCREEN = new Set(['screenshot', 'ui', 'tap', 'longpress', 'swipe', 'text', 'paste', 'clear', 'key', 'launch', 'forcestop', 'install', 'uninstall', 'logcat']);
@@ -29,22 +29,28 @@ export interface Reply { result: any; body: Buffer | null }
 
 export const NO_DEVICE = 'The phone is not connected: open the Otto app on the phone and turn on its handle.';
 
-/** HTTP over one phone's device pipes: idle ones kept alive, spares opened ahead of need. */
-class PipeAgent extends http.Agent {
+/** HTTP over one peer's pipes for a service (the phone's device API, a device's chats): idle ones kept alive, spares opened ahead of need. */
+export class PipeAgent extends http.Agent {
   private spares: net.Socket[] = [];
   private opening = 0;
 
-  constructor(private tunnel: Tunnel, readonly phone: Phone) {
+  constructor(private tunnel: Tunnel, readonly peer: Peer, private service: Service = 'device', private spare = SPARE) {
     super({ keepAlive: true, maxSockets: 8, maxFreeSockets: 4, timeout: IDLE_MS });
     this.topUp();
   }
 
+  /** The peer's link is still the one this agent was made for. */
+  private up(): boolean {
+    const p = this.peer;
+    return p.kind === 'device' ? this.tunnel.devices.get(p.name) === p : this.tunnel.phones.has(p);
+  }
+
   private topUp() {
-    while (this.spares.length + this.opening < SPARE && this.tunnel.phones.has(this.phone)) {
+    while (this.spares.length + this.opening < this.spare && this.up()) {
       this.opening++;
-      this.tunnel.openPipe(this.phone, 'device').then(s => {
+      this.tunnel.openPipe(this.peer, this.service).then(s => {
         this.opening--;
-        if (!this.tunnel.phones.has(this.phone)) return void s.destroy();
+        if (!this.up()) return void s.destroy();
         s.once('close', () => { this.spares = this.spares.filter(x => x !== s); });
         this.spares.push(s);
       }, () => { this.opening--; });
@@ -61,7 +67,7 @@ class PipeAgent extends http.Agent {
       cb(null, spare.resume());
       return;
     }
-    this.tunnel.openPipe(this.phone, 'device').then(s => cb(null, s.resume()), e => cb(e, null));
+    this.tunnel.openPipe(this.peer, this.service).then(s => cb(null, s.resume()), e => cb(e, null));
   }
 
   close() {
@@ -89,7 +95,7 @@ export class Device {
   status() {
     const a = this.current();
     if (!a) return { connected: false };
-    const { info, app, since } = a.phone;
+    const { info, app, since } = a.peer as Phone;
     return { connected: true, device: info.device, android: info.android, agent: info.app ?? app, since: new Date(since).toISOString() };
   }
 

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { bot } from './bots.js';
 import { channel, schedule, send } from './schedules.js';
 import { sessions } from './sessions.js';
+import { devices, setup } from './devices.js';
 import { loadConfig, session, relay, browser, phone, saveShot, desktopShot, pairing, pairingLink, OttoError } from './lib.js';
 
 const HELP = `otto: the phone, its browser and the box's desktop, for agents and people
@@ -85,14 +86,25 @@ Schedules (a prompt run at a time, as a fresh session on this box; times in [sch
   otto schedule runs [<name>] [--limit N]  recent runs: when, status, transcript
   otto schedule runs <name> <run>          what that run did
 
-Sessions (the user's Claude Code sessions on this box, read from what Claude Code keeps on disk):
-  otto sessions list [--all] [--limit N] [--json]
+Devices (the user's machines on the Otto hub, each linked to it by otto-device):
+  otto devices [--json]                    each one: online or offline and since when, host, agents, version
+  otto devices rm <name>                   on the hub: forget a device and drop its link
+  otto setup --hub <hub> [--name N]        make this machine a device: register with the hub over the tailnet, write
+                                           [device] into the config, and run otto-device as a service (again: a new
+                                           token). Options: --port 9401 --pipe-port 9402 --local-port 9334 --no-service
+
+Sessions (the user's Claude Code sessions, read from what Claude Code keeps on disk; --device: on that machine):
+  otto sessions list [--device D|all] [--all] [--limit N] [--json]
                                            running ones and those active in the last 3 days (--all: every one),
                                            newest first: id, name and title, folder, last active, busy/idle/not
-                                           running, remote (a Remote Control chat)
-  otto sessions send <id|name> [text]      a message into that session (text from stdin when not given), headed
+                                           running, remote (a Remote Control chat); --device all: every online device
+  otto sessions send [--device D] <id|name> [text]
+                                           a message into that session (text from stdin when not given), headed
                                            with who sent it and how to reply (otto send otto_voice): live into a
                                            running one, else it's continued in the background (claude --bg --resume)
+  otto sessions start [--device D] [--cwd DIR] [--name N] [--model M] [text]
+                                           a new chat in the background there (claude --bg, never Remote Control),
+                                           headed like a message; --cwd is a folder on that machine
 
 Bots (chat bots, each one long-running agent conversation on this box; the otto-bots service runs them):
   otto bot add <name> --channel telegram [--cwd DIR] [--model M] [--permission-mode MODE]
@@ -112,7 +124,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
+const BOOLEAN = new Set(['no-service', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };
@@ -296,6 +308,12 @@ async function main(argv: string[]) {
 
     case 'sessions': case 'session':
       return sessions(config, cmd, a, out);
+
+    case 'devices': case 'device':
+      return devices(config, cmd, a, out);
+
+    case 'setup':
+      return setup(config, parseArgs(argv.slice(1)), out);
 
     case 'artifact': {
       // The artifact hub's own CLI, until it moves into hub/artifacts.

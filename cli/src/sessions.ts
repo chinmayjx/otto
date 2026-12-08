@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { configDir } from './bots.js';
-import { type Config, OttoError } from './lib.js';
+import { type Config, OttoError, relay } from './lib.js';
+import { ago as since, listDevices } from './devices.js';
 import { readStdin, sender } from './schedules.js';
 
 type Out = (s: string) => void;
@@ -25,9 +26,12 @@ export interface AgentSession {
   pid?: number;
 }
 
+export interface Started { id: string; name: string; cwd: string; how: 'started'; detail: string }
+
 interface Adapter {
   list(o: { since: number }): AgentSession[];
   send(id: string, text: string): Promise<{ how: 'live' | 'resumed'; detail: string }>;
+  start(o: { text: string; cwd: string; name: string; model?: string; permissionMode?: string }): Promise<Started>;
 }
 
 const ADAPTERS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../adapters');
@@ -56,16 +60,17 @@ export async function listSessions(since: number): Promise<AgentSession[]> {
 }
 
 const label = (s: AgentSession) => [s.name, s.title].filter(Boolean).join(': ') || '(untitled)';
-const folder = (cwd: string | null) => cwd ? cwd.replace(os.homedir(), '~') : '-';
+const folder = (cwd: string | null) => cwd ? cwd.replace(os.homedir(), '~').replace(/^\/home\/[^/]+(?=\/|$)/, '~') : '-';
 
 function ago(ms: number): string {
   const m = Math.round((Date.now() - ms) / 60_000);
   return m < 1 ? 'just now' : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
 }
 
-function table(list: AgentSession[]): string {
-  const rows = list.map(s => [s.id.slice(0, 8), label(s).slice(0, 60), folder(s.cwd), ago(s.lastActive), s.state, s.remote ? 'remote' : '']);
-  const width = rows.reduce((w, r) => w.map((n, i) => Math.max(n, r[i].length)), [0, 0, 0, 0, 0, 0]);
+function table(list: (AgentSession & { device?: string })[]): string {
+  const withDevice = list.some(s => s.device);
+  const rows = list.map(s => [...(withDevice ? [s.device ?? ''] : []), s.id.slice(0, 8), label(s).slice(0, 60), folder(s.cwd), ago(s.lastActive), s.state, s.remote ? 'remote' : '']);
+  const width = rows.reduce((w, r) => w.map((n, i) => Math.max(n, r[i].length)), rows[0]?.map(() => 0) ?? []);
   return rows.map(r => r.map((c, i) => i < r.length - 1 ? c.padEnd(width[i]) : c).join('  ').trimEnd()).join('\n');
 }
 
@@ -95,17 +100,60 @@ export function resolve(list: AgentSession[], query: string): AgentSession {
   throw new OttoError(`no session matches "${query}" (otto sessions list --all)`);
 }
 
-/** Sends text to the session `query` means, headed with who sent it and how to answer; where it went, and how. */
-export async function sendToSession(config: Config, query: string, text: string) {
+/** The line a message starts with: who it's from, and how to answer the user. */
+export const header = (from: string) => `[From ${from} via Otto. Reply to the user with: otto send otto_voice "…"]`;
+
+/** Text, as given, into the session `query` means (on this machine): where it went, and how. */
+export async function deliver(query: string, text: string) {
   const s = resolve(await listSessions(0), query);
-  const body = `[From ${sender(config)} via Otto. Reply to the user with: otto send otto_voice "…"]\n\n${text}`;
-  const r = await (await adapter(s.agent)).send(s.id, body);
+  const r = await (await adapter(s.agent)).send(s.id, text);
   return { session: s, ...r };
 }
 
+/** Sends text to the session `query` means, headed with who sent it and how to answer; where it went, and how. */
+export async function sendToSession(config: Config, query: string, text: string) {
+  return deliver(query, `${header(sender(config))}\n\n${text}`);
+}
+
+/** A new chat on this machine, in the background (never Remote Control): its id. */
+export async function startSession(o: { text: string; cwd: string; name?: string; model?: string; agent?: string; permissionMode?: string }): Promise<Started> {
+  const cwd = o.cwd.replace(/^~(?=\/|$)/, os.homedir());
+  fs.mkdirSync(cwd, { recursive: true });
+  const name = o.name || `otto ${new Date().toISOString().slice(5, 16).replace('T', ' ')}`;
+  return (await adapter(o.agent ?? 'claude')).start({ text: o.text, cwd, name, model: o.model, permissionMode: o.permissionMode ?? 'auto' });
+}
+
+/** A device's chats, through the hub. */
+async function remoteList(config: Config, device: string, a: Args): Promise<AgentSession[]> {
+  const q = new URLSearchParams();
+  if (a.all) q.set('all', '1');
+  if (a.limit) q.set('limit', String(a.limit));
+  return (await (await relay(config, 'GET', `/devices/${encodeURIComponent(device)}/sessions?${q}`)).json()).sessions;
+}
+
+const asJson = (list: (AgentSession & { device?: string })[]) => JSON.stringify(list.map(s => ({ ...s, lastActive: new Date(s.lastActive).toISOString() })), null, 2);
+
 export async function sessions(config: Config, cmd: string | undefined, a: Args, out: Out) {
+  const device: string | undefined = a.device;
   switch (cmd) {
     case undefined: case 'list': case 'ls': {
+      if (device === 'all') {
+        const devices = await listDevices(config);
+        const up = devices.filter(d => d.state === 'online');
+        const lists = await Promise.all(up.map(async d => {
+          try { return (await remoteList(config, d.name, a)).map(s => ({ ...s, device: d.name })); } catch (e: any) { return [{ error: `${d.name}: ${e.message}` }] as any[]; }
+        }));
+        const all = lists.flat().filter(s => !s.error).sort((x, y) => y.lastActive - x.lastActive);
+        const notes = [...lists.flat().filter(s => s.error).map(s => s.error), ...devices.filter(d => d.state !== 'online').map(d => `${d.name}: offline, last seen ${since(d.lastSeen)}`)];
+        const shown = a.limit ? all.slice(0, Number(a.limit)) : all;
+        if (a.json) return out(asJson(shown));
+        return out([shown.length ? table(shown) : 'no sessions on any device', ...notes].join('\n'));
+      }
+      if (device && device !== config.device) {
+        const list = await remoteList(config, device, a);
+        if (a.json) return out(asJson(list));
+        return out(list.length ? table(list) : `no sessions on ${device}${a.all ? '' : ' in the last 3 days (--all for older ones)'}`);
+      }
       let list = await listSessions(a.all ? 0 : Date.now() - RECENT);
       if (a.limit) list = list.slice(0, Number(a.limit));
       if (a.json) return out(JSON.stringify(list.map(s => ({ ...s, lastActive: new Date(s.lastActive).toISOString() })), null, 2));
@@ -116,6 +164,11 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       if (!query) throw new OttoError('missing a session: otto sessions send <id|name> "text" (text from stdin when not given)');
       const text = words.length ? words.join(' ') : readStdin().trim();
       if (!text) throw new OttoError('nothing to send: give the text, or pipe it in');
+      if (device && device !== config.device) {
+        const r = await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/send`, { chat: query, text: `${header(sender(config))}\n\n${text}` })).json();
+        if (a.json) return out(JSON.stringify(r));
+        return out(`sent to ${[r.name, r.title].filter(Boolean).join(': ') || '(untitled)'} (${String(r.id).slice(0, 8)}, ${folder(r.cwd)}) on ${device}, ${r.how}: ${r.detail}`);
+      }
       let r;
       try { r = await sendToSession(config, query, text); } catch (e: any) {
         throw e instanceof OttoError ? e : new OttoError(e.message);
@@ -124,6 +177,16 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       if (a.json) return out(JSON.stringify({ id: r.session.id, name: r.session.name, title: r.session.title, how: r.how, detail: r.detail }));
       return out(`sent to ${where}, ${r.how === 'live' ? 'live' : 'resumed'}: ${r.detail}`);
     }
+    case 'start': case 'new': {
+      const text = a._.length ? a._.join(' ') : readStdin().trim();
+      if (!text) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--cwd DIR] [--name N] "text"');
+      const body = { text: `${header(sender(config))}\n\n${text}`, cwd: a.cwd, name: a.name, model: a.model };
+      const r: Started = device && device !== config.device
+        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions`, body)).json()
+        : await startSession({ ...body, cwd: a.cwd ?? process.cwd() }).catch((e: any) => { throw new OttoError(e.message); });
+      if (a.json) return out(JSON.stringify(r));
+      return out(`started "${r.name}" (${String(r.id).slice(0, 8)}) in ${folder(r.cwd)}${device ? ` on ${device}` : ''}: ${r.detail}`);
+    }
   }
-  throw new OttoError('otto sessions list [--all] [--json] | otto sessions send <id|name> [text]');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text]');
 }
