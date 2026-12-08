@@ -98,6 +98,25 @@ function tailnetName(): string | null {
   try { return JSON.parse(r.stdout).Self.DNSName.split('.')[0] || null; } catch { return null; }
 }
 
+/**
+ * What the agents on this machine need to use Otto: the otto command on PATH (~/.local/bin/otto, run by the Node that
+ * runs this, unless an otto is on PATH already), and Claude Code set up for it (adapters/claude/setup.mjs: its
+ * instructions, `otto send` allowed, the eyes MCP server). Without them a chat here can't reply.
+ */
+function forAgents(out: Out) {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const bin = path.join(os.homedir(), '.local/bin');
+  const mine = path.join(bin, 'otto');
+  const found = spawnSync('/bin/sh', ['-c', 'command -v otto'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).stdout.trim();
+  if (!found || found === mine) {
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(mine, `#!/bin/sh\n# Otto's CLI, from ${root} (otto setup)\nexec "${process.execPath}" "${path.join(root, 'cli/dist/main.js')}" "$@"\n`, { mode: 0o755 });
+    out(`otto: ${mine}`);
+  } else out(`otto: already on PATH (${found})`);
+  const r = spawnSync(process.execPath, [path.join(root, 'adapters/claude/setup.mjs')], { encoding: 'utf8' });
+  out((r.stdout + r.stderr).trim().split('\n').map(l => `claude: ${l}`).join('\n'));
+}
+
 export async function setup(config: Config, a: Args, out: Out) {
   const hub = a.hub;
   if (!hub) throw new OttoError('otto setup --hub <hub> [--name N] [--port 9401] [--pipe-port 9402] [--local-port 9334] [--no-service]');
@@ -132,6 +151,7 @@ export async function setup(config: Config, a: Args, out: Out) {
   fs.writeFileSync(file, withSection(text, section));
   out(`registered with ${hub} as "${name}"; [device] written to ${file}, the token to ${tokenFile}`);
 
+  forAgents(out);
   const main = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../box/device/dist/main.js');
   if (a['no-service']) return out(`start the link with: node ${main}`);
   const unit = [

@@ -23,9 +23,10 @@ console.log(`settings: ${settingsFile} (session command, Bash(otto send:*) allow
 const eyes = path.join(OTTO, 'mcp/dist/main.js');
 const stateFile = path.join(HOME, '.claude.json');
 const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
-state.mcpServers = { ...state.mcpServers, 'otto-eyes': { type: 'stdio', command: 'node', args: [eyes], env: {} } };
+// The Node running this: on a machine whose own node is too old, the one Otto was set up with.
+state.mcpServers = { ...state.mcpServers, 'otto-eyes': { type: 'stdio', command: process.execPath, args: [eyes], env: {} } };
 write(stateFile, JSON.stringify(state, null, 2) + '\n');
-console.log(`MCP: otto-eyes -> node ${eyes} (${stateFile})`);
+console.log(`MCP: otto-eyes -> ${process.execPath} ${eyes} (${stateFile})`);
 
 const instructions = path.join(HOME, '.claude/CLAUDE.md');
 installInstructions(instructions);
