@@ -96,6 +96,11 @@ class DeviceSheet(
             pillRow.addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(6) })
         }
         root.addView(pillRow)
+        // A line across the whole menu: the pills are the phone's and the hub's, the sheet below is the machines'.
+        root.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(1))).apply {
+                topMargin = dp(12); marginStart = -dp(10); marginEnd = -dp(10)
+            })
 
         // The sheet: the names pinned on the left, the machines' columns scrolling beside them.
         val sheet = LinearLayout(ctx)
@@ -160,7 +165,7 @@ class DeviceSheet(
         }
         scroll.addView(cols)
         sheet.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(sheet, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        root.addView(sheet, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
         if (devices.isEmpty()) {
             root.addView(text("No machines yet. On one: otto setup --hub <hub>", 12f, BrowserService.MUTED).apply { setPadding(dp(4), dp(10), dp(4), 0) })
         }

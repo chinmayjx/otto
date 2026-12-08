@@ -926,6 +926,16 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             hide() // the share sheet opens under the second screen
         }
         override fun hide() = this@Screen.hide()
+
+        /** A link, to whichever app the system gives it to (its own app, or the browser); the screen steps aside. */
+        override fun openUrl(url: String) {
+            try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                animateTo(0f)
+            } catch (e: Exception) {
+                toast(ctx, "Nothing on this phone opens $url")
+            }
+        }
         override fun artifactsChanged() = refreshArtifacts()
         override fun showDevbox() {
             closeViewer(refresh = false)
