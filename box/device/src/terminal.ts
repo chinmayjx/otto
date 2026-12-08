@@ -62,6 +62,9 @@ finally:
     except OSError: pass
 `;
 
+// Between the fields of tmux's -F output: printable, since tmux 3.5 and later turn a tab into "_".
+const SEP = '|:|';
+
 const tmux = (...args: string[]) => new Promise<string>((resolve, reject) =>
   execFile('tmux', args, { timeout: 3000, encoding: 'utf8' }, (e, out) => (e ? reject(e) : resolve(out.replace(/\n$/, '')))));
 
@@ -105,18 +108,18 @@ async function windows(clientPid: number, msg: any) {
   try {
     const current = async () => {
       for (let i = 0; i < 20; i++) {
-        const rows = (await tmux('list-clients', '-F', '#{client_pid}\t#{client_tty}\t#{session_name}:#{window_id}')).split('\n');
-        const mine = rows.map(r => r.split('\t')).find(r => Number(r[0]) === clientPid);
+        const rows = (await tmux('list-clients', '-F', ['#{client_pid}', '#{client_tty}', '#{session_name}:#{window_id}'].join(SEP))).split('\n');
+        const mine = rows.map(r => r.split(SEP)).find(r => Number(r[0]) === clientPid);
         if (mine) return { tty: mine[1], target: mine[2] };
         await new Promise(r => setTimeout(r, 50));
       }
       return null;
     };
     let cur = await current();
-    const rows = await tmux('list-windows', '-a', '-F', '#{session_name}\t#{window_id}\t#{window_name}\t#{pane_current_command}\t#{@ccm_session}');
+    const rows = await tmux('list-windows', '-a', '-F', ['#{session_name}', '#{window_id}', '#{window_name}', '#{pane_current_command}', '#{@ccm_session}'].join(SEP));
     const titles = new Map<string, string>();
     const list = rows.split('\n').filter(Boolean).map(line => {
-      const [session, id, name, command, owner] = line.split('\t');
+      const [session, id, name, command, owner] = line.split(SEP);
       const group = owner ? `claude:${owner}` : session.startsWith('rcf-') ? 'remote' : `tmux:${session}`;
       if (!titles.has(group)) titles.set(group, owner ? chatTitle(owner) : group === 'remote' ? 'Claude remote control' : session);
       return { id, target: `${session}:${id}`, name, command, group, title: titles.get(group)!, session };
