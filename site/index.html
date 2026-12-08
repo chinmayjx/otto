@@ -3,22 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Otto: your phone, on steroids</title>
-    <meta name="description" content="Run and steer all your AI agents from your phone, by tap or by voice. They can use your phone too, and everything they make lands in one place." />
+    <title>Otto: all your agents, all your machines, one phone</title>
+    <meta name="description" content="Otto is the control centre for the AI agents on your laptops and cloud boxes. See every chat, steer it by tap or by voice, and let agents use your phone." />
     <meta name="color-scheme" content="dark light" />
-    <meta property="og:title" content="Otto: your phone, on steroids" />
-    <meta property="og:description" content="Run your AI agents on a powerful machine. See, steer and talk to them from your phone." />
+    <meta property="og:title" content="Otto: all your agents, all your machines, one phone" />
+    <meta property="og:description" content="The control centre for the AI agents on your laptops and cloud boxes, on your phone." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="style.css?v=5" />
+    <link rel="stylesheet" href="style.css?v=6" />
   </head>
   <body>
     <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
     <header class="bar">
       <a class="mark" href="./"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
       <nav>
-        <a href="#how">How it works</a>
+        <a href="#machines">Machines</a>
+        <a href="#install">Set it up</a>
         <a href="https://github.com/chinmayjx/otto">GitHub</a>
       </nav>
     </header>
@@ -26,15 +27,110 @@
     <main>
       <section class="hero">
         <div class="hero-text">
-          <h1>Your phone, on steroids.</h1>
-          <p class="sub">Run and steer all your AI agents from your phone, by tap or by voice. They can use your phone too, and everything they make lands in one place.</p>
-          <p class="who">For people who code with AI agents like Claude Code and Codex, and want to do it away from a desk.</p>
+          <p class="eyebrow">Your phone, on steroids</p>
+          <h1>All your agents. All your machines. One phone.</h1>
+          <p class="sub">Otto is the control centre for the AI agents on your laptops and cloud boxes. See every chat, steer it by tap or by voice, and let agents use your phone as their hands.</p>
           <div class="actions">
             <a class="button primary" href="https://github.com/chinmayjx/otto">View on GitHub</a>
-            <a class="button" href="https://github.com/chinmayjx/otto/tree/main/install">Try it</a>
+            <a class="button" href="#install">Set it up</a>
           </div>
-          <p class="fine">Open source · Android · early access: setup is by hand for now</p>
+          <p class="works"><span>Works with</span><b>Claude Code</b><b>Codex</b><b>Antigravity</b><span>and any agent that can run a command</span></p>
         </div>
+        <div class="hero-demo">
+          <figure class="phone" aria-label="Mock-up of the Otto app: every machine, with the agent chats running on each">
+            <div class="screen">
+              <div class="status"><span>9:41</span><span class="status-icons"></span></div>
+              <div class="m-head"><b>Machines</b><span>3 online</span></div>
+              <div class="m-list">
+                <section class="dev on"><header><i class="dot"></i><b>devbox</b><em>hub</em><span>cloud · always on</span></header><ul><li class="busy"><span class="s-name">website</span><span class="s-agent">Claude Code</span><span class="s-state">working</span></li><li class="ask"><span class="s-name">api rate limits</span><span class="s-agent">Codex</span><span class="s-state">needs you</span></li></ul></section>
+                <section class="dev on"><header><i class="dot"></i><b>macbook</b><span>online</span></header><ul><li class="busy"><span class="s-name">ios build</span><span class="s-agent">Antigravity</span><span class="s-state">working</span></li></ul></section>
+                <section class="dev on"><header><i class="dot"></i><b>lenovo</b><span>online</span></header><ul><li class=""><span class="s-name">otto app</span><span class="s-agent">Claude Code</span><span class="s-state">done · 2m</span></li></ul></section>
+                <section class="dev"><header><i class="dot"></i><b>ec2-build</b><span>asleep · wakes for work</span></header><ul><li class=""><span class="s-name">nightly checks</span><span class="s-agent">schedule</span><span class="s-state">02:00</span></li></ul></section>
+              </div>
+              <div class="m-tabs"><span class="on">Chats</span><span>Files</span><span>Terminal</span><span>Desktop</span></div>
+              <div class="pill"><span class="orb"></span>Call Otto</div>
+            </div>
+          </figure>
+        </div>
+      </section>
+
+      <ul class="trust" aria-label="What Otto is">
+        <li><b>Open source</b>MIT licensed</li>
+        <li><b>Your own network</b>nothing on the public internet</li>
+        <li><b>Your own subscriptions</b>Otto never sees your logins</li>
+        <li><b>No agent of its own</b>it steers the ones you use</li>
+      </ul>
+
+      <section class="how" id="machines">
+        <div class="how-text">
+          <h2>Every machine, in one place.</h2>
+          <p class="lede">An always-on hub links your laptop, your Mac and your cloud boxes. Each one’s chats, files, terminal, desktop and status show up on your phone.</p>
+          <ol class="steps">
+            <li><b>The hub never sleeps.</b> It wakes a sleeping machine when there’s work for it, and lets it sleep again after.</li>
+            <li><b>Work goes where it belongs.</b> Start a chat on the machine that has the code. Run a heavy build on the cloud box, not the laptop.</li>
+            <li><b>Schedules pick a machine.</b> A prompt runs at a set time on the device you choose, and reports back on Telegram.</li>
+          </ol>
+        </div>
+        <svg class="neon arch" viewBox="0 0 360 670" role="img" aria-label="A laptop, a cloud box and a Mac at the top, each with the otto CLI, connect to the Otto Hub in the centre, which holds artifacts, the relay, sessions, schedules and sandboxed bots. The hub connects to the phone at the bottom.">
+        <defs>
+        <linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="132" x2="0" y2="236"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient>
+        <linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="408" x2="0" y2="458"><stop offset="0" stop-color="var(--hub)" /><stop offset="1" stop-color="var(--phone)" /></linearGradient>
+        </defs>
+        <!-- wires: devices → hub → phone -->
+        <g stroke="url(#g1)">
+        <path class="wire" d="M62 132C62 190 140 180 140 236" /><path class="flow" d="M62 132C62 190 140 180 140 236" />
+        <path class="wire" d="M180 132V236" /><path class="flow" d="M180.01 132V236" />
+        <path class="wire" d="M298 132C298 190 220 180 220 236" /><path class="flow" d="M298 132C298 190 220 180 220 236" />
+        </g>
+        <g stroke="url(#g2)"><path class="wire" d="M180 408V458" /><path class="flow" d="M180.01 408V458" /></g>
+        <!-- Laptop -->
+        <g class="ic dev"><rect x="40" y="22" width="44" height="29" rx="3.5" /><path d="M32 58H92M54 58v-1.5h16V58" /></g>
+        <text class="t mid" x="62" y="84">Laptop</text>
+        <!-- Cloud box: a server -->
+        <g class="ic dev"><rect x="158" y="18" width="44" height="17" rx="3.5" /><rect x="158" y="41" width="44" height="17" rx="3.5" /><path d="M166 26.5h.01M166 49.500h.01M176 26.500h14M176 49.500h14" /></g>
+        <text class="t mid" x="180" y="84">Cloud box</text>
+        <!-- Container: a cube -->
+        <g class="ic dev"><path d="M298 16l20 10.500v23L298 60l-20-10.500v-23zM278 26.500L298 37l20-10.500M298 37v23" /></g>
+        <text class="t mid" x="298" y="84">Mac</text>
+        <g>
+        <rect class="tag" x="12" y="94" width="100" height="24" rx="12" /><text class="c mid" x="62" y="110">otto CLI · agents</text>
+        <rect class="tag" x="130" y="94" width="100" height="24" rx="12" /><text class="c mid" x="180" y="110">otto CLI · agents</text>
+        <rect class="tag" x="248" y="94" width="100" height="24" rx="12" /><text class="c mid" x="298" y="110">otto CLI · agents</text>
+        </g>
+        <!-- Hub -->
+        <rect class="panel" x="30" y="238" width="300" height="170" rx="18" />
+        <rect class="ic hubc" x="30" y="238" width="300" height="170" rx="18" />
+        <text class="t" x="48" y="264" style="font-size:15px">Otto Hub</text>
+        <text class="d" x="118" y="264">always on</text>
+        <g class="ic hubc" style="stroke-width:1.5">
+        <path d="M50 280h9l4 4v12H50zM54 288h5M54 292h5" />
+        <path d="M192 284h14m-4-4l4 4-4 4M206 293h-14m4-4l-4 4 4 4" />
+        <path d="M50 314h.01M50 320h.01M50 326h.01M55 314h9M55 320h9M55 326h9" />
+        <circle cx="199" cy="320" r="7.500" /><path d="M199 316v4.500l3 2" />
+        </g>
+        <text class="c" x="74" y="292">Artifacts</text><text class="c" x="216" y="292">Relay</text>
+        <text class="c" x="74" y="324">Sessions</text><text class="c" x="216" y="324">Schedules</text>
+        <rect x="46" y="346" width="268" height="46" rx="12" fill="none" stroke="var(--quiet)" stroke-dasharray="4 3" />
+        <g class="ic hubc" style="stroke-width:1.5"><rect x="58" y="361" width="16" height="13" rx="3.500" /><path d="M63 367h.01M69 367h.01M66 361v-3.500" /></g>
+        <text class="c" x="84" y="366">Bots: assistant, Telegram</text>
+        <text class="d" x="84" y="381">each in a sandbox</text>
+        <!-- Phone -->
+        <rect class="panel" x="114" y="460" width="132" height="202" rx="26" />
+        <rect class="ic ph" x="114" y="460" width="132" height="202" rx="26" />
+        <path class="ic ph" d="M168 474h24" />
+        <rect class="fill-hub" x="241" y="520" width="5" height="36" rx="2.500" style="filter:var(--glow)" />
+        <text class="t mid" x="180" y="510">Phone</text>
+        <text class="d mid" x="180" y="525">Otto app</text>
+        <text class="c mid" x="180" y="556">Second screen</text>
+        <text class="c mid" x="180" y="578">Browser for agents</text>
+        <text class="c mid" x="180" y="600">Device control</text>
+        <text class="c mid" x="180" y="622">Voice</text>
+        </svg>
+      </section>
+
+      <section class="agents">
+        <h2>Not another agent.</h2>
+        <p class="lede">Others want to be <em>the</em> agent. Otto is the place you steer <em>all</em> of yours from: on the subscriptions you already pay for, in the apps you already use.</p>
         <div class="pair">
           <figure>
           <figcaption><b>At your desk</b><span>The chat on one screen. What the agent makes on the other.</span></figcaption>
@@ -106,142 +202,87 @@
           </svg>
           </figure>
         </div>
-        <p class="beside">Otto works beside the chat app you already use. It doesn’t replace it.</p>
+        <p class="beside">What an agent makes opens over your chat, the way a second monitor would.</p>
       </section>
 
       <section class="more">
-        <h2>Why stop at the desk?</h2>
-        <p class="lede">Once an agent can reach your phone, it can do more than show you its work.</p>
+        <h2>Then it goes past the desk.</h2>
+        <p class="lede">Once agents can reach your phone, they can do more than show you their work.</p>
         <div class="cards">
           <article>
-            <svg class="neon" viewBox="0 0 240 150" role="img" aria-label="A browser window with a form, and the agent’s cursor filling it in">
-              <g class="ic art"><rect x="30" y="12" width="180" height="126" rx="10" /><path d="M30 40H210" /><rect x="44" y="20" width="112" height="12" rx="6" /><path d="M186 26h.01M196 26h.01" /></g>
-              <g class="ic frame"><rect x="46" y="52" width="148" height="18" rx="6" /><path d="M56 61h52" /><rect x="46" y="104" width="62" height="20" rx="10" /></g>
-              <g class="ic chat"><rect x="46" y="78" width="148" height="18" rx="6" /><path d="M56 87h34" /><path d="M152 84v17l4.500-4 3.500 7.500 3-1.500-3.500-7.500h6z" /></g>
+            <svg class="neon" viewBox="0 0 240 150" role="img" aria-label="A voice call: a glowing orb with sound waves">
+            <g class="ic art"><circle cx="120" cy="62" r="20" /><path d="M120 54v16M112 58v8M128 58v8" /></g>
+            <g class="ic chat"><path d="M88 44a28 28 0 0 0 0 36M152 44a28 28 0 0 1 0 36" /></g>
+            <g class="ic ph" style="opacity:.8"><path d="M72 34a44 44 0 0 0 0 56M168 34a44 44 0 0 1 0 56" /></g>
+            <g class="ic frame"><rect x="76" y="110" width="88" height="26" rx="13" /><path d="M110 123h30" /><path d="M150 119l6 8M156 119l-6 8" /></g>
+            <circle class="fart" cx="92" cy="123" r="6" />
             </svg>
-            <h3>It drives a browser.</h3>
-            <p>A real browser on your phone, signed in as you. Watch it work, and take over for a login.</p>
+            <h3>You call it.</h3>
+            <p>Say what you want. Otto hands it to the right chat on the right machine, and that chat reports back by voice.</p>
+          </article>
+          <article>
+            <svg class="neon" viewBox="0 0 240 150" role="img" aria-label="A browser window with a form, and the agent’s cursor filling it in">
+            <g class="ic art"><rect x="30" y="12" width="180" height="126" rx="10" /><path d="M30 40H210" /><rect x="44" y="20" width="112" height="12" rx="6" /><path d="M186 26h.01M196 26h.01" /></g>
+            <g class="ic frame"><rect x="46" y="52" width="148" height="18" rx="6" /><path d="M56 61h52" /><rect x="46" y="104" width="62" height="20" rx="10" /></g>
+            <g class="ic chat"><rect x="46" y="78" width="148" height="18" rx="6" /><path d="M56 87h34" /><path d="M152 84v17l4.500-4 3.500 7.500 3-1.500-3.500-7.500h6z" /></g>
+            </svg>
+            <h3>It uses your browser.</h3>
+            <p>On your phone, signed in as you: real forms, real payments. You watch, and take over when you want.</p>
           </article>
           <article>
             <svg class="neon" viewBox="0 0 240 150" role="img" aria-label="An app the agent built, landing on the phone’s home screen">
-              <g class="ic chat"><path d="M40 52l18 9.500v21L40 92l-18-9.500v-21zM22 61.500L40 71l18-9.500M40 71v21" /></g>
-              <path class="wire" stroke="var(--chat)" d="M64 76C90 76 100 100 126 104" /><path class="flow" stroke="var(--chat)" d="M64 76C90 76 100 100 126 104" />
-              <g class="ic ph"><rect x="112" y="8" width="84" height="134" rx="15" /><path d="M144 18h20" /></g>
-              <g class="ic frame"><rect x="124" y="32" width="15" height="15" rx="4.500" /><rect x="146.500" y="32" width="15" height="15" rx="4.500" /><rect x="169" y="32" width="15" height="15" rx="4.500" /><rect x="124" y="56" width="15" height="15" rx="4.500" /><rect x="146.500" y="56" width="15" height="15" rx="4.500" /><rect x="169" y="56" width="15" height="15" rx="4.500" /></g>
-              <g class="ic chat"><rect x="128" y="92" width="24" height="24" rx="7" /><path d="M140 99v10M135 104h10" /></g>
+            <g class="ic chat"><path d="M40 52l18 9.500v21L40 92l-18-9.500v-21zM22 61.500L40 71l18-9.500M40 71v21" /></g>
+            <path class="wire" stroke="var(--chat)" d="M64 76C90 76 100 100 126 104" /><path class="flow" stroke="var(--chat)" d="M64 76C90 76 100 100 126 104" />
+            <g class="ic ph"><rect x="112" y="8" width="84" height="134" rx="15" /><path d="M144 18h20" /></g>
+            <g class="ic frame"><rect x="124" y="32" width="15" height="15" rx="4.500" /><rect x="146.500" y="32" width="15" height="15" rx="4.500" /><rect x="169" y="32" width="15" height="15" rx="4.500" /><rect x="124" y="56" width="15" height="15" rx="4.500" /><rect x="146.500" y="56" width="15" height="15" rx="4.500" /><rect x="169" y="56" width="15" height="15" rx="4.500" /></g>
+            <g class="ic chat"><rect x="128" y="92" width="24" height="24" rx="7" /><path d="M140 99v10M135 104h10" /></g>
             </svg>
             <h3>It builds you apps.</h3>
-            <p>Ask for one. The agent builds it, installs it on your phone and taps through it to test it.</p>
-          </article>
-          <article>
-            <svg class="neon" viewBox="0 0 240 150" role="img" aria-label="A voice call: a glowing orb with sound waves">
-              <g class="ic art"><circle cx="120" cy="62" r="20" /><path d="M120 54v16M112 58v8M128 58v8" /></g>
-              <g class="ic chat"><path d="M88 44a28 28 0 0 0 0 36M152 44a28 28 0 0 1 0 36" /></g>
-              <g class="ic ph" style="opacity:.8"><path d="M72 34a44 44 0 0 0 0 56M168 34a44 44 0 0 1 0 56" /></g>
-              <g class="ic frame"><rect x="76" y="110" width="88" height="26" rx="13" /><path d="M110 123h30" /><path d="M150 119l6 8M156 119l-6 8" /></g>
-              <circle class="fart" cx="92" cy="123" r="6" />
-            </svg>
-            <h3>You call it.</h3>
-            <p>Talk a task through on a walk. It works your phone, starts agents, and tells you when they’re done.</p>
+            <p>Ask for one. An agent builds it, installs it on your phone and taps through it to test it.</p>
           </article>
           <article>
             <svg class="neon" viewBox="0 0 240 150" role="img" aria-label="A chat with a bot that replies with an artifact">
-              <g class="ic ph"><rect x="118" y="14" width="96" height="22" rx="11" /><rect x="138" y="114" width="76" height="22" rx="11" /></g>
-              <g class="ic art"><rect x="8" y="46" width="18" height="15" rx="4.500" /><path d="M14 53h.01M20 53h.01M17 46v-4" /><rect x="34" y="44" width="122" height="22" rx="11" /><rect x="34" y="72" width="104" height="34" rx="9" /><path d="M46 81h8l3 3v13H46zM66 85h40M66 94h26" /></g>
+            <g class="ic ph"><rect x="118" y="14" width="96" height="22" rx="11" /><rect x="138" y="114" width="76" height="22" rx="11" /></g>
+            <g class="ic art"><rect x="8" y="46" width="18" height="15" rx="4.500" /><path d="M14 53h.01M20 53h.01M17 46v-4" /><rect x="34" y="44" width="122" height="22" rx="11" /><rect x="34" y="72" width="104" height="34" rx="9" /><path d="M46 81h8l3 3v13H46zM66 85h40M66 94h26" /></g>
             </svg>
-            <h3>Or you text it.</h3>
-            <p>You can also text it on Telegram. It shares context with your other sessions, so nothing gets explained twice.</p>
+            <h3>It reports back.</h3>
+            <p>Text it on Telegram, or let a schedule run overnight and message you with what matters.</p>
           </article>
         </div>
       </section>
 
-      <section class="how" id="how">
-        <div class="how-text">
-          <h2>How it works</h2>
-          <p class="lede">Your machines do the work. A small hub that never sleeps connects them. Your phone is the screen.</p>
-          <ol class="steps">
-            <li><b>Hands.</b> An agent on any machine calls <code>otto</code>, and the relay carries it to your phone: open a page, tap, install.</li>
-            <li><b>Work.</b> An agent publishes an artifact. The hub keeps it, and it opens over your chat.</li>
-            <li><b>Words.</b> You call or text a bot on the hub. It runs agents on your machines and tells you when they’re done.</li>
-          </ol>
-          <p class="fine">Claude Code and Codex, on your own subscriptions. Everything travels over your own Tailscale network.</p>
-        </div>
-        <svg class="neon arch" viewBox="0 0 360 670" role="img" aria-label="A laptop, a cloud box and a container at the top, each with the otto CLI, connect to the Otto Hub in the centre, which holds artifacts, the relay, sessions, schedules and sandboxed bots. The hub connects to the phone at the bottom.">
-        <defs>
-        <linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="132" x2="0" y2="236"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient>
-        <linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="408" x2="0" y2="458"><stop offset="0" stop-color="var(--hub)" /><stop offset="1" stop-color="var(--phone)" /></linearGradient>
-        </defs>
-        <!-- wires: devices → hub → phone -->
-        <g stroke="url(#g1)">
-        <path class="wire" d="M62 132C62 190 140 180 140 236" /><path class="flow" d="M62 132C62 190 140 180 140 236" />
-        <path class="wire" d="M180 132V236" /><path class="flow" d="M180.01 132V236" />
-        <path class="wire" d="M298 132C298 190 220 180 220 236" /><path class="flow" d="M298 132C298 190 220 180 220 236" />
-        </g>
-        <g stroke="url(#g2)"><path class="wire" d="M180 408V458" /><path class="flow" d="M180.01 408V458" /></g>
-        <!-- Laptop -->
-        <g class="ic dev"><rect x="40" y="22" width="44" height="29" rx="3.5" /><path d="M32 58H92M54 58v-1.5h16V58" /></g>
-        <text class="t mid" x="62" y="84">Laptop</text>
-        <!-- Cloud box: a server -->
-        <g class="ic dev"><rect x="158" y="18" width="44" height="17" rx="3.5" /><rect x="158" y="41" width="44" height="17" rx="3.5" /><path d="M166 26.5h.01M166 49.500h.01M176 26.500h14M176 49.500h14" /></g>
-        <text class="t mid" x="180" y="84">Cloud box</text>
-        <!-- Container: a cube -->
-        <g class="ic dev"><path d="M298 16l20 10.500v23L298 60l-20-10.500v-23zM278 26.500L298 37l20-10.500M298 37v23" /></g>
-        <text class="t mid" x="298" y="84">Container</text>
-        <g>
-        <rect class="tag" x="12" y="94" width="100" height="24" rx="12" /><text class="c mid" x="62" y="110">otto CLI · agents</text>
-        <rect class="tag" x="130" y="94" width="100" height="24" rx="12" /><text class="c mid" x="180" y="110">otto CLI · agents</text>
-        <rect class="tag" x="248" y="94" width="100" height="24" rx="12" /><text class="c mid" x="298" y="110">otto CLI · agents</text>
-        </g>
-        <!-- Hub -->
-        <rect class="panel" x="30" y="238" width="300" height="170" rx="18" />
-        <rect class="ic hubc" x="30" y="238" width="300" height="170" rx="18" />
-        <text class="t" x="48" y="264" style="font-size:15px">Otto Hub</text>
-        <text class="d" x="118" y="264">always on</text>
-        <g class="ic hubc" style="stroke-width:1.5">
-        <path d="M50 280h9l4 4v12H50zM54 288h5M54 292h5" />
-        <path d="M192 284h14m-4-4l4 4-4 4M206 293h-14m4-4l-4 4 4 4" />
-        <path d="M50 314h.01M50 320h.01M50 326h.01M55 314h9M55 320h9M55 326h9" />
-        <circle cx="199" cy="320" r="7.500" /><path d="M199 316v4.500l3 2" />
-        </g>
-        <text class="c" x="74" y="292">Artifacts</text><text class="c" x="216" y="292">Relay</text>
-        <text class="c" x="74" y="324">Sessions</text><text class="c" x="216" y="324">Schedules</text>
-        <rect x="46" y="346" width="268" height="46" rx="12" fill="none" stroke="var(--quiet)" stroke-dasharray="4 3" />
-        <g class="ic hubc" style="stroke-width:1.5"><rect x="58" y="361" width="16" height="13" rx="3.500" /><path d="M63 367h.01M69 367h.01M66 361v-3.500" /></g>
-        <text class="c" x="84" y="366">Bots: assistant, Telegram</text>
-        <text class="d" x="84" y="381">each in a sandbox</text>
-        <!-- Phone -->
-        <rect class="panel" x="114" y="460" width="132" height="202" rx="26" />
-        <rect class="ic ph" x="114" y="460" width="132" height="202" rx="26" />
-        <path class="ic ph" d="M168 474h24" />
-        <rect class="fill-hub" x="241" y="520" width="5" height="36" rx="2.500" style="filter:var(--glow)" />
-        <text class="t mid" x="180" y="510">Phone</text>
-        <text class="d mid" x="180" y="525">Otto app</text>
-        <text class="c mid" x="180" y="556">Second screen</text>
-        <text class="c mid" x="180" y="578">Browser for agents</text>
-        <text class="c mid" x="180" y="600">Device control</text>
-        <text class="c mid" x="180" y="622">Voice</text>
-        </svg>
+      <section class="install" id="install">
+        <h2>Set it up</h2>
+        <p class="lede">Three steps, on machines you already own.</p>
+        <ol class="setup">
+          <li><b>Pick a hub.</b><span>Any small machine that stays on, inside your Tailscale network.</span><code>git clone https://github.com/chinmayjx/otto</code></li>
+          <li><b>Add each machine.</b><span>One command links a laptop, a Mac or a cloud box to the hub.</span><code>otto setup --hub my-hub --name laptop</code></li>
+          <li><b>Pair your phone.</b><span>Install the Otto app on Android and scan the code.</span><code>otto pair --qr</code></li>
+        </ol>
+        <p class="fine">Early access: parts of the setup are still by hand. The <a href="https://github.com/chinmayjx/otto#readme">README</a> has the details.</p>
       </section>
 
-      <section class="why">
-        <h2>Why I built it</h2>
-        <div class="prose">
-          <p>I’m obsessed with doing everything from my phone. Working with agents is mostly talking to them, and none of that needs a desk. Otto is what my phone was missing. I now do most of my work from it: between sets at the gym, on walks by voice, sometimes from a Kindle.</p>
-          <p class="sign"><a href="https://chinmayjain.me">Chinmay Jain</a></p>
-        </div>
+      <section class="faq">
+        <h2>Questions</h2>
+        <details><summary>Is it free?</summary><p>Yes. Otto is open source under the MIT licence. You bring your own agent subscriptions.</p></details>
+        <details><summary>Does my code leave my machines?</summary><p>No. Otto runs on your machines and talks over your own Tailscale network. There is no Otto cloud in the middle.</p></details>
+        <details><summary>Which agents does it work with?</summary><p>Claude Code, Codex and Antigravity today. Anything that can run a command can use the <code>otto</code> CLI.</p></details>
+        <details><summary>How is it different from an agent app like Rabbit’s OS3?</summary><p>Those are agents. Otto has no agent of its own: it’s the place you steer yours from, and it gives them your phone’s screen, browser and voice.</p></details>
+        <details><summary>Does it work on iPhone?</summary><p>Not yet. Letting agents use the phone depends on Android’s accessibility access.</p></details>
       </section>
 
       <section class="end">
-        <h2>It’s early, and it’s open.</h2>
-        <p>I use Otto every day on my own phone. A demo video is on the way.</p>
+        <h2>Steer everything from your pocket.</h2>
+        <p>I built Otto because I’m obsessed with doing everything from my phone. I now do most of my work from it: between sets at the gym, on walks by voice, sometimes from a Kindle. <a href="https://chinmayjain.me">Chinmay Jain</a></p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/chinmayjx/otto">Follow on GitHub</a>
+          <a class="button primary" href="https://github.com/chinmayjx/otto">View on GitHub</a>
+          <a class="button" href="#install">Set it up</a>
         </div>
       </section>
     </main>
 
     <footer>
-      <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
+      <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed · The app screen at the top is a mock-up.</p>
     </footer>
   </body>
 </html>
