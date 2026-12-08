@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# Keeps maximized windows on the VNC desktop ($DISPLAY, :1 by default) clickable all over after the desktop changes size.
+# Without it Chrome keeps its old input area: after going from 720 wide to 1600, clicks right of x=720 fell
+# through to the desktop behind it. Two triggers, checked every second:
+#   - the desktop's size changed: re-maximize every maximized window;
+#   - a maximized window (or its frame) takes input over less than its own area: re-maximize that one. This
+#     catches what the first misses, e.g. narrow-and-back within one second (two viewers asking for their own
+#     sizes), which on 2026-10-26 left Chrome taking clicks only on its left 752 px.
+# Re-maximizing = un-maximize, a short pause, maximize.
+import ctypes
+import ctypes.util
+import os
+import subprocess
+import time
+
+DISPLAY = os.environ.setdefault('DISPLAY', ':1')
+SHAPE_INPUT = 2
+
+
+class Rect(ctypes.Structure):
+    _fields_ = [('x', ctypes.c_short), ('y', ctypes.c_short), ('w', ctypes.c_ushort), ('h', ctypes.c_ushort)]
+
+
+class Attrs(ctypes.Structure):  # XWindowAttributes: only the leading fields are read, the rest is room
+    _fields_ = [('x', ctypes.c_int), ('y', ctypes.c_int), ('width', ctypes.c_int), ('height', ctypes.c_int),
+                ('_rest', ctypes.c_byte * 256)]
+
+
+X = ctypes.CDLL(ctypes.util.find_library('X11'))
+XEXT = ctypes.CDLL(ctypes.util.find_library('Xext'))
+X.XOpenDisplay.restype = ctypes.c_void_p
+X.XDefaultRootWindow.restype = ctypes.c_ulong
+X.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+X.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(Attrs)]
+X.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+                         ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint)]
+X.XFree.argtypes = [ctypes.c_void_p]
+XEXT.XShapeGetRectangles.restype = ctypes.POINTER(Rect)
+XEXT.XShapeGetRectangles.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+                                     ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+# A window can close between listing it and asking about it: ignore X errors rather than exit.
+_ignore = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
+X.XSetErrorHandler(_ignore)
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True).stdout
+
+
+def maximized():
+    for line in run('wmctrl', '-l').splitlines():
+        w = int(line.split()[0], 16)
+        if '_NET_WM_STATE_MAXIMIZED_HORZ' in run('xprop', '-id', hex(w), '_NET_WM_STATE'):
+            yield w
+
+
+def size(d, w):
+    a = Attrs()
+    return (a.width, a.height) if X.XGetWindowAttributes(d, w, ctypes.byref(a)) else None
+
+
+def input_extent(d, w):
+    """The size of the box around the window's input shape (the whole window when it sets none)."""
+    n, order = ctypes.c_int(), ctypes.c_int()
+    r = XEXT.XShapeGetRectangles(d, w, SHAPE_INPUT, ctypes.byref(n), ctypes.byref(order))
+    if not r:
+        return None
+    rects = [Rect(r[i].x, r[i].y, r[i].w, r[i].h) for i in range(n.value)]  # copies: r is freed next
+    X.XFree(r)
+    if not rects:
+        return None
+    return (max(x.x + x.w for x in rects) - min(x.x for x in rects),
+            max(x.y + x.h for x in rects) - min(x.y for x in rects))
+
+
+def frame(d, w):
+    root, par, kids, n = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p(), ctypes.c_uint()
+    if not X.XQueryTree(d, w, ctypes.byref(root), ctypes.byref(par), ctypes.byref(kids), ctypes.byref(n)):
+        return None
+    if kids:
+        X.XFree(kids)
+    return par.value if par.value != root.value else None
+
+
+def clickable(d, w):
+    """False when the window, or the window manager's frame around it, takes input over less than its area."""
+    for win in (w, frame(d, w)):
+        s, ext = (size(d, win), input_extent(d, win)) if win else (None, None)
+        if s and ext and (ext[0] < s[0] - 4 or ext[1] < s[1] - 4):
+            return False
+    return True
+
+
+def remaximize(w):
+    run('wmctrl', '-ir', hex(w), '-b', 'remove,maximized_vert,maximized_horz')
+    time.sleep(0.3)  # without it the pair sometimes doesn't take
+    run('wmctrl', '-ir', hex(w), '-b', 'add,maximized_vert,maximized_horz')
+
+
+def main():
+    d, last, tried = None, None, {}  # tried: window -> when it was last re-maximized for its input area
+    while True:
+        time.sleep(1)
+        d = d or X.XOpenDisplay(DISPLAY.encode())
+        if not d:
+            continue
+        dims = size(d, X.XDefaultRootWindow(d))  # asks the server, so it's the size now
+        if last and dims != last:
+            time.sleep(0.7)  # let the window manager finish its own resize first
+            for w in maximized():
+                remaximize(w)
+        else:
+            for w in maximized():
+                # At most every 30 s per window: one whose small input area is on purpose isn't re-maximized nonstop.
+                if time.time() - tried.get(w, 0) > 30 and not clickable(d, w):
+                    tried[w] = time.time()
+                    print(f'{hex(w)} takes input over less than its area: re-maximizing', flush=True)
+                    remaximize(w)
+        last = dims
+
+
+if __name__ == '__main__':
+    main()

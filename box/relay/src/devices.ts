@@ -15,6 +15,9 @@
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
 //   GET    /devices/<name>/files/<list|info|raw>?path=…   its files (box/device/src/files.ts), streamed; on the web
 //                                             server only (serveWeb), for the app
+//   GET    /devices/<name>/status             how it's doing (box/device/src/status.ts); web server only
+//   WS     /devices/<name>/terminal|desktop   its terminal and its desktop (box/device/src/terminal.ts, desktop.ts): each
+//                                             WebSocket rides a pipe of its own, passed through as it is; web only
 //   POST   /devices/<name>/exec               {command, cwd?, timeout?}: a command run there (box/device/src/exec.ts):
 //                                             {code, signal, timedOut, stdout, stderr, truncated, ms, cwd}. Not from
 //                                             the app: from this machine's CLI (local) and the devices' only
@@ -22,6 +25,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import type net from 'node:net';
 import path from 'node:path';
 import { PipeAgent } from './device.js';
 import type { DeviceCheck, DevicePeer, Tunnel } from './tunnel.js';
@@ -217,9 +221,32 @@ export class Devices implements DeviceCheck {
   serveWeb(port: number) {
     const server = http.createServer((req, res) => {
       const u = new URL(req.url ?? '/', 'http://x');
-      const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw))$/);
+      const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status)$/);
       if (!m || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { 'content-type': 'text/plain' }); return void res.end('not found\n'); }
       this.proxy(m[1], req, res, m[2] + u.search);
+    });
+    server.on('upgrade', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) => {
+      const m = new URL(req.url ?? '/', 'http://x').pathname.match(/^\/devices\/([\w.-]{1,64})(\/terminal|\/desktop)$/);
+      const fail = (code: number, text: string) =>
+        sock.end(`HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r\ncontent-type: text/plain\r\ncontent-length: ${Buffer.byteLength(text) + 1}\r\nconnection: close\r\n\r\n${text}\n`);
+      sock.on('error', () => {});
+      if (!m) return fail(404, 'not found');
+      const d = this.tunnel?.devices.get(m[1]);
+      if (!d) return fail(this.registry[m[1]] ? 503 : 404, this.offline(m[1]));
+      this.tunnel!.openPipe(d, 'sessions').then(up => {
+        // The request as it came, with the device's own path; then the bytes both ways.
+        const lines = [`GET ${m[2]} HTTP/1.1`];
+        for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+        up.write(lines.join('\r\n') + '\r\n\r\n');
+        if (head.length) up.write(head);
+        up.setNoDelay(true);
+        sock.setNoDelay(true);
+        up.pipe(sock);
+        sock.pipe(up);
+        up.on('error', () => sock.destroy());
+        sock.on('close', () => up.destroy());
+        up.on('close', () => sock.destroy());
+      }, (e: Error) => fail(502, `${m[1]}: ${e.message}`));
     });
     server.listen(port, '127.0.0.1', () => this.log(`devices' web on 127.0.0.1:${port}${this.webUrl ? ` (${this.webUrl})` : ''}`));
     return server;

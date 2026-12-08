@@ -49,11 +49,30 @@ import org.json.JSONObject
 import kotlin.math.min
 
 /**
- * The Devbox section's state, from the box's control panel (config: pairing's panel): the box's state, polled
- * (every 3 s while it changes, 15 s otherwise), and its metrics every 5 s while it runs and the section is shown.
+ * The Status section's state, for the machine picked in the section menu. The devbox (the relay's machine, which its
+ * control panel starts and stops): from that panel (config: pairing's panel), the box's state polled (every 3 s while
+ * it changes, 15 s otherwise), and its metrics every 5 s while it runs. Any other machine: its own status, through the
+ * hub (box/device/src/status.ts), every 5 s. Polled only while the section is shown.
  */
 @Stable
 class DevboxModel(private val ctx: Context) {
+    /** The machine shown, and whether it's the devbox (the control panel's). */
+    var machine by mutableStateOf<String?>(null)
+        private set
+    var panel by mutableStateOf(true)
+        private set
+    private var showing = false
+
+    fun machine(name: String, box: Boolean) {
+        if (name == machine && box == panel) return
+        machine = name
+        panel = box
+        status = null
+        metrics = null
+        error = null
+        if (showing) shown(true)
+    }
+
     var status by mutableStateOf<BoxStatus?>(null)
         private set
     var metrics by mutableStateOf<JSONObject?>(null)
@@ -71,7 +90,25 @@ class DevboxModel(private val ctx: Context) {
     fun shown(on: Boolean) {
         loop?.cancel()
         loop = null
+        showing = on
         if (!on) return
+        val m = machine
+        if (!panel && m != null) {
+            loop = scope.launch {
+                while (true) {
+                    try {
+                        metrics = DeviceWeb.status(ctx, m)
+                        stale = false
+                        error = null
+                    } catch (e: Exception) {
+                        stale = true
+                        error = if (e is HttpError && e.code == 503) "$m is offline" else if (e is HttpError) "$m has no status (update its otto-device)" else unreachable("the hub")
+                    }
+                    delay(5_000)
+                }
+            }
+            return
+        }
         if (!PanelApi.configured(ctx)) {
             error = "No control panel is set up for this box."
             return
@@ -128,7 +165,7 @@ class DevboxModel(private val ctx: Context) {
 
 private const val GB = 1073741824.0
 private fun gb(b: Long) = "%.1f".format(b / GB)
-private fun upFor(min: Int) = if (min < 60) "$min min" else "${min / 60} h ${min % 60} min"
+private fun upFor(min: Int) = if (min < 60) "$min min" else if (min < 1440) "${min / 60} h ${min % 60} min" else "${min / 1440} d ${min % 1440 / 60} h"
 
 @Composable
 fun DevboxScreen(model: DevboxModel) {
@@ -139,6 +176,11 @@ fun DevboxScreen(model: DevboxModel) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val s = model.status
                 when {
+                    !model.panel -> {
+                        val m = model.metrics
+                        MachineHead(model.machine ?: "", m, model.error)
+                        m?.let { Metrics(it, Modifier.alpha(if (model.stale) 0.5f else 1f)) }
+                    }
                     s == null && model.error != null -> Empty(model.error!!)
                     s == null -> Empty("Checking…")
                     else -> {
@@ -178,6 +220,33 @@ private fun Head(s: BoxStatus, model: DevboxModel, sheets: Sheets) {
                 sheets.ask("Stop the devbox?", "Running agents and terminals stop; they're back on the next start.", "Stop") { model.act("stop") }
             }) { Text("Stop") }
             else if (s.stopped) Button(enabled = !model.acting, onClick = { model.act("start") }) { Text("Start") }
+        }
+    }
+}
+
+/** A machine's name and what it is: its host, OS, how long it's been up, its battery and temperature. */
+@Composable
+private fun MachineHead(name: String, m: JSONObject?, error: String?) {
+    val cs = MaterialTheme.colorScheme
+    Section {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(if (m != null && error == null) Color(0xFF3FB27F) else cs.outline))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleLarge)
+                val sub = when {
+                    error != null -> error
+                    m == null -> "Checking…"
+                    else -> listOfNotNull(
+                        m.optString("host"),
+                        mapOf("linux" to "Linux", "darwin" to "macOS", "win32" to "Windows")[m.optString("os")] ?: m.optString("os"),
+                        "up ${upFor((m.optLong("uptime_s") / 60).toInt())}",
+                        m.optJSONObject("battery")?.let { "battery ${it.optInt("pct")}%" + if (it.optBoolean("charging")) ", charging" else "" },
+                        m.optJSONArray("temps")?.optJSONObject(0)?.let { "${it.optInt("c")} °C" },
+                    ).joinToString(" · ")
+                }
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = if (error != null) cs.error else cs.onSurfaceVariant)
+            }
         }
     }
 }

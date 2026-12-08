@@ -73,6 +73,7 @@ import io.github.otto.ui.SchedulesScreen
 import io.github.otto.ui.ComposeHost
 import io.github.otto.ui.DevboxModel
 import io.github.otto.ui.DevboxScreen
+import io.github.otto.ui.DeviceWeb
 import io.github.otto.ui.FilesModel
 import io.github.otto.ui.FilesScreen
 import io.github.otto.ui.NativeBack
@@ -963,15 +964,16 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         if (which == CLIPBOARD) clipboardModel.refresh()
         if (which == SCHEDULES) schedulesModel.refresh()
         tab = which
+        if (which == DEVBOX) sectionDevice(DEVBOX)?.let { devboxModel.machine(it, isBoxName(it)) }
         devboxModel.shown(which == DEVBOX && position > 0f)
         devicesModel.shown(which == CHATS && position > 0f)
         syncBar()
         files.visibility = if (which == FILES) View.VISIBLE else View.GONE
         artifacts.visibility = if (which == ARTIFACTS) View.VISIBLE else View.GONE
         desktop.visibility = if (which == DESKTOP) View.VISIBLE else View.GONE
-        if (which == DESKTOP && desktop.url == null) desktop.loadUrl(AppWeb.URL + "#desktop")
+        if (which == DESKTOP) loadMachine(desktop, DESKTOP, "desktop")
         terminal.visibility = if (which == TERMINAL) View.VISIBLE else View.GONE
-        if (which == TERMINAL && terminal.url == null) terminal.loadUrl(AppWeb.URL + "#terminal")
+        if (which == TERMINAL) loadMachine(terminal, TERMINAL, "terminal")
         devbox.visibility = if (which == DEVBOX) View.VISIBLE else View.GONE
         clipboard.visibility = if (which == CLIPBOARD) View.VISIBLE else View.GONE
         schedules.visibility = if (which == SCHEDULES) View.VISIBLE else View.GONE
@@ -1470,19 +1472,53 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         return s
     }
 
-    /** What a machine has: chats where it runs them; its files where it serves them; Terminal, Desktop and Status on the relay's machine only, for now. */
+    /** What a machine has: chats where it runs them; the components it serves; Status on the devbox (its panel's) too. */
     private fun machineHas(d: DeviceItem, section: Int) = when (section) {
         CHATS -> d.hasChats && "claude" in d.agents
         FILES -> d.serves?.contains("files") == true
-        else -> d.isBox
+        TERMINAL -> d.serves?.contains("terminal") == true
+        DESKTOP -> d.serves?.contains("desktop") == true
+        DEVBOX -> d.isBox || d.serves?.contains("status") == true
+        else -> false
     }
 
-    /** The machine a section is on: the Chats section's; the relay's for the sections bound to it; else none. */
+    /** The machine a section is on: the one picked for it in the sheet; else none. */
     private fun machineOf(section: Int): String? = when (section) {
         CHATS -> devicesModel.device
         FILES -> filesModel.device
-        TERMINAL, DESKTOP, DEVBOX -> devicesModel.devices.firstOrNull { it.isBox }?.name
+        TERMINAL, DESKTOP, DEVBOX -> sectionDevice(section)
         else -> null
+    }
+
+    private val sectionPrefs = ctx.getSharedPreferences("sections", Context.MODE_PRIVATE)
+
+    /** The machine picked for Terminal, Desktop or Status; the relay's machine until one is. */
+    private fun sectionDevice(section: Int): String? =
+        sectionPrefs.getString("device:$section", null)
+            ?: (devicesModel.devices.firstOrNull { it.isBox }?.name?.also { if (it != boxName) boxName = it } ?: boxName)
+
+    private fun isBoxName(name: String) = devicesModel.devices.firstOrNull { it.name == name }?.isBox ?: (name == boxName)
+
+    /** The relay's machine, remembered from the last device list (the Status section needs it before the list is in). */
+    private var boxName: String?
+        get() = sectionPrefs.getString("box", null)
+        set(v) { sectionPrefs.edit().putString("box", v).apply() }
+
+    private var devicesAsked = false
+
+    /** Terminal or Desktop on the machine picked for it: its page, loaded again only when the machine changed. */
+    private fun loadMachine(web: WebView, section: Int, route: String) {
+        val d = sectionDevice(section)
+        if (d == null || DeviceWeb.root(ctx).isEmpty()) {
+            // The device list (and the hub's devices address) isn't in yet: once it is.
+            if (!devicesAsked) {
+                devicesAsked = true
+                devicesModel.refreshDevices { if (tab == section) loadMachine(web, section, route) }
+            }
+            return
+        }
+        val url = AppWeb.URL + "#$route?device=${Uri.encode(d)}" + if (isBoxName(d)) "&box=1" else ""
+        if (web.url != url) web.loadUrl(url)
     }
 
     private fun pickFromSheet(id: Int, d: DeviceItem?) {
@@ -1498,6 +1534,11 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             id == FILES -> {
                 filesModel.machine(d.name)
                 openSection(FILES)
+            }
+            id == TERMINAL || id == DESKTOP || id == DEVBOX -> {
+                sectionPrefs.edit().putString("device:$id", d.name).apply()
+                openSection(id)
+                syncBar()
             }
             else -> openSection(id)
         }

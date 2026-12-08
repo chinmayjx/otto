@@ -4,15 +4,15 @@
 //   artifacts        the artifact hub, over the tailnet
 //   publicArtifacts  the artifact hub's public address, for links to share (default: artifacts)
 //   panel            the box's control panel: status, start, stop (optional; the Devbox section needs it)
-//   desktop          the desktop's websocket (default: wss://<hub host>:8447/websockify)
-//   terminal         the terminal's websocket (default: wss://<hub host>:8451/)
+//   web              the hub's devices web address: each machine's files, status, terminal and desktop
+//                    (<web>/devices/<name>/…)
 //
 // In the Otto Android app this file is never read from the assets: the app answers its URL itself with what it got
 // at pairing. In a browser, the values come from the page's query (?hub=…&artifacts=…, remembered in localStorage),
 // and otherwise the hub is the page's own origin (when the hub serves this UI).
 (() => {
   if (window.OTTO_CONFIG) return;
-  const KEYS = ['hub', 'artifacts', 'publicArtifacts', 'panel', 'desktop', 'terminal'];
+  const KEYS = ['hub', 'artifacts', 'publicArtifacts', 'panel', 'web'];
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('otto.config') || '{}'); } catch {}
   const q = new URLSearchParams(location.search);

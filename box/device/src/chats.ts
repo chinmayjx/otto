@@ -7,18 +7,24 @@
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
 //   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who
 //   GET  /files/…                     this machine's files (files.ts)
+//   GET  /status                      how it's doing (status.ts)
+//   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
 import { deliver, listSessions, startSession } from '@otto/cli/sessions';
+import { WebSocketServer } from 'ws';
+import { attachDesktop } from './desktop.js';
 import { run } from './exec.js';
 import { serveFiles } from './files.js';
+import { status } from './status.js';
+import { attachTerminal } from './terminal.js';
 import type { DeviceConfig } from './config.js';
 
 const CACHE_MS = 5000;
 
 export function chatsServer(config: DeviceConfig, log = console.log): http.Server {
   let cached: { since: number; at: number; list: any[] } | null = null;
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json' });
@@ -26,6 +32,10 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
     };
     try {
       if (config.files && serveFiles(req, res)) return;
+      if (u.pathname === '/status' && config.status) {
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return void res.end(JSON.stringify(await status()));
+      }
       if (u.pathname.startsWith('/sessions') && !config.chats) return send(404, `${config.name} has no chats`);
       if (u.pathname === '/sessions' && req.method === 'GET') {
         const since = Number(u.searchParams.get('since') ?? 0) || 0;
@@ -64,6 +74,22 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       send(/^no session matches/.test(m) ? 404 : /could be any of these/.test(m) ? 409 : 502, m);
     }
   });
+  // The terminal and the desktop: WebSockets, on pipes the relay opened for them.
+  const wss = new WebSocketServer({ noServer: true, handleProtocols: p => (p.has('binary') ? 'binary' : false) });
+  server.on('upgrade', (req, sock, head) => {
+    const what = new URL(req.url ?? '/', 'http://x').pathname;
+    const refuse = (why: string) => sock.end(`HTTP/1.1 404 Not Found\r\ncontent-type: text/plain\r\ncontent-length: ${Buffer.byteLength(why) + 1}\r\n\r\n${why}\n`);
+    if (what === '/terminal' && !config.terminal) return refuse(`${config.name} has no terminal`);
+    if (what === '/desktop' && !config.desktopVnc) return refuse(`${config.name} has no desktop`);
+    if (what !== '/terminal' && what !== '/desktop') return refuse('not found');
+    wss.handleUpgrade(req, sock, head, ws => {
+      log(`${what.slice(1)}: attached`);
+      ws.on('close', () => log(`${what.slice(1)}: detached`));
+      if (what === '/terminal') attachTerminal(ws, config.terminalSession, log);
+      else attachDesktop(ws, config.desktopVnc!, log);
+    });
+  });
+  return server;
 }
 
 function read(req: http.IncomingMessage): Promise<Buffer> {

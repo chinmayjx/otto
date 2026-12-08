@@ -6,8 +6,9 @@
 //   #view/<version id>          one version, from a card posted before artifact links
 //   #files?session=|path=       the file manager (the second screen's Files section)
 //   #file?path=                 one file in the viewer
-//   #desktop                    the devbox's VNC desktop, for touch (the second screen's Desktop section)
-//   #terminal                   the devbox's shell, one tmux session for every chat (the Terminal section)
+//   #desktop?device=[&box=1]    a machine's desktop, for touch (the second screen's Desktop section); box: it's the
+//                               devbox, whose control panel says when it's stopped
+//   #terminal?device=[&box=1]   a machine's shell, one tmux session for every chat (the Terminal section)
 //   #devbox                     the devbox's status, metrics, start and stop (the Devbox section)
 //
 // In the Android app the viewer is a full-screen overlay (PreviewOverlay) over the list it was opened from;
@@ -34,8 +35,8 @@ async function route() {
   } else if (name.startsWith('view/')) cleanup = await artifactViewer({ vid: name.slice(5) });
   else if (name === 'files') cleanup = await folder(params);
   else if (name === 'file' && params.path) cleanup = await fileViewer(params.path);
-  else if (name === 'desktop') cleanup = await desktop();
-  else if (name === 'terminal') cleanup = await terminal();
+  else if (name === 'desktop') cleanup = await desktop(params);
+  else if (name === 'terminal') cleanup = await terminal(params);
   else if (name === 'devbox') cleanup = devbox();
   else artifactList();
   if (typeof cleanup === 'function') leave = cleanup;
