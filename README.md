@@ -13,7 +13,7 @@ Otto doesn't replace the chat. You keep the app you already use (Claude, the Cha
 - **bots, schedules and clips**: a long-running agent in Telegram, prompts that run at a set time, and parts of your screen handed to the agent with a note;
 - **the machine behind it**: its files, terminal and desktop, behind the same handle.
 
-Everything stays on your [Tailscale](https://tailscale.com) network. Otto never sits between you and the agent, and never holds your provider's credentials.
+Your machines and your phone connect out to your own hub; nothing on them is exposed to the internet. Otto never sits between you and the agent, and never holds your provider's credentials.
 
 > Status: early. The pieces run daily on the author's setup and are being moved into this repo one at a time; see [docs/architecture.md](docs/architecture.md) for the design and the order of work.
 
