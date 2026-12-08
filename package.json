@@ -4,9 +4,9 @@
   "description": "Your phone and a Linux box, wired together for any coding agent",
   "license": "MIT",
   "workspaces": [
+    "cli",
     "box/relay",
     "box/bots",
-    "cli",
     "box/device",
     "mcp",
     "adapters"

@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type net from 'node:net';
 import path from 'node:path';
+import { ownerOnly } from '@otto/cli/peer';
 import { PipeAgent } from './device.js';
 import type { DeviceCheck, DevicePeer, Tunnel } from './tunnel.js';
 
@@ -251,6 +252,8 @@ export class Devices implements DeviceCheck {
       }, (e: Error) => fail(502, `${m[1]}: ${e.message}`));
     });
     // Taken (another relay on this machine): the rest of the relay goes on without it, and says so.
+    // tailscale serve (root) passes the tailnet's requests on; no other user on this machine gets in.
+    ownerOnly(server, "devices' web", this.log);
     server.on('error', (e: any) => this.log(`devices' web: can't listen on 127.0.0.1:${port}: ${e.message}`));
     server.listen(port, '127.0.0.1', () => this.log(`devices' web on 127.0.0.1:${port}${this.webUrl ? ` (${this.webUrl})` : ''}`));
     return server;
