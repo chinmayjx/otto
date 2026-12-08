@@ -3,6 +3,7 @@
 // pipes the relay opens (chats.ts), and, unless this is the hub itself, the otto CLI's way to the hub (proxy.ts).
 // Set up with `otto setup --hub <hub>`; runs as the otto-device service.
 import { execFileSync } from 'node:child_process';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,17 +27,27 @@ const info = () => ({
   host: os.hostname(),
   os: process.platform,
   arch: process.arch,
-  version: version(),
+  version: process.env.OTTO_VERSION || version(),
   agents: ['claude'].filter(has),
   cwd: config.cwd.replace(os.homedir(), '~'),
-  hub: !config.localPort, // no way to the hub of its own: it is the hub
+  hub: !config.localPort || !!config.botsPort, // the relay's machine, or the assistant's container
+  serves: [...(config.chats ? ['sessions'] : []), ...(config.botsPort ? ['bots'] : [])],
 });
 
 const link = new Link(config, info);
 const chats = chatsServer(config);
-link.on('pipe', (service: string, s) => {
-  if (service !== 'sessions') return void s.destroy();
-  chats.emit('connection', s);
+link.on('pipe', (service: string, s: net.Socket) => {
+  if (service === 'sessions' && config.chats) return void chats.emit('connection', s);
+  if (service === 'bots' && config.botsPort) {
+    // otto-bots here: the pipe's bytes both ways, HTTP and WebSockets alike.
+    const up = net.connect(config.botsPort, '127.0.0.1', () => { up.pipe(s); s.pipe(up); });
+    up.on('error', () => s.destroy());
+    s.on('error', () => up.destroy());
+    s.on('close', () => up.destroy());
+    up.on('close', () => s.destroy());
+    return;
+  }
+  s.destroy();
 });
 link.start();
 if (config.localPort) proxy(config, link);

@@ -48,7 +48,7 @@ export function readBody(req: http.IncomingMessage, max = 1 << 20): Promise<any>
   });
 }
 
-const FIELDS = ['prompt', 'at', 'every', 'cron', 'once', 'agent', 'cwd', 'model', 'timeout', 'paused'] as const;
+const FIELDS = ['prompt', 'at', 'every', 'cron', 'once', 'agent', 'cwd', 'model', 'timeout', 'paused', 'device', 'chat', 'chatName', 'wake'] as const;
 const TIMING = ['at', 'every', 'cron', 'once'];
 
 /** A schedule as asked for, checked; throws with what's wrong. */
@@ -61,7 +61,9 @@ function shaped(b: any, tz: string, was?: Schedule): Schedule {
   // A new timing replaces the old one whole.
   if (was && TIMING.some(k => k in b)) for (const k of TIMING) if (!(k in b)) delete s[k];
   if (typeof s.prompt !== 'string' || !s.prompt.trim()) throw new Error('a schedule needs a prompt');
-  for (const k of ['at', 'every', 'cron', 'once', 'agent', 'cwd', 'model']) if (s[k] !== undefined && typeof s[k] !== 'string') throw new Error(`${k} is text`);
+  for (const k of ['at', 'every', 'cron', 'once', 'agent', 'cwd', 'model', 'device', 'chat', 'chatName']) if (s[k] !== undefined && typeof s[k] !== 'string') throw new Error(`${k} is text`);
+  if (!s.device) { delete s.chat; delete s.chatName; }
+  if (s.wake !== undefined) s.wake = !!s.wake;
   if (s.timeout !== undefined && !(Number.isFinite(s.timeout) && s.timeout > 0)) throw new Error('timeout is a number of minutes');
   if (s.paused !== undefined) s.paused = !!s.paused;
   check(s, tz);

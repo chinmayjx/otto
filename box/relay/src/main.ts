@@ -20,6 +20,8 @@ const device = new Device(tunnel);
 const clips = new Clips(config.clipsDir);
 
 tunnel.listen(config.tailnetHost, config.tunnelPort, config.pipePort);
-const { handle } = serve(config.localPort, browser, device, sessions, clips, devices);
-serveBox(tunnel, clips, config.voicePort, devices, handle);
+const bots = { port: config.voicePort, device: config.voiceDevice, devices };
+const { handle } = serve(config.localPort, browser, device, sessions, clips, devices, bots);
+serveBox(tunnel, clips, bots, devices, handle);
+if (config.voiceDevice) console.log(`otto-bots: on the device ${config.voiceDevice}`);
 clips.prune();

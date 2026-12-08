@@ -32,6 +32,7 @@ export class Devices implements DeviceCheck {
   private seen: Record<string, Seen> = {};
   private tunnel: Tunnel | null = null;
   private agents = new Map<string, PipeAgent>();
+  private bots = new Map<string, PipeAgent>();
   private saved = 0;
 
   constructor(private registryFile: string, private stateFile: string, private log = console.log) {
@@ -107,6 +108,22 @@ export class Devices implements DeviceCheck {
 
   list() {
     return Object.keys(this.registry).sort().map(n => this.get(n)!);
+  }
+
+  /** HTTP over a linked device's "bots" pipes (otto-bots on that device), kept alive; null while it's offline. */
+  botsAgent(name: string): PipeAgent | null {
+    const d = this.tunnel?.devices.get(name);
+    if (!d) return null;
+    let a = this.bots.get(name);
+    if (!a || a.peer !== d) { a?.close(); a = new PipeAgent(this.tunnel!, d, 'bots', 0); this.bots.set(name, a); }
+    return a;
+  }
+
+  /** A fresh "bots" pipe to a device (for a WebSocket). */
+  botsPipe(name: string) {
+    const d = this.tunnel?.devices.get(name);
+    if (!d) return Promise.reject(new Error(`the assistant's hub (${name}) is offline`));
+    return this.tunnel!.openPipe(d, 'bots');
   }
 
   /** HTTP to a linked device's chats API: its status and body (JSON parsed when it is). */

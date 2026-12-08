@@ -33,7 +33,8 @@ export function loadConfig(): Config {
   return {
     relay: `http://127.0.0.1:${link ?? t.relay?.local_port ?? 9334}`,
     device: link ? String(t.device.name ?? os.hostname()) : null,
-    bots: link ? `http://127.0.0.1:${link}` : `http://127.0.0.1:${t.voice?.port ?? 9336}`,
+    // otto-bots on another machine ([voice] device, on the hub): through the relay, which passes its routes on.
+    bots: link ? `http://127.0.0.1:${link}` : t.voice?.device ? `http://127.0.0.1:${t.relay?.local_port ?? 9334}` : `http://127.0.0.1:${t.voice?.port ?? 9336}`,
     timezone: t.schedules?.timezone ?? 'Asia/Kolkata',
     display: t.desktop?.display ?? ':1',
     sessionCommand: process.env.OTTO_SESSION_COMMAND || t.session?.command || null,

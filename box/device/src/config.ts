@@ -7,6 +7,9 @@
 //   local_port   where the otto CLI on this machine reaches the hub through this link; leave it out on the hub itself
 //                (the CLI there talks to the relay directly)
 //   cwd          where chats it's asked to start begin, when no folder is given (~/code, or ~ without it)
+//   chats        false: this machine has no chats to serve (the assistant's container)
+//   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
+//                assistant: its voice, schedules, otto send)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +23,9 @@ export interface DeviceConfig {
   token: string;
   localPort: number | null;
   cwd: string;
+  chats: boolean;
+  /** otto-bots' port on this machine, when the relay reaches it through this link. */
+  botsPort: number | null;
 }
 
 const home = os.homedir();
@@ -47,5 +53,7 @@ export function loadConfig(file = configPath()): DeviceConfig {
     token,
     localPort: d.local_port ?? null,
     cwd: expand(d.cwd ?? (fs.existsSync(code) ? code : home)),
+    chats: d.chats ?? true,
+    botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
   };
 }

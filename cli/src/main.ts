@@ -81,6 +81,9 @@ Schedules (a prompt run at a time, as a fresh session on this box; times in [sch
        [--agent claude|codex] [--cwd DIR] [--model M] [--timeout 30m]
                                            the run sees only its prompt: spell out everything it needs,
                                            including whether and where to tell the user (otto send)
+       [--device D [--chat C | --chat-name N] [--no-wake]]
+                                           run it on that machine: a new chat there (or a message to chat C); a
+                                           machine that's down is woken if it can be, else you're told
   otto schedule list | show <name> | edit <name> [flags as for add] | pause <name> | resume <name> | rm <name>
   otto schedule run <name>                 run it now
   otto schedule runs [<name>] [--limit N]  recent runs: when, status, transcript
@@ -124,7 +127,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-service', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };

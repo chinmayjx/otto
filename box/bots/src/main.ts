@@ -21,6 +21,7 @@ import { Bot } from './core.js';
 import { local } from './local.js';
 import { Scheduler } from './schedules/runner.js';
 import { checkZone } from './schedules/when.js';
+import { wake } from './schedules/waker.js';
 import type { Provider } from './provider.js';
 import { claude } from './providers/claude.js';
 
@@ -30,7 +31,8 @@ try { otto = parse(fs.readFileSync(process.env.OTTO_CONFIG || path.join(os.homed
   if (e.code !== 'ENOENT') console.error(`config: ${e.message}`);
 }
 const VOICE_PORT: number = otto.voice?.port ?? 9336;
-const RELAY_PORT: number = otto.relay?.local_port ?? 9334;
+// On a device (the assistant's container), the relay is reached through its link (otto-device's port).
+const RELAY_PORT: number = otto.device?.local_port ?? otto.relay?.local_port ?? 9334;
 let TIMEZONE: string = otto.schedules?.timezone ?? 'Asia/Kolkata';
 try { checkZone(TIMEZONE); } catch { console.error(`config: [schedules] timezone "${TIMEZONE}" isn't a time zone; using Asia/Kolkata`); TIMEZONE = 'Asia/Kolkata'; }
 
@@ -181,7 +183,15 @@ async function send(m: { channel: string; text?: string; file?: string; caption?
   return `${m.channel} (${pick[0]})`;
 }
 
-const scheduler = new Scheduler({ timezone: TIMEZONE, log: m => console.log(m), notify: text => notifyPhone(text, 'otto-bots') });
+const scheduler = new Scheduler({
+  timezone: TIMEZONE, log: m => console.log(m), notify: text => notifyPhone(text, 'otto-bots'),
+  relay: `http://127.0.0.1:${RELAY_PORT}`,
+  // A schedule that couldn't run is told on [schedules] tell (telegram by default), else as a notification.
+  tell: async text => {
+    try { await send({ channel: String(otto.schedules?.tell ?? 'telegram'), text, by: 'otto-bots' }); } catch { await notifyPhone(text, 'otto-bots'); }
+  },
+  wake: device => wake(device, otto.wake?.[device]),
+});
 
 fs.mkdirSync(stateRoot(), { recursive: true, mode: 0o700 });
 serveVoice(VOICE_PORT, {

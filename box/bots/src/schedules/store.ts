@@ -18,6 +18,13 @@ export interface Schedule extends When {
   /** Minutes a run may take (default 30). */
   timeout?: number;
   paused?: boolean;
+  /** Run on this device (one of the user's machines on the hub) instead of here: a new chat there, or a message to
+   * `chat`. A new chat is named `chatName` (default "schedule <name>"). */
+  device?: string;
+  chat?: string;
+  chatName?: string;
+  /** false: when the device is down, don't try to wake it, just tell the user. */
+  wake?: boolean;
   /** From when it counts: when it was made, or its timing last changed (ms). */
   since: number;
 }

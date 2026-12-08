@@ -24,6 +24,8 @@ export interface Config {
   /** The devices' registry (names and token hashes) and what the relay last saw of each (devices.ts). */
   devicesFile: string;
   devicesState: string;
+  /** The device otto-bots runs on (the assistant's container), when it isn't this machine: [voice] device. */
+  voiceDevice: string | null;
 }
 
 const home = os.homedir();
@@ -56,6 +58,7 @@ export function loadConfig(file = configPath()): Config {
     voicePort: voice.port ?? 9336,
     devicesFile: expand(devices.registry ?? '~/.config/otto/devices.json'),
     devicesState: expand(devices.state_file ?? '~/.local/state/otto/devices.json'),
+    voiceDevice: voice.device ?? null,
   };
 }
 
