@@ -144,7 +144,7 @@ The brief's, and what this plan adds:
 | 4 | OK the deploy box changes of step 4: a folder, an image, a container on the host's network, ports 9434 and 9436 on its loopback | step 4 | stop after step 3 |
 | 5 | Log Claude Code in inside the container | step 4 | the assistant can't answer |
 | 6 | Optional: a dev Telegram bot for the assistant (@BotFather, `/newbot`), paired from their Telegram | Telegram in step 4 | the assistant has the voice and notifications; the tell goes to `notify` |
-| 7 | Optional: the voice's sign-in in the container (a fresh `codex login --device-auth` there, or an OpenAI key) | OpenAI's voice in step 4 | the dev assistant's voice is the phone's own speech (`--provider android`) |
+| 7 | Optional: an OpenAI API key for the assistant in the container, typed at `docker exec -it otto-assistant otto bot voice assistant --provider openai-realtime --key` | OpenAI's voice in step 4 | the assistant's voice is the phone's own speech (`provider: android`) |
 
 Ask for 1 and 2 when step 1 starts, and for 3 to 7 before step 4.
 
@@ -197,9 +197,9 @@ the link from each other in a loop.
 
 `version` is the checkout's short commit (`git rev-parse --short HEAD` in the checkout, else `OTTO_VERSION` from the
 environment, which the assistant's image sets, else `unknown`); `bots` the bots configured on the device
-(`{name, running}`, read as `otto bot list` reads them); `services` and `hubUrl` what the device's config says it has (the devbox: `files`,
-`terminal`, `desktop` and `status`, at its hub URL, so the app knows they're the ones it already opens); `serves` the
-pipes it answers: `sessions`, and `bots` on the assistant's container.
+(`{name, running}`, read as `otto bot list` reads them); `services` and `hubUrl` what the device's config says it has
+(the devbox: `files`, `terminal`, `desktop` and `status`, at its hub URL, so the app knows they're the ones it already
+opens); `serves` the pipes it answers: `sessions`, and `bots` on the assistant's container.
 
 ### 1.2 How a device proves itself
 
@@ -283,7 +283,8 @@ Added to the **box API** (pipes the app and the devices dial):
   `/browser/<id>/<cmd>`, `/sessions/<id>?title=` for tab groups, `GET` and `DELETE` on `/clips`) and otto-bots' routes
   (`/send`, `/channels/…`, `/schedules…`, `/voice/…`). Never: the admin routes above, the DevTools endpoints
   (`/s/<id>/json…` and its WebSocket), or `POST /clips` (the phone's). A browser session id from a device is
-  `<device>:<id>` inside the relay, so two machines' `default` sessions don't share a tab group.
+  `<device>:<id>` inside the relay (in `/browser/<id>/<cmd>`, `/sessions/<id>?title=`, and `session=` on `/close`
+  and `/show`), so two machines' `default` sessions don't share a tab group.
 
 The relay knows who dialled a box pipe: `serveBox` tags the socket with the peer from the `dial` event, and the request
 handler reads it from `req.socket`.
@@ -560,10 +561,10 @@ under it, one column per device.
 - **Columns**: 160 dp wide, 8 dp apart; two fit a 360 dp phone. More scroll sideways, the next one peeking in. The
   whole grid scrolls up and down as one. Online devices first, then offline, each in the registry's order. Hub
   devices (`hub: true`) get no column.
-- **Header**: a dot (online: the theme's light grey; offline: hollow; waking: a small spinner) and the name; under it
+- **Header**: a dot (online: filled; offline: hollow; waking: a small spinner) and the name; under it
   `online`, `online · 2 busy`, `offline · 2h`, `waking…`.
-- **Chats**: up to 6, running ones first, then by last activity; a state mark (busy: the icon's red, filled; idle:
-  filled grey; not running: hollow), the name or title on one line, and its age, or `busy`. `More…` when there are
+- **Chats**: up to 6, running ones first, then by last activity; a state mark (busy: filled, in the theme's accent;
+  idle: filled grey; not running: hollow), the name or title on one line, and its age, or `busy`. `More…` when there are
   more (all of them in a list in the same panel). `+ New chat` when the device is online. Empty: `No chats in the last 3
   days`.
 - **Bots**: from `info.bots`, a dot for running. `none` when there are none.
@@ -670,8 +671,9 @@ on the device, left as written); `timeout` is only for headless runs. Timing (`a
 {"cron": "0 23 * * *", "device": "devbox", "chat": "notes", "prompt": "Time for tonight's summary.", "since": 1765184400000}
 ```
 
-On the CLI (`cli/src/schedules.ts`): `otto schedule add|edit <name> … [--device D] [--chat C] [--chat-name N] [--no-wake]`;
-with `--device`, `--cwd` isn't resolved here. `list` says `on otto-poc (new chat)` or `on devbox → notes`; `show`
+On the CLI (`cli/src/schedules.ts`):
+`otto schedule add|edit <name> … [--device D] [--chat C] [--chat-name N] [--no-wake]`; with `--device`, `--cwd`
+isn't resolved here. `list` says `on otto-poc (new chat)` or `on devbox → notes`; `show`
 adds `device:` and `wake:` lines; `runs` adds `on otto-poc`, `woke otto-poc`, `told on notify`. Adding or editing one
 whose device the relay doesn't know fails: `no device "x" (otto devices)`.
 
@@ -697,10 +699,12 @@ When a device schedule comes due (the guards are as now: one run at a time, miss
  offline, and no wake (or wake false, or the wake failed):
             tell: "otto-poc is offline (last seen …) and can't be woken from here"            → offline
  dispatch:
-   no chat → POST /devices/otto-poc/sessions       {text: preamble + prompt, cwd, name, model, agent}
+   no chat → POST /devices/otto-poc/sessions       {text: preamble + prompt, cwd, name: chatName, model, agent}
    chat    → POST /devices/otto-poc/sessions/send  {chat, text: preamble + prompt}
             → ok (session: the chat's id), or failed with the device's reason
 ```
+
+A schedule without `cwd` leaves it out of the start, and the device uses its own `[device] cwd`.
 
 The preamble, for a new chat: `[Scheduled run of "<name>" (run <id>), <when> (<time zone>), started on <device> by
 Otto's hub. Nobody is watching this chat. To reach the user, use otto send (otto send telegram|otto_voice|notify "…",
@@ -709,8 +713,8 @@ message: `[From the schedule "<name>" (run <id>) via Otto, <when>. To reach the 
 adapter's title reading strips `[Scheduled run of …]` as it strips `[From … via Otto.…]`, so the chat's title is the
 prompt's.
 
-**Telling** goes out on `[schedules] tell` (`telegram` by default; the dev config sets `notify`), through otto-bots'
-own `send()`, as `schedule <name> (run <id>)`, so it's in that channel's log:
+**Telling** goes out on `[schedules] tell` (`telegram` by default; add `tell = "notify"` under `[schedules]` in
+`dev.toml`, as the dev assistant has no Telegram), through otto-bots' own `send()`, as `schedule <name> (run <id>)`, so it's in that channel's log:
 
 - `Schedule "morning" didn't run: otto-poc is offline (last seen 23:14 yesterday) and can't be woken from here. Next:
   tomorrow 08:00.`
@@ -747,8 +751,8 @@ own `send()`, as `schedule <name> (run <id>)`, so it's in that channel's log:
   `warn()` leaves `offline` runs out, as it does `skipped` and `missed`.
 - `box/bots/src/hub.ts` (new): the relay's API for otto-bots, on `http://127.0.0.1:<relay port>`: `device(name)`,
   `wake(name)`, `start(name, body)`, `send(name, body)`.
-- `box/bots/src/local.ts`: the new fields in `shaped()` (`chat` and `chatName` only with `device`; `wake` a boolean), the
-  device checked with the relay on add and edit, and `/wake`.
+- `box/bots/src/local.ts`: the new fields in `shaped()` (`chat` and `chatName` only with `device`; `wake` a
+  boolean), the device checked with the relay on add and edit, and `/wake`.
 - `box/bots/src/main.ts`: the relay's port is `[device] local_port`, else `[relay] local_port` (the same rule as the
   CLI's, for the container); `[schedules] tell` and `wake_wait_minutes`; the scheduler's new deps.
 - `box/bots/package.json`: `@aws-sdk/client-ec2`.
@@ -822,7 +826,7 @@ Changes in code (beyond steps 1-3):
   WebSocket); while it's offline, `503 the assistant's hub (hub) is offline`.
 - `box/device/src/bots.ts`, and `serves` gaining `bots` when `bots_port` is set.
 - `install/assistant/Dockerfile`, `install/assistant/start.sh`, `install/assistant/hub.md` (new), and a `.dockerignore`
-  at the repo's root (`.git`, `android`, `site`, `**/node_modules`, `**/dist`).
+  at the repo's root (`.git`, `.github`, `android`, `site`, `web`, `**/node_modules`, `**/dist`: no build reads them).
 - `box/bots/src/core.ts`: no change; what's particular to the hub goes in `hub.md`, which Claude Code reads as the
   assistant's folder's `CLAUDE.md`.
 
@@ -830,17 +834,23 @@ Changes in code (beyond steps 1-3):
 
 ```dockerfile
 # The assistant's container: otto-bots (the assistant, its channels, the schedules, the waker) and otto-device (its
-# link to the relay), with Claude Code. From a checkout of this repo: docker build -f install/assistant/Dockerfile .
+# link to the relay), with Claude Code. From a checkout of this repo:
+#   docker build --build-arg OTTO_VERSION=$(git rev-parse --short HEAD) -t otto-assistant:poc -f install/assistant/Dockerfile .
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git procps jq less \
  && rm -rf /var/lib/apt/lists/*
 COPY . /opt/otto
 RUN cd /opt/otto && npm ci && npm run build && npm prune --omit=dev && sh install/link.sh /usr/local/bin
+# The image has no .git: otto-device reports this as its version.
+ARG OTTO_VERSION=unknown
+ENV OTTO_VERSION=$OTTO_VERSION
 USER node
 ENV HOME=/home/node PATH=/home/node/.local/bin:/usr/local/bin:/usr/bin:/bin
 WORKDIR /home/node
-ENTRYPOINT ["/opt/otto/install/assistant/start.sh"]
+ENTRYPOINT ["/bin/bash", "/opt/otto/install/assistant/start.sh"]
 ```
+
+(`link.sh` runs as root here, so it needs no sudo, which the image doesn't have.)
 
 `start.sh` (bash):
 
@@ -854,8 +864,12 @@ node /opt/otto/adapters/claude/setup.mjs
 mkdir -p ~/code && cp /opt/otto/install/assistant/hub.md ~/code/CLAUDE.md
 node /opt/otto/box/device/dist/main.js & device=$!
 node /opt/otto/box/bots/dist/main.js & bots=$!
+# docker stop sends TERM to this script (tini, from --init, passes it on): pass it to both, so otto-device closes its
+# link cleanly (the hub shows offline at once) and otto-bots ends a call properly.
+trap 'kill -TERM "$device" "$bots" 2>/dev/null; wait; exit 0' TERM INT
 wait -n "$device" "$bots" || true
-kill "$device" "$bots" 2>/dev/null || true
+kill -TERM "$device" "$bots" 2>/dev/null || true
+wait || true
 exit 1
 ```
 
@@ -915,12 +929,14 @@ The token: `dotto devices add hub --hub --token-out ~/hub.token` on the devbox; 
 ### 4.5 How the voice and Telegram reach it
 
 - **Voice**: Otto Dev on the emulator → its tunnel → the dev relay on the devbox → the box API's `/voice/…` → a `bots`
-  pipe to `hub` → the container's otto-device → otto-bots' voice server on 127.0.0.1:9436. The call's own audio, with
-  OpenAI's voice, goes between the phone and OpenAI as now; the container makes the call. The dev assistant's voice
-  signs in with Codex today; a copy of the devbox's Codex sign-in must not go into the container (its refresh token
-  would be shared, and one side would log the other out). For the POC the voice is the phone's own speech
-  (`dotto bot voice assistant --provider android`, before the move), unless the owner signs Codex in inside the
-  container or gives a key (owner action 7). Dictation (the collector's mic) needs one of those too, so it's left out.
+  pipe to `hub` → the container's otto-device → otto-bots' voice server on 127.0.0.1:9436. With OpenAI's voice, the
+  call's own audio goes between the phone and OpenAI as now, and the container only sets the call up. The container's
+  assistant is a new bot with a new config (4.6), and nothing is copied from the devbox's: the dev assistant's voice
+  signs in with Codex there, and a copy of that sign-in in the container would share its refresh token, so one side
+  would log the other out. So in the POC the voice is the phone's own speech (`provider: android`), unless the owner
+  gives the container an OpenAI key (owner action 7: `docker exec -it otto-assistant otto bot voice assistant
+  --provider openai-realtime --key`, the key typed at its prompt). A Codex sign-in in the container would need the
+  codex CLI in the image: left out. Dictation (the collector's mic) needs OpenAI too, so it's left out.
 - **Telegram**: the bot in the container polls Telegram directly over the host's network. One poller per bot token:
   the dev otto-bots on the devbox is stopped before the container starts, and not started again. The dev assistant
   has no Telegram channel today; with a dev bot from the owner (owner action 6), add it inside the container:
@@ -934,23 +950,28 @@ The token: `dotto devices add hub --hub --token-out ~/hub.token` on the devbox; 
 
 After the owner's word:
 
-1. On the devbox: `pkill -f 'otto-dev/box/bots/dist/main.js'` (the dev otto-bots stops for good);
-   `dotto bot voice assistant --provider android` (owner action 7 decides); `dotto devices add hub --hub --token-out
-   ~/hub.token`; add `device = "hub"` under `[voice]` in `dev.toml`; restart the dev relay.
-2. On the deploy box: `git clone -b poc-machines https://github.com/<owner>/otto.git ~/otto-assistant/src` (the public
-   repo over https; its URL is `git remote get-url origin` in otto-dev, in https form), then
-   `docker build -t otto-assistant:poc -f install/assistant/Dockerfile ~/otto-assistant/src`.
+1. On the devbox: `pkill -f 'otto-dev/box/bots/dist/main.js'` (the dev otto-bots stops for good; its bot configs
+   stay, unused); `dotto devices add hub --hub --token-out ~/hub.token`; add `device = "hub"` under `[voice]` in
+   `dev.toml`; restart the dev relay.
+2. On the deploy box: check that the ports are free (`ss -ltn | grep -E ':(9434|9436) '` prints nothing) and that the
+   dev relay can be reached (`nc -vz claude-devbox 9501` and `9502`; if not, ask the owner: no Tailscale changes).
+   Then `git clone -b poc-machines https://github.com/<owner>/otto.git ~/otto-assistant/src` (the public repo over
+   https; its URL is `git remote get-url origin` in otto-dev, in https form), and
+   `cd ~/otto-assistant/src && docker build --build-arg OTTO_VERSION=$(git rev-parse --short HEAD) -t otto-assistant:poc -f install/assistant/Dockerfile .`.
 3. The home: `mkdir -p ~/otto-assistant/home/.config/otto/bots ~/otto-assistant/home/code`; write `config.toml` (4.4);
-   copy the token in; copy the dev assistant's config without its devbox session and with its folder in the container:
-   on the devbox, `jq 'del(.session) | .cwd = "/home/node/code"' ~/.config/otto-dev/bots/assistant.json` into
-   `~/otto-assistant/home/.config/otto/bots/assistant.json` on the deploy box (0600; it holds the voice's settings,
-   never printed). `chown -R 1000:1000 ~/otto-assistant/home`.
-4. `docker run …` (4.3). `docker logs otto-assistant` shows otto-device linked as `hub` and `voice on 127.0.0.1:9436`.
+   `scp` the token in (from the devbox: `scp ~/hub.token deploy-box:otto-assistant/home/.config/otto/device-token`,
+   then `rm ~/hub.token`). The assistant, a voice-only bot with nothing secret in it yet:
+   `echo '{"channels": {"otto_voice": {"provider": "android"}}}' > ~/otto-assistant/home/.config/otto/bots/assistant.json`
+   (its folder is `~/code`, the default). Then `chmod 600` the token and the bot's file, and
+   `sudo chown -R 1000:1000 ~/otto-assistant/home`.
+4. `docker run …` (4.3). `docker logs otto-assistant` shows otto-device linked as `hub` and the voice server on
+   127.0.0.1:9436.
 5. The owner: `docker exec -it otto-assistant claude`, `/login`, then exit; `docker restart otto-assistant`.
-6. On the devbox, `dotto devices` lists `hub` online.
+6. On the devbox, `dotto devices` lists `hub` online, and `dotto schedule list` answers (through the relay, from the
+   container).
 
-Updating: `git -C ~/otto-assistant/src pull`, `docker build …`, `docker rm -f otto-assistant`, `docker run …` (the home
-stays).
+Updating: `cd ~/otto-assistant/src && git pull`, the `docker build …` above, `docker rm -f otto-assistant`,
+`docker run …` (the home stays).
 
 ### AWS: the wake permission
 
@@ -971,7 +992,7 @@ Then `dotto devices set otto-poc --wake-ec2 <instance-id> --region <region>`, an
 |---|---|---|
 | 1 | `dotto devices` | devbox, otto-poc and hub online (hub marked as the hub) |
 | 2 | Otto Dev's main screen | the assistant is `assistant` (`GET /voice/assistant`, answered by the container) |
-| 3 | start a call on the emulator (android mode); find its id in `docker logs`; `docker exec otto-assistant curl -s -X POST 127.0.0.1:9436/voice/sessions/<id>/heard -d '{"text":"which of my computers are on?"}'` | the assistant runs `otto devices` and answers; its reply in the call's events (read out on the emulator) |
+| 3 | start a call on the emulator (android mode); its id is in `docker logs otto-assistant` (lines `voice [<id>] …`); `docker exec otto-assistant curl -s -X POST 127.0.0.1:9436/voice/sessions/<id>/heard -d '{"text":"which of my computers are on?"}'` | the assistant runs `otto devices` and answers; its reply in the call's events (read out on the emulator) |
 | 4 | heard: `start a chat on otto-poc in the scratch folder, named poc-test-hub, that tells me its uptime on a notification` | a new chat on otto-poc; the notification from it |
 | 5 | heard: `tell poc-test-hub on otto-poc: now tell me the disk space` | `message_chat` with the device; the chat gets it; the next notification |
 | 6 | Telegram, if set up: the same two from the owner's Telegram | the same, and the replies on Telegram |
@@ -992,10 +1013,12 @@ isn't installed. These steps make it a device; they become `docs/devices.md`.
 1. **The code**, as `ubuntu` on otto-poc: `git clone -b poc-machines https://github.com/<owner>/otto.git ~/otto` (the
    public repo over https: no keys on otto-poc), then `cd ~/otto && npm ci && npm run build` (every workspace; the
    relay's Playwright is the library only, no browsers).
-2. **On PATH**: `sudo ~/otto/install/link.sh` (otto, otto-eyes, otto-relay, otto-device into /usr/local/bin).
+2. **On PATH**: `~/otto/install/link.sh` (otto, otto-eyes, otto-relay, otto-device into /usr/local/bin; it asks for
+   sudo itself).
 3. **Claude Code**: `curl -fsSL https://claude.ai/install.sh | bash` (into `~/.local/bin`). Owner action 1: the owner
    logs it in (`ssh -t ubuntu@otto-poc ~/.local/bin/claude`, `/login`). Then `node ~/otto/adapters/claude/setup.mjs`:
-   otto allowed without a prompt, Otto's instructions in `~/.claude/CLAUDE.md`, the session command, the eyes MCP server.
+   otto allowed without a prompt, Otto's instructions in `~/.claude/CLAUDE.md`, the session command, the eyes MCP
+   server.
 4. **Folders**: `mkdir -p ~/code ~/scratch`.
 5. **Its token**, from the devbox: `dotto devices add otto-poc --token-out ~/otto-poc.token`, then `ssh ubuntu@otto-poc
    'mkdir -p -m 700 ~/.config/otto'`, `scp ~/otto-poc.token ubuntu@otto-poc:.config/otto/device-token`, `ssh
@@ -1035,8 +1058,8 @@ Each has the default the plan uses if there's no answer.
 1. **Is the grid's dropdown the section menu?** Default: yes (decision 8).
 2. **Telegram for the dev assistant**: a dev bot from the owner, or none in the POC? Default: none; the tell goes to
    `notify` on the emulator.
-3. **The voice's sign-in in the container**: a fresh Codex sign-in there, an OpenAI key, or the phone's own speech?
-   Default: the phone's own speech (`--provider android`).
+3. **The voice in the container**: an OpenAI key there (owner action 7), a Codex sign-in there (needs the codex CLI
+   in the image), or the phone's own speech? Default: the phone's own speech (`provider: android`).
 4. **Where the scheduler lives on the hub**: inside the assistant's container with otto-bots, or as a service of its
    own beside it? Default: inside (one otto-bots), as in decision 6.
 5. **Headless schedules on the hub**: once otto-bots runs on the hub, a schedule without a device runs Claude Code in
@@ -1090,7 +1113,7 @@ Each has the default the plan uses if there's no answer.
 - **Bots on devices beyond listing them**: no start, stop or logs from the grid.
 - **Artifacts from chats on otto-poc**: the `artifact` command isn't part of the repo yet, so it isn't on otto-poc.
 - **DevTools (Playwright's `connectOverCDP`) from devices**: `otto browser` works through the link; raw CDP doesn't.
-- **Dictation through the container**, and OpenAI's voice there unless the owner signs it in (owner action 7).
+- **Dictation through the container**, and OpenAI's voice there unless the owner gives it a key (owner action 7).
 - **Waking anything but an EC2**: the `command` waker leaves room for Wake-on-LAN (the Lenovo) later.
 - **Pushing device changes to the phone**: the grid polls while open.
 - **`otto pair` changes**: the phone still pairs with the relay alone.
