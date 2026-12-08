@@ -250,6 +250,8 @@ export class Devices implements DeviceCheck {
         up.on('close', () => sock.destroy());
       }, (e: Error) => fail(502, `${m[1]}: ${e.message}`));
     });
+    // Taken (another relay on this machine): the rest of the relay goes on without it, and says so.
+    server.on('error', (e: any) => this.log(`devices' web: can't listen on 127.0.0.1:${port}: ${e.message}`));
     server.listen(port, '127.0.0.1', () => this.log(`devices' web on 127.0.0.1:${port}${this.webUrl ? ` (${this.webUrl})` : ''}`));
     return server;
   }
