@@ -24,7 +24,9 @@ USER_NAME="$(id -un)"
 HOME_DIR="$HOME"
 CONFIG="${OTTO_CONFIG:-$HOME/.config/otto/config.toml}"
 
-if [ -e "/tmp/.X11-unix/X$N" ] && ! systemctl is-active -q otto-desktop-xvnc; then
+# Taken: an X server that's running there (its lock names a live process); a socket left behind doesn't count.
+LOCK_PID="$(tr -d ' ' < "/tmp/.X$N-lock" 2>/dev/null || true)"
+if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null && ! systemctl is-active -q otto-desktop-xvnc; then
   echo "display :$N is taken here; pick another with --display" >&2
   exit 1
 fi
