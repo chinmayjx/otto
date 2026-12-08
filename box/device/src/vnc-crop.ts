@@ -116,8 +116,8 @@ export class Cropper {
 
   /** The display set to w×h: written down, and otto-display told. */
   private resize(w: number, h: number) {
-    w = Math.min(3840, Math.max(640, w & ~7));
-    h = Math.min(3840, Math.max(640, h & ~7));
+    w = Math.min(3840, Math.max(640, w & ~1));
+    h = Math.min(3840, Math.max(640, h & ~1));
     if (w === this.crop.w && h === this.crop.h) { this.sizeRect(1); return; }
     this.log(`desktop: the display to ${w}x${h}`);
     this.want = { w, h };
