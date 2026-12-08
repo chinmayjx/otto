@@ -269,7 +269,11 @@ export async function desktop({ device = '', box = '' } = {}) {
     return [Math.round((cx - r.left - x0) / scale), Math.round((cy - r.top - y0) / scale)];
   };
   const send = (x, y, mask) => { if (rfb?._rfbConnectionState === 'connected') RFB.messages.pointerEvent(rfb._sock, x, y, mask); };
-  const click = (x, y, button) => { send(x, y, 0); send(x, y, button); send(x, y, 0); };
+  // A right click held a moment: macOS ignores one released at once.
+  const click = (x, y, button) => {
+    send(x, y, 0); send(x, y, button);
+    if (button === BTN.right) setTimeout(() => send(x, y, 0), 150); else send(x, y, 0);
+  };
   const notch = (x, y, button, n) => { for (let i = 0; i < n; i++) { send(x, y, button); send(x, y, 0); } };
 
   // Hover mode, for menus that open on hover: a tap only moves the pointer there (a ring marks it), so nothing is
