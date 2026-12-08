@@ -27,6 +27,8 @@ import XtScancode from "./input/xtscancodes.js";
 import { encodings } from "./encodings.js";
 
 import RawDecoder from "./decoders/raw.js";
+// Otto: ZRLE from noVNC 1.4 (decoders/zrle.js): what macOS Screen Sharing compresses with (it has no Tight).
+import ZRLEDecoder from "./decoders/zrle.js";
 import CopyRectDecoder from "./decoders/copyrect.js";
 import RREDecoder from "./decoders/rre.js";
 import HextileDecoder from "./decoders/hextile.js";
@@ -213,6 +215,7 @@ export default class RFB extends EventTargetMixin {
 
         // populate decoder array with objects
         this._decoders[encodings.encodingRaw] = new RawDecoder();
+        this._decoders[encodings.encodingZRLE] = new ZRLEDecoder();
         this._decoders[encodings.encodingCopyRect] = new CopyRectDecoder();
         this._decoders[encodings.encodingRRE] = new RREDecoder();
         this._decoders[encodings.encodingHextile] = new HextileDecoder();
@@ -1772,6 +1775,7 @@ export default class RFB extends EventTargetMixin {
         if (this._fbDepth == 24) {
             encs.push(encodings.encodingTight);
             encs.push(encodings.encodingTightPNG);
+            encs.push(encodings.encodingZRLE);
             encs.push(encodings.encodingHextile);
             encs.push(encodings.encodingRRE);
         }

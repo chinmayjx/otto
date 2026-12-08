@@ -8,6 +8,7 @@
 
 export const encodings = {
     encodingRaw: 0,
+    encodingZRLE: 16,
     encodingCopyRect: 1,
     encodingRRE: 2,
     encodingHextile: 5,
@@ -34,6 +35,7 @@ export const encodings = {
 export function encodingName(num) {
     switch (num) {
         case encodings.encodingRaw:      return "Raw";
+        case encodings.encodingZRLE:     return "ZRLE";
         case encodings.encodingCopyRect: return "CopyRect";
         case encodings.encodingRRE:      return "RRE";
         case encodings.encodingHextile:  return "Hextile";
