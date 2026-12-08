@@ -54,10 +54,27 @@ vnc = "127.0.0.1:5901"
   machine's screen: TigerVNC's virtual display, an XFCE session with its own D-Bus session, and the window-fit helper
   (`install/desktop/desktop-refit`), as systemd units (`otto-desktop-xvnc`, `-xfce`, `-refit`). It installs packages
   with sudo, and writes `[device.desktop] vnc`. It runs beside whatever desktop the machine's own screen has.
-- `macos-screen-sharing`: macOS's own VNC server (System Settings, General, Sharing, Screen Sharing, with "VNC
-  viewers may control screen with password" on); nothing to install. It takes VNC viewers only with that password, so
-  the device logs in itself (`[device.desktop] password_file`, 0600) and the app's side needs none: the password
-  stays on the Mac. Screen Sharing listens on every network the Mac is on, not loopback only.
+- `macos-screen-sharing`: macOS's own VNC server (System Settings, General, Sharing, Screen Sharing); nothing to
+  install. The device logs in as a Mac user with Apple's own authentication, as the Screen Sharing app does, straight
+  into that user's session (`[device.desktop] user` and `password_file`, 0600); the app's side needs no login, and the
+  password stays on the Mac. Screen Sharing listens on every network the Mac is on, not loopback only.
+  With it, `otto-display` (`install/desktop/macos/otto-display.m`): a virtual display for the phone, which macOS draws
+  with the lid closed too (started before the lid closes, the Mac stays awake on it, as with an external screen).
+  `[device.desktop] display = "1080x2160"` makes the device pass on only that display (`box/device/src/vnc-crop.ts`):
+  Screen Sharing streams every display as one framebuffer, so the device asks it for raw pixels of that display,
+  cuts them and compresses them itself (ZRLE), and moves the pointer onto it. The app's Mobile/Desktop button sets the
+  display's resolution: Screen Sharing can't resize, so the device writes the size to
+  `~/.local/state/otto/display-size` and signals otto-display (SIGUSR1). macOS also scrolls about a pixel per VNC wheel
+  click, so the device sends 40 for each of the app's, and a pointer within 6 px of an edge goes to the edge (the Dock,
+  a full-screen app's menu bar).
+
+  ```toml
+  [device.desktop]
+  vnc = "127.0.0.1:5900"
+  user = "<login>"
+  password_file = "~/.config/otto/desktop-password"
+  display = "1080x2160"
+  ```
 - `none`.
 
 ## In the app
@@ -71,7 +88,7 @@ panel's, since it answers while the devbox is off); every other machine's comes 
 1. The interfaces, and files. Done.
 2. Status, with the Linux and macOS collectors. Done.
 3. Terminal. Done.
-4. Desktop, `linux-virtual` first. Done; `macos-screen-sharing` needs only `[device.desktop] vnc = "127.0.0.1:5900"`.
+4. Desktop, `linux-virtual` first. Done; `macos-screen-sharing` with `otto-display`, as above (starting otto-display at login is still by hand).
 5. The devbox on all of it: the app reaches its files, terminal and desktop through otto-device. Its desktop is still
    devbox-hub's units (the same as `linux-virtual`'s), and devbox-hub's own terminal and websockify keep serving its
    browser pages (:8446/desktop, /terminal) until those move too.
