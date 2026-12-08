@@ -938,19 +938,21 @@ nothing of the user's.
 ### 4.3 Running it: disk, network, resources
 
 ```sh
-docker run -d --name otto-assistant --init --restart unless-stopped --network host --memory 1g \
-  -v ~/otto-assistant/home:/home/node otto-assistant:poc
+docker network create --subnet 172.30.0.0/24 otto-private   # once
+docker run -d --name otto-assistant --init --restart unless-stopped --memory 1g \
+  --network otto-private --dns 100.100.100.100 --dns-search <tailnet>.ts.net \
+  -v ~/otto-assistant/home:/home/node otto-assistant
 ```
 
 - **Its own disk**: `~/otto-assistant/home` on the deploy box is the container's whole home: Claude Code and its login
   (`~/.claude`), Otto's config (`~/.config/otto`: `config.toml`, `device-token`, `bots/`, `schedules/`), Otto's state
   (`~/.local/state/otto`), and the assistant's folder (`~/code`). Nothing else of the host is mounted: no Docker socket,
   no host home. Owned by uid 1000 (the image's `node` user; check that it's `ubuntu`'s uid on the deploy box).
-- **Network**: the host's (`--network host`): full access out, the tailnet through the host's tailscaled (MagicDNS
-  names resolve through the host's resolver), and the instance metadata for the AWS wake without a second network hop
-  (a bridged container would need the instance's metadata hop limit raised, an AWS change). Its two servers are on
-  the host's loopback: otto-device's proxy on 9434 and otto-bots on 9436, free on the deploy box today (check with
-  `ss -ltn` before starting).
+- **Network**: its own (`otto-private`), not the host's. On the host's network its two servers (otto-device's proxy
+  on 9434, otto-bots on 9436) sat on the host's loopback, where the deploy box's public web apps could reach them; now
+  they're inside the container only. It still has full access out and the tailnet (through the host's tailscaled, with
+  MagicDNS at 100.100.100.100), and the instance metadata for the AWS wake: the box's metadata hop limit lets a bridged
+  container through, and the host's `imds-guard` lets only this network (172.30.0.0/24) among containers reach it.
 - **Resources**: the deploy box has 2 GB and about 1 GB free; the container is capped at 1 GB. One long-running Claude
   Code plus Node fits; watch `docker stats otto-assistant` during the tests.
 - **Restarts**: Docker's restart policy brings it back after a crash and at boot (docker.service is enabled there). No

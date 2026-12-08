@@ -34,6 +34,7 @@ import type { Clips } from './clips.js';
 import type { Peer, Tunnel } from './tunnel.js';
 import type { Caller, Devices } from './devices.js';
 import net from 'node:net';
+import { ownerOnly } from '@otto/cli/peer';
 
 const SESSION = '[\\w.:@-]{1,200}';
 
@@ -123,6 +124,7 @@ export function serve(port: number, browser: Browser, device: Device, sessions: 
     }));
   });
 
+  ownerOnly(server, 'local API', log);
   server.listen(port, '127.0.0.1', () => log(`local API on 127.0.0.1:${port}`));
   return { server, handle };
 }

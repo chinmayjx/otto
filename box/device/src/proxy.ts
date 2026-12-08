@@ -3,6 +3,7 @@
 // itself. So on any device `otto devices`, `otto sessions --device`, `otto send` and `otto phone` work as on the hub.
 import http from 'node:http';
 import type net from 'node:net';
+import { ownerOnly } from '@otto/cli/peer';
 import type { DeviceConfig } from './config.js';
 import type { Link } from './link.js';
 
@@ -40,6 +41,7 @@ export function proxy(config: DeviceConfig, link: Link, log = console.log): http
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
     req.pipe(up);
   });
+  ownerOnly(server, "the CLI's way to the hub", log);
   server.listen(config.localPort!, '127.0.0.1', () => log(`the CLI's way to the hub on 127.0.0.1:${config.localPort}`));
   return server;
 }

@@ -24,6 +24,7 @@
 //
 // The same server answers otto-bots' other local routes (local.ts: otto send, channel logs, schedules).
 import http from 'node:http';
+import { ownerOnly } from '@otto/cli/peer';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { transcriber, type Transcriber } from '../../transcribe.js';
 import { AndroidCall } from './android.js';
@@ -151,6 +152,7 @@ export function serveVoice(port: number, d: ServerDeps): http.Server {
     wss.handleUpgrade(req, sock, head, ws => dictate(ws, d));
   });
 
+  ownerOnly(server, 'voice server', d.log);
   server.on('error', e => d.log(`voice server: ${e.message}`));
   server.listen(port, '127.0.0.1', () => d.log(`voice on 127.0.0.1:${port}`));
   return server;
