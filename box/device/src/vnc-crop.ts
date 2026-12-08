@@ -7,6 +7,14 @@
 // with the lid closed it's the only one, and nothing moves. The Mac is asked for raw pixels (cheap: it's on the same
 // machine), which are cut here and sent on compressed as ZRLE (when the app takes it; raw otherwise), with a zlib stream
 // of this side's own. Pixels are cut at any depth but compressed only at 32 bits (raw otherwise).
+//
+// The app's Mobile/Desktop button asks for a size (SetDesktopSize), which Screen Sharing can't do: here it's the
+// display's own resolution that changes. The size goes in a file and otto-display is told (SIGUSR1) to take it; the
+// Mac then reports its new desktop, and the cut follows. The file also tells a restarted device the display's size.
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import type net from 'node:net';
 import type { WebSocket } from 'ws';
@@ -16,7 +24,18 @@ interface Rect { x: number; y: number; w: number; h: number }
 /** Reads exact amounts from a stream of chunks (see desktop.ts's Reader). */
 export interface Take { take(n: number): Promise<Buffer>; rest(): Buffer[] }
 
-const ENC = { raw: 0, copyRect: 1, zrle: 16, cursor: -239, desktopSize: -223, lastRect: -224 };
+const ENC = { raw: 0, copyRect: 1, zrle: 16, cursor: -239, desktopSize: -223, lastRect: -224, extendedDesktopSize: -308 };
+
+/** The display's size as last asked for, which otto-display reads on SIGUSR1. */
+export const DISPLAY_SIZE_FILE = path.join(os.homedir(), '.local/state/otto/display-size');
+
+/** The display's size as last set, if it has been. */
+export function displaySize(): { w: number; h: number } | null {
+  try {
+    const m = /^(\d+)x(\d+)/.exec(fs.readFileSync(DISPLAY_SIZE_FILE, 'utf8'));
+    return m ? { w: Number(m[1]), h: Number(m[2]) } : null;
+  } catch { return null; }
+}
 
 export class Cropper {
   private fb = { w: 0, h: 0 };
@@ -24,6 +43,9 @@ export class Cropper {
   private zrle = false;
   private deflate = zlib.createDeflate({ level: 3 });
   private bpp = 4;
+  private extended = false; // the app takes ExtendedDesktopSize: told it can resize, and of each new size
+  private told = false;
+  private asked = false; // a resize the app asked for, not yet seen
 
   constructor(private want: { w: number; h: number }, private up: net.Socket, private ws: WebSocket, private log: (s: string) => void) {}
 
@@ -60,6 +82,7 @@ export class Cropper {
         const head = await r.take(3), n = head.readUInt16BE(1), list = await r.take(4 * n);
         const encs = Array.from({ length: n }, (_, i) => list.readInt32BE(4 * i));
         this.zrle = encs.includes(ENC.zrle);
+        this.extended = encs.includes(ENC.extendedDesktopSize);
         const ask = [ENC.raw, ENC.desktopSize, ...(encs.includes(ENC.cursor) ? [ENC.cursor] : [])];
         const m = Buffer.alloc(4 + 4 * ask.length);
         m[0] = 2;
@@ -81,10 +104,45 @@ export class Cropper {
         this.up.write(Buffer.concat([Buffer.from([t]), head, await r.take(head.readUInt32BE(3))]));
       } else if (t === 150) await r.take(9); // EnableContinuousUpdates: not asked for, dropped
       else if (t === 248) { const head = await r.take(8); await r.take(head[7]); } // Fence
-      else if (t === 251) { const head = await r.take(7); await r.take(16 * head[5]); } // SetDesktopSize
+      else if (t === 251) { // SetDesktopSize: the display's resolution
+        const head = await r.take(7);
+        await r.take(16 * head[5]);
+        this.resize(head.readUInt16BE(1), head.readUInt16BE(3));
+      }
       else if (t === 255) await r.take(11); // QEMU extended key event
       else throw new Error(`the app sent a message of a kind this doesn't know (${t})`);
     }
+  }
+
+  /** The display set to w×h: written down, and otto-display told. */
+  private resize(w: number, h: number) {
+    w = Math.min(3840, Math.max(640, w & ~7));
+    h = Math.min(3840, Math.max(640, h & ~7));
+    if (w === this.crop.w && h === this.crop.h) { this.sizeRect(1); return; }
+    this.log(`desktop: the display to ${w}x${h}`);
+    this.want = { w, h };
+    this.asked = true;
+    try {
+      fs.mkdirSync(path.dirname(DISPLAY_SIZE_FILE), { recursive: true });
+      fs.writeFileSync(DISPLAY_SIZE_FILE, `${w}x${h}\n`);
+    } catch (e: any) { this.log(`desktop: ${DISPLAY_SIZE_FILE}: ${e.message}`); }
+    execFile('pkill', ['-USR1', '-x', 'otto-display'], e => { if (e) this.log('desktop: no otto-display running to resize'); });
+  }
+
+  /** An ExtendedDesktopSize rect on its own: the display's size, for a reason (0 the Mac, 1 the app asked). */
+  private sizeRect(reason: number) {
+    if (!this.extended) return;
+    const head = Buffer.alloc(4);
+    head.writeUInt16BE(1, 2);
+    this.send(Buffer.concat([head, this.extendedRect(reason)]));
+  }
+
+  private extendedRect(reason: number): Buffer {
+    const screen = Buffer.alloc(20);
+    screen[0] = 1; // one screen, id 0, at 0,0
+    screen.writeUInt16BE(this.crop.w, 12);
+    screen.writeUInt16BE(this.crop.h, 14);
+    return Buffer.concat([header(reason, 0, this.crop.w, this.crop.h, ENC.extendedDesktopSize), screen]);
   }
 
   /** An update request from the app, for its part of the display, in the server's terms. */
@@ -117,6 +175,8 @@ export class Cropper {
     const n = (await r.take(3)).readUInt16BE(1);
     const out: Buffer[] = [];
     let count = 0;
+    // The app learns it can resize from an ExtendedDesktopSize rect, sent once.
+    if (this.extended && !this.told) { this.told = true; out.push(this.extendedRect(0)); count++; }
     for (let i = 0; i < n; i++) {
       const h = await r.take(12);
       const rect = { x: h.readUInt16BE(0), y: h.readUInt16BE(2), w: h.readUInt16BE(4), h: h.readUInt16BE(6) }, enc = h.readInt32BE(8);
@@ -125,7 +185,11 @@ export class Cropper {
         this.fb = { w: rect.w, h: rect.h };
         const before = { ...this.crop };
         this.place();
-        if (before.w !== this.crop.w || before.h !== this.crop.h) { out.push(header(0, 0, this.crop.w, this.crop.h, ENC.desktopSize)); count++; }
+        if (before.w !== this.crop.w || before.h !== this.crop.h || this.asked) {
+          out.push(this.extended ? this.extendedRect(this.asked ? 1 : 0) : header(0, 0, this.crop.w, this.crop.h, ENC.desktopSize));
+          count++;
+          this.asked = false;
+        }
         this.up.write(this.request(false)); // all of it again, from its new place
         continue;
       }

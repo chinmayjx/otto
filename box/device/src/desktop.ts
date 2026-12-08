@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WebSocket } from 'ws';
 import { expand } from './config.js';
-import { Cropper } from './vnc-crop.js';
+import { Cropper, displaySize } from './vnc-crop.js';
 
 export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string | null, user: string | null,
                               display: { w: number; h: number } | null, log = console.log) {
@@ -66,7 +66,7 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
     const head = await fromUp.take(24);
     const name = await fromUp.take(head.readUInt32BE(20));
     if (display) {
-      const crop = new Cropper(display, up, ws, log);
+      const crop = new Cropper(displaySize() ?? display, up, ws, log);
       ws.send(crop.serverInit(head, name), { binary: true });
       // As below: Screen Sharing's first frame is black.
       for (const ms of [1200, 3500]) setTimeout(() => { if (!up.destroyed) up.write(crop.request(false)); }, ms).unref();
