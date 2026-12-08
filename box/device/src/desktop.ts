@@ -1,35 +1,224 @@
 // The desktop component: this machine's VNC server, over a WebSocket (what noVNC speaks, web/desktop.js). The device
-// only bridges: each binary frame is VNC bytes, both ways. Where the VNC server is comes from the desktop provider
-// that set it up (docs/device-components.md):
+// bridges: each binary frame is VNC bytes, both ways. Where the VNC server is comes from the desktop provider that set
+// it up (docs/device-components.md):
 //
 //   [device.desktop]
 //   vnc = "127.0.0.1:5901"
+//   user = "<login>"                                  (macOS: log in as this user, Apple's way)
+//   password_file = "~/.config/otto/desktop-password" (only for a server that asks for one)
+//   display = "1080x2160"                            (macOS: only Otto's virtual display; vnc-crop.ts)
 //
-// linux-virtual (install/desktop/linux-virtual.sh): TigerVNC's own display with an XFCE session. macOS: Screen
-// Sharing's server, 127.0.0.1:5900.
+// linux-virtual (install/desktop/linux-virtual.sh): TigerVNC's own display with an XFCE session, no password (it
+// listens on loopback only). macOS: Screen Sharing's server, 127.0.0.1:5900. With a user, the device logs in as that
+// Mac user (Apple's own authentication, as the Screen Sharing app does), straight into that user's session; with only
+// a password, VNC authentication ("VNC viewers may control screen with password"), which macOS answers with a login
+// screen of its own for every viewer. Either way the device logs in itself and offers the app no security at all: the
+// password never leaves this machine.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { WebSocket } from 'ws';
+import { expand } from './config.js';
+import { Cropper, displaySize } from './vnc-crop.js';
 
-export function attachDesktop(ws: WebSocket, vnc: string, log = console.log) {
-  const [host, port] = vnc.includes(':') ? [vnc.slice(0, vnc.lastIndexOf(':')), Number(vnc.slice(vnc.lastIndexOf(':') + 1))] : ['127.0.0.1', Number(vnc)];
-  const up = net.connect(port, host || '127.0.0.1');
+export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string | null, user: string | null,
+                              display: { w: number; h: number } | null, log = console.log) {
+  const at = vnc.lastIndexOf(':');
+  const [host, port] = at >= 0 ? [vnc.slice(0, at) || '127.0.0.1', Number(vnc.slice(at + 1))] : ['127.0.0.1', Number(vnc)];
+  const up = net.connect(port, host);
   up.setNoDelay(true);
-  up.on('data', d => {
-    if (ws.readyState !== ws.OPEN) return;
-    ws.send(d, { binary: true });
-    // Back-pressure: a slow phone pauses the VNC server rather than filling memory.
-    if (ws.bufferedAmount > 4 << 20) { up.pause(); waitDrain(ws, () => up.resume()); }
-  });
-  up.on('error', e => { log(`desktop: ${vnc}: ${e.message}`); ws.close(1011, 'no desktop here'); });
+  const fail = (why: string) => { log(`desktop: ${vnc}: ${why}`); ws.close(1011, why.slice(0, 120)); up.destroy(); };
+  up.on('error', e => fail(e.message));
   up.on('close', () => ws.close());
-  ws.on('message', (d: Buffer) => up.write(d));
   ws.on('close', () => up.destroy());
   const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); }, 30_000);
   ws.on('close', () => clearInterval(ping));
+
+  const bridge = (fromUp: Buffer[] = [], fromWs: Buffer[] = []) => {
+    for (const b of fromUp) send(ws, up, b);
+    for (const b of fromWs) up.write(b);
+    up.on('data', d => send(ws, up, d));
+    ws.on('message', (d: Buffer) => up.write(d));
+  };
+
+  if (!passwordFile && !display) return bridge();
+  let password: string | null = null;
+  if (passwordFile) {
+    try { password = fs.readFileSync(expand(passwordFile), 'utf8').replace(/\r?\n$/, ''); } catch (e: any) { return fail(`no VNC password: ${e.message}`); }
+  }
+  let closed = false;
+  ws.on('close', () => { closed = true; });
+  up.on('close', () => { closed = true; });
+  // Both handshakes, then the bytes as they come (or, cropping, every message read here).
+  const fromUp = new Reader(), fromWs = new Reader();
+  const onUp = (d: Buffer) => fromUp.push(d), onWs = (d: Buffer) => fromWs.push(d);
+  up.on('data', onUp);
+  ws.on('message', onWs);
+  ws.on('close', () => { fromUp.end(); fromWs.end(); });
+  up.on('close', () => { fromUp.end(); fromWs.end(); });
+  (async () => {
+    await loginUpstream(up, fromUp, password, user);
+    await greetApp(ws, fromWs);
+    // ClientInit and ServerInit pass through here, for the desktop's size.
+    up.write(await fromWs.take(1));
+    const head = await fromUp.take(24);
+    const name = await fromUp.take(head.readUInt32BE(20));
+    if (display) {
+      const crop = new Cropper(displaySize() ?? display, up, ws, log);
+      ws.send(crop.serverInit(head, name), { binary: true });
+      // As below: Screen Sharing's first frame is black.
+      for (const ms of [1200, 3500]) setTimeout(() => { if (!up.destroyed) up.write(crop.request(false)); }, ms).unref();
+      await Promise.all([crop.fromApp(fromWs), crop.fromServer(fromUp)]);
+      return;
+    }
+    ws.send(Buffer.concat([head, name]), { binary: true });
+    up.off('data', onUp);
+    ws.off('message', onWs);
+    bridge(fromUp.rest(), fromWs.rest());
+    // macOS Screen Sharing's first full frame is black (its capture is still starting), and after it only what changes
+    // is sent: on a still screen the viewer stays black. Whole frames asked for again, a moment later, fix that.
+    const w = head.readUInt16BE(0), h = head.readUInt16BE(2);
+    const full = Buffer.alloc(10);
+    full[0] = 3; // FramebufferUpdateRequest, not incremental
+    full.writeUInt16BE(w, 6);
+    full.writeUInt16BE(h, 8);
+    for (const ms of [1200, 3500]) setTimeout(() => { if (!up.destroyed) up.write(full); }, ms).unref();
+  })().catch((e: Error) => { if (!closed) fail(e.message); });
 }
 
-function waitDrain(ws: WebSocket, then: () => void) {
-  const t = setInterval(() => {
-    if (ws.readyState !== ws.OPEN || ws.bufferedAmount < 1 << 20) { clearInterval(t); then(); }
-  }, 20);
+/** RFB 3.8 with the server, as a client: Apple's authentication as a user, VNC authentication, or none. */
+async function loginUpstream(up: net.Socket, r: Reader, password: string | null, user: string | null) {
+  const version = (await r.take(12)).toString('latin1');
+  if (!version.startsWith('RFB ')) throw new Error(`not a VNC server (${JSON.stringify(version)})`);
+  up.write('RFB 003.008\n');
+  const n = (await r.take(1))[0];
+  if (n === 0) throw new Error(`the VNC server refused: ${await reason(r)}`);
+  const types = [...await r.take(n)];
+  if (password === null) {
+    if (!types.includes(1)) throw new Error(`the VNC server wants a login (its types: ${types.join(', ')}); set [device.desktop] password_file`);
+    up.write(Buffer.from([1]));
+    if ((await r.take(4)).readUInt32BE(0) !== 0) throw new Error(`the VNC server refused: ${await reason(r)}`);
+    return;
+  }
+  if (user) {
+    if (!types.includes(30)) throw new Error(`the VNC server offers no Mac user login (its types: ${types.join(', ')})`);
+    up.write(Buffer.from([30]));
+    await appleLogin(up, r, user, password);
+    if ((await r.take(4)).readUInt32BE(0) !== 0) throw new Error(`the Mac didn't take ${user}'s password: ${await reason(r)}`);
+    return;
+  }
+  if (!types.includes(2)) throw new Error(`the VNC server offers no password login (its types: ${types.join(', ')}); on a Mac, turn on "VNC viewers may control screen with password" in Screen Sharing`);
+  up.write(Buffer.from([2]));
+  const challenge = [...await r.take(16)];
+  const key = [...Buffer.from(password, 'latin1').subarray(0, 8)];
+  while (key.length < 8) key.push(0);
+  const Des = await des();
+  up.write(Buffer.from(new Des(key).encrypt(challenge)));
+  if ((await r.take(4)).readUInt32BE(0) !== 0) throw new Error(`the VNC server didn't take the password: ${await reason(r)}`);
+}
+
+/**
+ * Apple's authentication (security type 30, as Screen Sharing.app logs in): Diffie-Hellman with the server's group,
+ * the shared secret's MD5 as an AES-128 key, and the user name and password (64 bytes each, NUL-ended, the rest random)
+ * sent encrypted, then this side's public key.
+ */
+async function appleLogin(up: net.Socket, r: Reader, user: string, password: string) {
+  const head = await r.take(4);
+  const generator = head.subarray(0, 2), len = head.readUInt16BE(2);
+  const prime = await r.take(len), theirs = await r.take(len);
+  const dh = crypto.createDiffieHellman(prime, generator);
+  const ours = pad(dh.generateKeys(), len), secret = pad(dh.computeSecret(theirs), len);
+  const key = crypto.createHash('md5').update(secret).digest();
+  const creds = crypto.randomBytes(128);
+  const field = (s: string, at: number) => {
+    const b = Buffer.from(s, 'utf8');
+    if (b.length > 63) throw new Error('a user name or password over 63 bytes');
+    b.copy(creds, at);
+    creds[at + b.length] = 0;
+  };
+  field(user, 0);
+  field(password, 64);
+  const aes = crypto.createCipheriv('aes-128-ecb', key, null).setAutoPadding(false);
+  up.write(Buffer.concat([aes.update(creds), aes.final(), ours]));
+}
+
+/** A big-endian number as exactly len bytes. */
+function pad(b: Buffer, len: number): Buffer {
+  return b.length >= len ? b.subarray(b.length - len) : Buffer.concat([Buffer.alloc(len - b.length), b]);
+}
+
+/** RFB 3.8 with the app, as a server with no security: the login is done already. */
+async function greetApp(ws: WebSocket, r: Reader) {
+  ws.send(Buffer.from('RFB 003.008\n', 'latin1'), { binary: true });
+  await r.take(12); // the app's version
+  ws.send(Buffer.from([1, 1]), { binary: true }); // one security type: None
+  await r.take(1);
+  ws.send(Buffer.from([0, 0, 0, 0]), { binary: true }); // SecurityResult: OK
+}
+
+async function reason(r: Reader) {
+  try { const len = (await r.take(4)).readUInt32BE(0); return (await r.take(Math.min(len, 1024))).toString('utf8'); } catch { return 'no reason given'; }
+}
+
+// noVNC's DES (web/vendor/novnc/core/des.js), as VNC authentication uses it: Node's OpenSSL has no DES any more.
+let DES: any = null;
+async function des() {
+  if (!DES) {
+    const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../web/vendor/novnc/core/des.js');
+    DES = (await import(file)).default;
+  }
+  return DES;
+}
+
+/** Bytes from one side, read in exact amounts. */
+class Reader {
+  private bufs: Buffer[] = [];
+  private len = 0;
+  private wait: { n: number; resolve: (b: Buffer) => void; reject: (e: Error) => void } | null = null;
+  private ended = false;
+
+  push(b: Buffer) { this.bufs.push(Buffer.from(b)); this.len += b.length; this.check(); }
+  end() { this.ended = true; this.check(); }
+
+  take(n: number): Promise<Buffer> {
+    if (n === 0) return Promise.resolve(Buffer.alloc(0));
+    return new Promise((resolve, reject) => { this.wait = { n, resolve, reject }; this.check(); });
+  }
+
+  /** What came beyond what was read, to pass on. */
+  rest(): Buffer[] { const b = this.bufs; this.bufs = []; this.len = 0; return b; }
+
+  private check() {
+    const w = this.wait;
+    if (!w) return;
+    if (this.len >= w.n) {
+      // Only what's asked for is joined: the rest may be megabytes of pixels still to read.
+      const parts: Buffer[] = [];
+      for (let need = w.n; need > 0;) {
+        const b = this.bufs[0];
+        if (b.length <= need) { parts.push(b); this.bufs.shift(); need -= b.length; }
+        else { parts.push(b.subarray(0, need)); this.bufs[0] = b.subarray(need); need = 0; }
+      }
+      this.len -= w.n;
+      this.wait = null;
+      w.resolve(parts.length === 1 ? parts[0] : Buffer.concat(parts));
+    } else if (this.ended) {
+      this.wait = null;
+      w.reject(new Error('the connection closed'));
+    }
+  }
+}
+
+function send(ws: WebSocket, up: net.Socket, d: Buffer) {
+  if (ws.readyState !== ws.OPEN) return;
+  ws.send(d, { binary: true });
+  // Back-pressure: a slow phone pauses the VNC server rather than filling memory.
+  if (ws.bufferedAmount > 4 << 20) {
+    up.pause();
+    const t = setInterval(() => {
+      if (ws.readyState !== ws.OPEN || ws.bufferedAmount < 1 << 20) { clearInterval(t); up.resume(); }
+    }, 20);
+  }
 }

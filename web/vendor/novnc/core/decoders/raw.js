@@ -50,8 +50,10 @@ export default class RawDecoder {
         }
 
         // Max sure the image is fully opaque
+        // (Otto: at index, where this rect's pixels are, as later noVNC does; 1.3 set the bytes at the queue's start,
+        // so a server whose padding byte is 0, like macOS Screen Sharing, drew transparent: black.)
         for (let i = 0; i < pixels; i++) {
-            data[i * 4 + 3] = 255;
+            data[index + i * 4 + 3] = 255;
         }
 
         display.blitImage(x, curY, width, currHeight, data, index);

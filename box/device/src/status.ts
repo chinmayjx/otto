@@ -65,17 +65,26 @@ function disks() {
 async function programs() {
   const groups = new Map<string, { bytes: number; count: number }>();
   let chats = 0;
-  for (const line of (await run('ps', ['-axo', 'rss=,args='])).split('\n')) {
-    const m = /^\s*(\d+)\s+(.+)$/.exec(line);
+  // The program's path: from its command line on Linux; on macOS from comm, the whole path, spaces and all
+  // ("/Applications/Google Chrome.app/…"), which a command line can't be split back into.
+  const paths = new Map<string, string>();
+  if (process.platform === 'darwin') {
+    for (const line of (await run('ps', ['-axo', 'pid=,comm='])).split('\n')) {
+      const m = /^\s*(\d+)\s+(.+)$/.exec(line);
+      if (m) paths.set(m[1], m[2]);
+    }
+  }
+  for (const line of (await run('ps', ['-axo', 'pid=,rss=,args='])).split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
     if (!m) continue;
-    const args = m[2], exe = args.split(' ')[0];
+    const args = m[3], exe = paths.get(m[1]) ?? args.split(' ')[0];
     let name = exe.split('/').pop() || exe;
-    if (exe.includes('/claude')) {
+    if (exe.includes('/claude') || /(^|\/)claude( |$)/.test(args)) {
       name = 'claude';
       if (!args.includes('remote-control --name')) chats++;
     } else if (/chrom/i.test(exe)) name = 'chromium';
     const g = groups.get(name) ?? { bytes: 0, count: 0 };
-    g.bytes += Number(m[1]) * 1024;
+    g.bytes += Number(m[2]) * 1024;
     g.count++;
     groups.set(name, g);
   }

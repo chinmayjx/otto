@@ -86,7 +86,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       log(`${what.slice(1)}: attached`);
       ws.on('close', () => log(`${what.slice(1)}: detached`));
       if (what === '/terminal') attachTerminal(ws, config.terminalSession, log);
-      else attachDesktop(ws, config.desktopVnc!, log);
+      else attachDesktop(ws, config.desktopVnc!, config.desktopPasswordFile, config.desktopUser, config.desktopDisplay, log);
     });
   });
   return server;

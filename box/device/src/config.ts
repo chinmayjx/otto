@@ -14,7 +14,9 @@
 //   terminal_session   the tmux session the app's terminal attaches to ("phone")
 //   status       false: the app can't see how this machine is doing; on by default
 //   [device.desktop] vnc   where this machine's VNC server is ("127.0.0.1:5901"), written by its desktop provider
-//                (install/desktop/); without it, no desktop
+//                (install/desktop/); without it, no desktop. password_file: its VNC password, for a server that asks
+//                for one (macOS Screen Sharing); the device logs in with it. user: log in as that Mac user (Apple's
+//                own login, into that user's session), the password being that user's
 //   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
 //                assistant: its voice, schedules, otto send)
 import fs from 'node:fs';
@@ -38,6 +40,12 @@ export interface DeviceConfig {
   status: boolean;
   /** The VNC server the app's desktop is bridged to, or null for no desktop. */
   desktopVnc: string | null;
+  /** The VNC server's password (a file), when it asks for one. */
+  desktopPasswordFile: string | null;
+  /** The Mac user the device logs in to Screen Sharing as (with password_file), when set. */
+  desktopUser: string | null;
+  /** The one display passed on, out of a VNC desktop of several ([device.desktop] display = "1080x2160"), when set. */
+  desktopDisplay: { w: number; h: number } | null;
   /** otto-bots' port on this machine, when the relay reaches it through this link. */
   botsPort: number | null;
 }
@@ -74,6 +82,17 @@ export function loadConfig(file = configPath()): DeviceConfig {
     terminalSession: d.terminal_session ?? 'phone',
     status: d.status ?? true,
     desktopVnc: d.desktop?.vnc ?? null,
+    desktopPasswordFile: d.desktop?.password_file ?? null,
+    desktopUser: d.desktop?.user ?? null,
+    desktopDisplay: size(d.desktop?.display),
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
   };
+}
+
+/** "1080x2160" as a size; null when not set. */
+function size(s: string | undefined): { w: number; h: number } | null {
+  if (!s) return null;
+  const m = /^(\d+)x(\d+)$/.exec(s.trim());
+  if (!m) throw new Error(`[device.desktop] display should be like "1080x2160", not ${JSON.stringify(s)}`);
+  return { w: Number(m[1]), h: Number(m[2]) };
 }

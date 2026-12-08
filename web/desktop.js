@@ -11,7 +11,8 @@
 //   one-finger drag          scroll (mouse wheel, both directions), with momentum after a flick
 //   long-press, then drag    hold the left button (select text, drag windows)
 //   long-press, release      right click
-// ⌨ opens the phone's keyboard, with Esc, Tab, Ctrl and arrows above it.
+// ⌨ opens the phone's keyboard, with Esc, Tab, Ctrl, ⌘ and arrows above it. Ctrl and ⌘ hold for the next key (both for
+// Ctrl+⌘+F); ⌘ is Super, which a Mac takes as Command (⌘ Space: Spotlight).
 //
 // noVNC (vendor/novnc: Ubuntu's novnc 1.3.0, core/ and vendor/ as installed, MPL-2.0) only connects and draws;
 // input is ours, on a layer over its canvas. Its websocket is the machine's otto-device bridging to its VNC server
@@ -36,7 +37,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     </div>
     <div id="mini"><canvas id="minicv"></canvas><div id="win"></div></div>
     <div id="keys">
-      <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button id="ctrl" aria-pressed="false">Ctrl</button>
+      <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button id="ctrl" data-mod="Control_L" aria-pressed="false">Ctrl</button><button id="cmd" data-mod="Super_L" aria-pressed="false" aria-label="Command">⌘</button>
       <button data-key="Left">←</button><button data-key="Up">↑</button><button data-key="Down">↓</button><button data-key="Right">→</button>
       <button data-key="Home">Home</button><button data-key="End">End</button>
     </div>
@@ -268,7 +269,11 @@ export async function desktop({ device = '', box = '' } = {}) {
     return [Math.round((cx - r.left - x0) / scale), Math.round((cy - r.top - y0) / scale)];
   };
   const send = (x, y, mask) => { if (rfb?._rfbConnectionState === 'connected') RFB.messages.pointerEvent(rfb._sock, x, y, mask); };
-  const click = (x, y, button) => { send(x, y, 0); send(x, y, button); send(x, y, 0); };
+  // A right click held a moment: macOS ignores one released at once.
+  const click = (x, y, button) => {
+    send(x, y, 0); send(x, y, button);
+    if (button === BTN.right) setTimeout(() => send(x, y, 0), 150); else send(x, y, 0);
+  };
   const notch = (x, y, button, n) => { for (let i = 0; i < n; i++) { send(x, y, button); send(x, y, 0); } };
 
   // Hover mode, for menus that open on hover: a tap only moves the pointer there (a ring marks it), so nothing is
@@ -350,13 +355,15 @@ export async function desktop({ device = '', box = '' } = {}) {
   // Keyboard: a hidden field takes the phone keyboard's text; special keys come from the row above it.
   const key = (sym, down) => rfb?.sendKey(sym, null, down);
   const SENTINEL = '  ';
-  let ctrl = false;
+  const mods = [...document.querySelectorAll('#keys button[data-mod]')];
+  const held = () => mods.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => KeyTable['XK_' + b.dataset.mod]);
   const tap = sym => {
-    if (ctrl) key(KeyTable.XK_Control_L, true);
+    const on = held();
+    for (const m of on) key(m, true);
     key(sym);
-    if (ctrl) { key(KeyTable.XK_Control_L, false); setCtrl(false); }
+    for (const m of on.reverse()) key(m, false);
+    for (const b of mods) b.setAttribute('aria-pressed', 'false');
   };
-  const setCtrl = on => { ctrl = on; $('ctrl').setAttribute('aria-pressed', on); };
   const reset = () => { ime.value = SENTINEL; ime.setSelectionRange(SENTINEL.length, SENTINEL.length); };
   const typeText = text => { for (const ch of text) tap(ch === '\n' ? KeyTable.XK_Return : keysyms.lookup(ch.codePointAt(0))); };
   let composing = false;
@@ -382,6 +389,8 @@ export async function desktop({ device = '', box = '' } = {}) {
     b.addEventListener('pointerdown', e => e.preventDefault()); // keep the keyboard up
     b.addEventListener('click', () => tap(KeyTable['XK_' + b.dataset.key]));
   }
-  $('ctrl').addEventListener('pointerdown', e => e.preventDefault());
-  $('ctrl').addEventListener('click', () => setCtrl(!ctrl));
+  for (const b of mods) {
+    b.addEventListener('pointerdown', e => e.preventDefault());
+    b.addEventListener('click', () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'));
+  }
 }
