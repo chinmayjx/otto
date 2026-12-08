@@ -13,6 +13,8 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
+//   GET    /devices/<name>/files/<list|info|raw>?path=…   its files (box/device/src/files.ts), streamed; on the web
+//                                             server only (serveWeb), for the app
 //   POST   /devices/<name>/exec               {command, cwd?, timeout?}: a command run there (box/device/src/exec.ts):
 //                                             {code, signal, timedOut, stdout, stderr, truncated, ms, cwd}. Not from
 //                                             the app: from this machine's CLI (local) and the devices' only
@@ -37,6 +39,9 @@ export class Devices implements DeviceCheck {
   private agents = new Map<string, PipeAgent>();
   private bots = new Map<string, PipeAgent>();
   private saved = 0;
+
+  /** Where the app reaches the devices' components (serveWeb), told to it in GET /devices. */
+  webUrl: string | null = null;
 
   constructor(private registryFile: string, private stateFile: string, private log = console.log) {
     try { this.registry = JSON.parse(fs.readFileSync(registryFile, 'utf8')).devices ?? {}; } catch {}
@@ -168,7 +173,7 @@ export class Devices implements DeviceCheck {
       res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
     };
     const [, name, sessions, toChat] = m;
-    if (!name) return req.method === 'GET' ? (send(200, { devices: this.list() }), true) : (send(405, 'GET only'), true);
+    if (!name) return req.method === 'GET' ? (send(200, { devices: this.list(), web: this.webUrl }), true) : (send(405, 'GET only'), true);
     if (!this.registry[name]) return send(404, `no device named "${name}" (otto devices)`), true;
     if (!sessions) {
       if (req.method === 'GET') return send(200, this.get(name)), true;
@@ -203,6 +208,42 @@ export class Devices implements DeviceCheck {
     } else return send(405, toChat ? 'POST only' : 'GET or POST'), true;
     send(r.status, r.body);
     return true;
+  }
+
+  /**
+   * The web server for the app: the devices' components and nothing else. Requests go to the device as they are, and
+   * its answers come back streamed (a video, a big file), Range requests included.
+   */
+  serveWeb(port: number) {
+    const server = http.createServer((req, res) => {
+      const u = new URL(req.url ?? '/', 'http://x');
+      const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw))$/);
+      if (!m || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { 'content-type': 'text/plain' }); return void res.end('not found\n'); }
+      this.proxy(m[1], req, res, m[2] + u.search);
+    });
+    server.listen(port, '127.0.0.1', () => this.log(`devices' web on 127.0.0.1:${port}${this.webUrl ? ` (${this.webUrl})` : ''}`));
+    return server;
+  }
+
+  /** One request to a device's API, passed through, its answer streamed back. */
+  private proxy(name: string, req: http.IncomingMessage, res: http.ServerResponse, p: string) {
+    const agent = this.agents.get(name);
+    if (!agent) {
+      res.writeHead(this.registry[name] ? 503 : 404, { 'content-type': 'text/plain' });
+      return void res.end(this.offline(name) + '\n');
+    }
+    const headers: Record<string, string> = {};
+    for (const h of ['range', 'if-range', 'accept']) if (req.headers[h]) headers[h] = String(req.headers[h]);
+    const up = http.request({ agent, host: name, method: req.method, path: p, headers }, r => {
+      res.writeHead(r.statusCode ?? 502, r.headers);
+      r.pipe(res);
+    });
+    up.setTimeout(30_000, () => up.destroy(new Error(`no answer from ${name} after 30 s`)));
+    up.on('error', e => {
+      if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`${name}: ${e.message}\n`); } else res.destroy();
+    });
+    res.on('close', () => { if (!res.writableFinished) up.destroy(); }); // the app went away mid-answer
+    up.end();
   }
 
   private saveRegistry() { write(this.registryFile, { devices: this.registry }); }

@@ -31,13 +31,13 @@ const info = () => ({
   agents: ['claude'].filter(has),
   cwd: config.cwd.replace(os.homedir(), '~'),
   hub: !config.localPort || !!config.botsPort, // the relay's machine, or the assistant's container
-  serves: [...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.botsPort ? ['bots'] : [])],
+  serves: [...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.files ? ['files'] : []), ...(config.botsPort ? ['bots'] : [])],
 });
 
 const link = new Link(config, info);
 const chats = chatsServer(config);
 link.on('pipe', (service: string, s: net.Socket) => {
-  if (service === 'sessions' && (config.chats || config.exec)) return void chats.emit('connection', s);
+  if (service === 'sessions' && (config.chats || config.exec || config.files)) return void chats.emit('connection', s);
   if (service === 'bots' && config.botsPort) {
     // otto-bots here: the pipe's bytes both ways, HTTP and WebSockets alike.
     const up = net.connect(config.botsPort, '127.0.0.1', () => { up.pipe(s); s.pipe(up); });

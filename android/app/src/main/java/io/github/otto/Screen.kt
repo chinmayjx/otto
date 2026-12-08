@@ -1470,13 +1470,18 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         return s
     }
 
-    /** What a machine has: chats where it runs them; Terminal, Files, Desktop and Status on the relay's machine only. */
-    private fun machineHas(d: DeviceItem, section: Int) = if (section == CHATS) d.hasChats && "claude" in d.agents else d.isBox
+    /** What a machine has: chats where it runs them; its files where it serves them; Terminal, Desktop and Status on the relay's machine only, for now. */
+    private fun machineHas(d: DeviceItem, section: Int) = when (section) {
+        CHATS -> d.hasChats && "claude" in d.agents
+        FILES -> d.serves?.contains("files") == true
+        else -> d.isBox
+    }
 
     /** The machine a section is on: the Chats section's; the relay's for the sections bound to it; else none. */
     private fun machineOf(section: Int): String? = when (section) {
         CHATS -> devicesModel.device
-        FILES, TERMINAL, DESKTOP, DEVBOX -> devicesModel.devices.firstOrNull { it.isBox }?.name
+        FILES -> filesModel.device
+        TERMINAL, DESKTOP, DEVBOX -> devicesModel.devices.firstOrNull { it.isBox }?.name
         else -> null
     }
 
@@ -1489,6 +1494,10 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             id == CHATS -> {
                 devicesModel.open(d.name)
                 openSection(CHATS)
+            }
+            id == FILES -> {
+                filesModel.machine(d.name)
+                openSection(FILES)
             }
             else -> openSection(id)
         }

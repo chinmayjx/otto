@@ -6,10 +6,12 @@
 //   POST /sessions                    {text, cwd?, name?, model?}: a new chat, in the background (claude --bg)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
 //   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who
+//   GET  /files/…                     this machine's files (files.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
 import { deliver, listSessions, startSession } from '@otto/cli/sessions';
 import { run } from './exec.js';
+import { serveFiles } from './files.js';
 import type { DeviceConfig } from './config.js';
 
 const CACHE_MS = 5000;
@@ -23,6 +25,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
     };
     try {
+      if (config.files && serveFiles(req, res)) return;
       if (u.pathname.startsWith('/sessions') && !config.chats) return send(404, `${config.name} has no chats`);
       if (u.pathname === '/sessions' && req.method === 'GET') {
         const since = Number(u.searchParams.get('since') ?? 0) || 0;

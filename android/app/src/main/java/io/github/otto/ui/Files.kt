@@ -54,11 +54,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 
 /**
  * The Files section's state: the folder on screen (its listing as shown last, at once, then the hub's), the
@@ -76,12 +73,13 @@ class FilesModel(private val ctx: Context, private val bar: (up: Boolean, home: 
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var down by mutableStateOf<BoxStatus?>(null) // the panel says the devbox isn't running
-        private set
     var hidden by mutableStateOf(prefs().getBoolean("hidden", false))
         private set
     var filter by mutableStateOf("")
-    private var home: String? = prefs().getString("home", null)
+    /** The machine whose files these are (picked in the section menu). */
+    var device by mutableStateOf(prefs().getString("device", null))
+        private set
+    private var home: String? = null
     private val trail = ArrayList<String>()
     val positions = HashMap<String, Pair<Int, Int>>() // where each folder was scrolled to
     private val scope = MainScope()
@@ -90,16 +88,31 @@ class FilesModel(private val ctx: Context, private val bar: (up: Boolean, home: 
     private fun prefs() = ctx.getSharedPreferences("files", Context.MODE_PRIVATE)
 
     init {
-        // The home folder as shown last, and the hub's behind it (the bar hears of it once that answers).
-        listing = Store.read(ctx, "fs:")?.let { runCatching { FsListing.parse(it) }.getOrNull() }
-        refresh()
+        FilesApi.device = device
+        home = device?.let { prefs().getString("home:$it", null) }
+        // The home folder as shown last, and the machine's behind it (the bar hears of it once that answers).
+        listing = Store.read(ctx, key(""))?.let { runCatching { FsListing.parse(it) }.getOrNull() }
+        if (device != null) refresh()
+    }
+
+    private fun key(p: String) = "fs:$device:$p"
+
+    /** The files of this machine, from its home folder (or where they were left, when it already was). */
+    fun machine(name: String) {
+        if (name == device && listing != null) return
+        device = name
+        FilesApi.device = name
+        prefs().edit().putString("device", name).apply()
+        home = prefs().getString("home:$name", null)
+        trail.clear()
+        show("")
     }
 
     private fun show(p: String) {
         path = p
         filter = ""
         error = null
-        listing = Store.read(ctx, "fs:$p")?.let { runCatching { FsListing.parse(it) }.getOrNull() }
+        listing = Store.read(ctx, key(p))?.let { runCatching { FsListing.parse(it) }.getOrNull() }
         syncBar()
         refresh()
     }
@@ -139,57 +152,29 @@ class FilesModel(private val ctx: Context, private val bar: (up: Boolean, home: 
         job = scope.launch {
             busy = true
             try {
-                while (true) {
-                    // Tailscale gives no quick error while the devbox is off (requests hang); the control panel answers
-                    // at once. So: the listing, raced against the panel's status.
-                    val list = async { runCatching { FilesApi.list(ctx, want) } }
-                    val status = async {
-                        if (!PanelApi.configured(ctx)) null else {
-                            delay(1200)
-                            runCatching { PanelApi.status(ctx) }.getOrNull()?.takeIf { !it.running }
-                        }
-                    }
-                    val first = select {
-                        list.onAwait { it }
-                        status.onAwait { s -> s?.let { Result.failure<String>(BoxDown(it)) } ?: list.await() }
-                    }
-                    val e = first.exceptionOrNull()
-                    if (e is BoxDown) {
-                        list.cancel()
-                        down = e.status
-                        // Wait for it to run again, then once more.
-                        while (true) {
-                            delay(if (down?.stopped == true) 10_000 else 3_000)
-                            val s = runCatching { PanelApi.status(ctx) }.getOrNull() ?: continue
-                            down = s.takeIf { !it.running }
-                            if (s.running) break
-                        }
-                        continue
-                    }
-                    status.cancel()
-                    down = null
-                    val text = first.getOrThrow()
-                    val l = FsListing.parse(text)
-                    if (want != path) return@launch
-                    listing = l
-                    error = null
-                    Store.write(ctx, "fs:$want", text)
-                    Store.write(ctx, "fs:${l.path}", text)
-                    if (l.home.isNotEmpty() && l.home != home) {
-                        home = l.home
-                        prefs().edit().putString("home", l.home).apply()
-                    }
-                    syncBar()
-                    break
+                if (device == null) { error = "Pick a machine's Files in the menu"; return@launch }
+                // The hub answers at once for a machine that's offline (503), so a listing never hangs on one.
+                val text = FilesApi.list(ctx, want)
+                val l = FsListing.parse(text)
+                if (want != path) return@launch
+                listing = l
+                error = null
+                Store.write(ctx, key(want), text)
+                Store.write(ctx, key(l.path), text)
+                if (l.home.isNotEmpty() && l.home != home) {
+                    home = l.home
+                    prefs().edit().putString("home:$device", l.home).apply()
                 }
+                syncBar()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = when {
                     e is HttpError && e.code == 403 -> "Outside the home folder"
                     e is HttpError && e.code == 409 -> "Not a folder"
+                    e is HttpError && e.code == 503 -> "$device is offline"
                     e is HttpError -> "Not found"
-                    else -> unreachable("the devbox")
+                    else -> unreachable("the hub")
                 }
                 syncBar()
             } finally {
@@ -201,7 +186,6 @@ class FilesModel(private val ctx: Context, private val bar: (up: Boolean, home: 
 
     fun destroy() = scope.cancel()
 
-    private class BoxDown(val status: BoxStatus) : Exception()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -219,7 +203,6 @@ fun FilesScreen(model: FilesModel) {
                 }
                 PullToRefreshBox(isRefreshing = model.pulled, onRefresh = { model.refresh(pull = true) }, modifier = Modifier.weight(1f)) {
                     val l = model.listing
-                    val down = model.down
                     // A list state per folder, starting where that folder was left.
                     val key = l?.path ?: model.path
                     val state = remember(key) {
@@ -232,7 +215,6 @@ fun FilesScreen(model: FilesModel) {
                     }
                     LazyColumn(Modifier.fillMaxSize(), state = state) {
                         when {
-                            down != null -> item { DownCard(down) }
                             l == null -> item { Empty(model.error ?: "Loading…") }
                             else -> {
                                 if (model.error != null) item {
@@ -361,20 +343,3 @@ private fun FileSheet(path: String, e: FsEntry, sheets: Sheets) {
     }
 }
 
-@Composable
-private fun DownCard(s: BoxStatus) {
-    val ops = LocalOps.current
-    val cs = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth().padding(16.dp), shape = MaterialTheme.shapes.medium, color = cs.surfaceContainerHigh,
-        border = BorderStroke(1.dp, cs.outlineVariant)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (s.stopped) "The devbox is off" else s.label, style = MaterialTheme.typography.titleMedium)
-            Text(if (s.stopped) "Start it from the Devbox section; this folder opens once it's up." else "This takes a minute or two.",
-                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-            if (s.stopped) {
-                Spacer(Modifier.height(6.dp))
-                FilledTonalButton(onClick = { ops.showDevbox() }) { Text("Devbox") }
-            }
-        }
-    }
-}
