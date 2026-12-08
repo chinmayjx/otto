@@ -7,15 +7,25 @@ export const native = window.CCMNative; // a WebMessageListener only this origin
 // Where the services are (config.js; in the Android app, from pairing). No host is written into this code.
 const C = window.OTTO_CONFIG || {};
 const trim = u => String(u || '').replace(/\/+$/, '');
-const hubHost = (() => { try { return new URL(C.hub).hostname; } catch { return ''; } })();
 export const config = {
   hub: trim(C.hub),
   artifacts: trim(C.artifacts),
   publicArtifacts: trim(C.publicArtifacts || C.artifacts),
   panel: trim(C.panel),
-  desktop: C.desktop || (hubHost ? `wss://${hubHost}:8447/websockify` : ''),
-  terminal: C.terminal || (hubHost ? `wss://${hubHost}:8451/` : ''),
+  web: trim(C.web),
 };
+
+/** A machine's component on the hub's devices web address: ('lenovo', 'terminal') → wss://<hub>/devices/lenovo/terminal. */
+export const deviceUrl = (device, what, ws = false) =>
+  `${ws ? config.web.replace(/^http/, 'ws') : config.web}/devices/${encodeURIComponent(device)}/${what}`;
+
+/** Why a machine's component can't be reached, from the hub ("lenovo is offline (last seen 2h ago)"), or null. */
+export async function whyNot(device) {
+  try {
+    const r = await fetch(deviceUrl(device, 'status'), { cache: 'no-store' });
+    return r.ok ? null : (await r.text()).trim();
+  } catch { return null; }
+}
 export const send = (op, data = {}) => native?.postMessage(JSON.stringify({ op, ...data }));
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 

@@ -12,7 +12,7 @@ import { chromium } from 'playwright-core';
 import { FakePhone } from './fake-phone.js';
 
 const base = 19300 + Math.floor(Math.random() * 600);
-const ports = { tunnel: base, pipe: base + 1, local: base + 3, voice: base + 4 };
+const ports = { tunnel: base, pipe: base + 1, local: base + 3, voice: base + 4, web: base + 5 };
 const api = `http://127.0.0.1:${ports.local}`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-relay-test-'));
 let relay: ChildProcess;
@@ -26,6 +26,7 @@ tailnet_host = "127.0.0.1"
 tunnel_port = ${ports.tunnel}
 pipe_port = ${ports.pipe}
 local_port = ${ports.local}
+web_port = ${ports.web}
 state_file = "${dir}/state.json"
 clips_dir = "${dir}/clips"
 [phone]

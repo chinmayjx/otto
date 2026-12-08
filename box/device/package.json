@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "description": "A machine's link to the Otto hub: its chats, for the phone and the assistant, and the otto CLI's way to the hub",
-  "bin": { "otto-device": "dist/main.js" },
+  "bin": {
+    "otto-device": "dist/main.js"
+  },
   "scripts": {
     "build": "tsc -p .",
     "start": "node dist/main.js",
@@ -11,10 +13,12 @@
   },
   "dependencies": {
     "@otto/cli": "*",
-    "smol-toml": "^1.3.1"
+    "smol-toml": "^1.3.1",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
     "typescript": "^5.7.2"
   }
 }

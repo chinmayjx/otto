@@ -1,17 +1,16 @@
-// Terminal: the devbox's tmux windows (the second screen's Terminal section).
+// Terminal: a machine's tmux windows (the second screen's Terminal section).
 //
 // xterm.js (vendor/xterm: @xterm/xterm 6.0.0 and @xterm/addon-fit 0.11.0) draws it and takes the phone keyboard.
-// The row of keys adds Esc, Tab, Ctrl and the arrows, which that keyboard has no keys for. The websocket is
-// hub/terminal.py behind `tailscale serve --https=8451`: binary frames are terminal bytes, a text frame
+// The row of keys adds Esc, Tab, Ctrl and the arrows, which that keyboard has no keys for. The websocket is the
+// machine's otto-device (box/device/src/terminal.ts), through the hub: binary frames are terminal bytes, a text frame
 // {"cols","rows"} sets the size; list/select text frames drive the native window picker. FitAddon refits
 // to the width; the keyboard shrinks the page and it refits again.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, config, send as nativeSend } from './ui.js';
+import { app, deviceUrl, send as nativeSend, whyNot } from './ui.js';
 
-const WS_URL = config.terminal;
-
-export async function terminal() {
+export async function terminal({ device = '', box = '' } = {}) {
+  const WS_URL = deviceUrl(device, 'terminal', true), KEY_SEL = `terminal-window:${device}`;
   const [{ Terminal }, { FitAddon }] = await Promise.all([
     import('./vendor/xterm/xterm.js'), import('./vendor/xterm/addon-fit.js')]);
   const root = app;
@@ -38,7 +37,7 @@ export async function terminal() {
   term.open(screen);
 
   let selected = '';
-  try { selected = localStorage.getItem('terminal-window') || ''; } catch {}
+  try { selected = localStorage.getItem(KEY_SEL) || ''; } catch {}
   const control = msg => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
   window.ccmTerminal = target => control(target ? { op: 'select', target } : { op: 'list' });
   const poll = setInterval(() => control({ op: 'list' }), 3000);
@@ -129,8 +128,8 @@ export async function terminal() {
   screen.addEventListener('focusin', () => root.classList.add('typing'));
   screen.addEventListener('focusout', () => root.classList.remove('typing'));
 
-  // Reconnects by itself. While the devbox is off the websocket hangs (Tailscale gives no quick error) and the
-  // panel answers at once, so the stopped card replaces the spinner.
+  // Reconnects by itself. An offline machine: the hub says so at once. While the devbox is off its panel says so too,
+  // and the stopped card replaces the spinner.
   function connect() {
     if (ws && ws.readyState !== WebSocket.CLOSED) { ws.dropped = true; ws.close(); }
     status.textContent = 'Connecting…';
@@ -149,18 +148,22 @@ export async function terminal() {
         if (state.op !== 'windows') return;
         if (state.current) {
           selected = state.current;
-          try { localStorage.setItem('terminal-window', selected); } catch {}
+          try { localStorage.setItem(KEY_SEL, selected); } catch {}
         }
         nativeSend('terminalBar', { state });
       } catch {}
     });
-    socket.addEventListener('close', () => {
+    let opened = false;
+    socket.addEventListener('open', () => { opened = true; });
+    socket.addEventListener('close', async () => {
       if (closed || socket.dropped || socket !== ws) return;
       status.hidden = false;
       status.textContent = 'Reconnecting…';
-      retry = setTimeout(connect, 1500);
+      const why = opened ? null : await whyNot(device);
+      if (why && socket === ws) status.textContent = why;
+      retry = setTimeout(connect, why ? 5000 : 1500);
     });
-    devboxStatus().then(async st => {
+    if (box) devboxStatus().then(async st => {
       if (st.state === 'running' || socket !== ws || socket.readyState === WebSocket.OPEN) return;
       socket.dropped = true;
       socket.close();

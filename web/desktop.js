@@ -1,4 +1,4 @@
-// Desktop: the devbox's VNC desktop (:1) made for a phone held upright (the second screen's Desktop section).
+// Desktop: a machine's VNC desktop made for a phone held upright (the second screen's Desktop section).
 //
 // The desktop is fitted to the screen's height and cropped in width. Below it, a minimap of the whole desktop
 // marks the slice in view; tap or drag on it to pan. While the phone's keyboard is up the zoom stays and the
@@ -14,14 +14,15 @@
 // ⌨ opens the phone's keyboard, with Esc, Tab, Ctrl and arrows above it.
 //
 // noVNC (vendor/novnc: Ubuntu's novnc 1.3.0, core/ and vendor/ as installed, MPL-2.0) only connects and draws;
-// input is ours, on a layer over its canvas. Its websocket is websockify behind `tailscale serve --https=8447`.
+// input is ours, on a layer over its canvas. Its websocket is the machine's otto-device bridging to its VNC server
+// (box/device/src/desktop.ts), through the hub.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, config } from './ui.js';
+import { app, deviceUrl, whyNot } from './ui.js';
 
 const NOVNC = './vendor/novnc';
 
-export async function desktop() {
+export async function desktop({ device = '', box = '' } = {}) {
   const root = app;
   root.className = 'desktop';
   root.innerHTML = `
@@ -52,7 +53,7 @@ export async function desktop() {
 
   const $ = id => document.getElementById(id);
   const view = $('view'), touch = $('touch'), ime = $('ime');
-  const URL_WS = config.desktop;
+  const URL_WS = deviceUrl(device, 'desktop', true);
   const BTN = { left: 1, right: 4, wheelUp: 8, wheelDown: 16, wheelLeft: 32, wheelRight: 64 };
   const LONG_PRESS = 450, SLOP = 8, STEP = 28; // ms; px before a touch is a drag; px of finger per wheel notch
 
@@ -63,8 +64,8 @@ export async function desktop() {
   root.classList.add('mini');
   const typing = () => root.classList.contains('typing');
 
-  // Connection (reconnects by itself). The panel's status goes out with each attempt: when the devbox is off the
-  // websocket just hangs (Tailscale gives no quick error), the panel answers at once.
+  // Connection (reconnects by itself). An offline machine: the hub says so at once. For the devbox the panel's status
+  // goes out with each attempt too: while it's stopped, the stopped card instead of a spinner.
   function connect() {
     if (rfb && rfb._rfbConnectionState !== 'disconnected') { rfb.dropped = true; rfb.disconnect(); }
     $('target').replaceChildren(); // one canvas only: a leftover one would show unscaled over the live one
@@ -76,13 +77,17 @@ export async function desktop() {
     r.resizeSession = false;
     r.focusOnClick = false;
     r.addEventListener('connect', () => { $('status').hidden = true; sizeTries = 0; setTimeout(requestSize, 300); });
-    r.addEventListener('disconnect', () => {
+    let opened = false;
+    r.addEventListener('connect', () => { opened = true; });
+    r.addEventListener('disconnect', async () => {
       if (r.dropped || r !== rfb) return;
       $('status').hidden = false;
       $('status').textContent = 'Reconnecting…';
-      setTimeout(connect, 1500);
+      const why = opened ? null : await whyNot(device);
+      if (why && r === rfb) $('status').textContent = why;
+      setTimeout(connect, why ? 5000 : 1500);
     });
-    devboxStatus().then(async st => {
+    if (box) devboxStatus().then(async st => {
       if (st.state === 'running' || r !== rfb || r._rfbConnectionState === 'connected') return;
       r.dropped = true;
       r.disconnect();

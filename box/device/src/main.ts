@@ -11,6 +11,7 @@ import { chatsServer } from './chats.js';
 import { loadConfig } from './config.js';
 import { Link } from './link.js';
 import { proxy } from './proxy.js';
+import { startSampling } from './status.js';
 
 const config = loadConfig();
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -23,6 +24,10 @@ function has(cmd: string): boolean {
   try { execFileSync('/bin/sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore', env: { ...process.env, PATH: `${os.homedir()}/.local/bin:${process.env.PATH}` } }); return true; } catch { return false; }
 }
 
+// A terminal needs tmux, and python3 for its pty.
+const terminal = config.terminal && has('tmux') && has('python3');
+if (config.status) startSampling();
+
 const info = () => ({
   host: os.hostname(),
   os: process.platform,
@@ -31,13 +36,17 @@ const info = () => ({
   agents: ['claude'].filter(has),
   cwd: config.cwd.replace(os.homedir(), '~'),
   hub: !config.localPort || !!config.botsPort, // the relay's machine, or the assistant's container
-  serves: [...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.files ? ['files'] : []), ...(config.botsPort ? ['bots'] : [])],
+  serves: [
+    ...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.files ? ['files'] : []),
+    ...(terminal ? ['terminal'] : []), ...(config.desktopVnc ? ['desktop'] : []), ...(config.status ? ['status'] : []),
+    ...(config.botsPort ? ['bots'] : []),
+  ],
 });
 
 const link = new Link(config, info);
 const chats = chatsServer(config);
 link.on('pipe', (service: string, s: net.Socket) => {
-  if (service === 'sessions' && (config.chats || config.exec || config.files)) return void chats.emit('connection', s);
+  if (service === 'sessions') return void chats.emit('connection', s);
   if (service === 'bots' && config.botsPort) {
     // otto-bots here: the pipe's bytes both ways, HTTP and WebSockets alike.
     const up = net.connect(config.botsPort, '127.0.0.1', () => { up.pipe(s); s.pipe(up); });

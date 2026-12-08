@@ -201,13 +201,18 @@ object FilesApi {
     @Volatile
     var device: String? = null
 
-    private fun web(ctx: Context) = base(ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).getString("web", null) ?: "")
-
     fun url(ctx: Context, what: String, path: String, extra: String = "") =
-        "${web(ctx)}/devices/${Uri.encode(device ?: "")}/files/$what?path=${Uri.encode(path)}$extra"
+        DeviceWeb.url(ctx, device ?: "", "files/$what?path=${Uri.encode(path)}$extra")
     suspend fun list(ctx: Context, path: String) = Net.text(ctx, url(ctx, "list", path))
     suspend fun info(ctx: Context, path: String) = FsInfo.parse(Net.text(ctx, url(ctx, "info", path)))
     fun raw(ctx: Context, path: String) = url(ctx, "raw", path)
+}
+
+/** The hub's address for the devices' components (the relay tells it: GET /devices says web): <web>/devices/<name>/…. */
+object DeviceWeb {
+    fun root(ctx: Context) = base(ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).getString("web", null) ?: "")
+    fun url(ctx: Context, device: String, what: String) = "${root(ctx)}/devices/${Uri.encode(device)}/$what"
+    suspend fun status(ctx: Context, device: String) = JSONObject(Net.text(ctx, url(ctx, device, "status")))
 }
 
 /** The box's control panel (optional): whether the box runs, its metrics, start and stop. */

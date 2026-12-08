@@ -10,6 +10,11 @@
 //   chats        false: this machine has no chats to serve (the assistant's container)
 //   exec         false: the hub can't run commands here (otto exec); on by default
 //   files        false: the app can't see this machine's files; on by default
+//   terminal     false: no terminal for the app (it needs tmux and python3); on by default
+//   terminal_session   the tmux session the app's terminal attaches to ("phone")
+//   status       false: the app can't see how this machine is doing; on by default
+//   [device.desktop] vnc   where this machine's VNC server is ("127.0.0.1:5901"), written by its desktop provider
+//                (install/desktop/); without it, no desktop
 //   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
 //                assistant: its voice, schedules, otto send)
 import fs from 'node:fs';
@@ -28,6 +33,11 @@ export interface DeviceConfig {
   chats: boolean;
   exec: boolean;
   files: boolean;
+  terminal: boolean;
+  terminalSession: string;
+  status: boolean;
+  /** The VNC server the app's desktop is bridged to, or null for no desktop. */
+  desktopVnc: string | null;
   /** otto-bots' port on this machine, when the relay reaches it through this link. */
   botsPort: number | null;
 }
@@ -60,6 +70,10 @@ export function loadConfig(file = configPath()): DeviceConfig {
     chats: d.chats ?? true,
     exec: d.exec ?? true,
     files: d.files ?? true,
+    terminal: d.terminal ?? true,
+    terminalSession: d.terminal_session ?? 'phone',
+    status: d.status ?? true,
+    desktopVnc: d.desktop?.vnc ?? null,
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
   };
 }

@@ -23,6 +23,7 @@ import android.widget.Toast
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import io.github.otto.ui.DeviceWeb
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -63,6 +64,7 @@ object AppWeb {
     /** The web UI's config.js: where the services are, from pairing (empty until paired). */
     private fun config(ctx: Context): WebResourceResponse {
         val conf = Pairing.load(ctx)?.webConfig() ?: JSONObject()
+        conf.put("web", DeviceWeb.root(ctx)) // the hub's devices address, from the relay (GET /devices)
         val js = "window.OTTO_CONFIG = Object.assign(window.OTTO_CONFIG || {}, $conf);\n"
         return WebResourceResponse("text/javascript", "utf-8", ByteArrayInputStream(js.toByteArray()))
             .apply { responseHeaders = mapOf("Cache-Control" to "no-store") }
