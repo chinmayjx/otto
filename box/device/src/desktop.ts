@@ -4,12 +4,16 @@
 //
 //   [device.desktop]
 //   vnc = "127.0.0.1:5901"
-//   password_file = "~/.config/otto/vnc-password"   (only for a server that asks for one)
+//   user = "<login>"                                  (macOS: log in as this user, Apple's way)
+//   password_file = "~/.config/otto/desktop-password" (only for a server that asks for one)
 //
 // linux-virtual (install/desktop/linux-virtual.sh): TigerVNC's own display with an XFCE session, no password (it
-// listens on loopback only). macOS: Screen Sharing's server, 127.0.0.1:5900, which takes VNC viewers only with a
-// password ("VNC viewers may control screen with password"). With a password the device logs in itself (VNC
-// authentication), and offers the app no security at all: the password never leaves this machine.
+// listens on loopback only). macOS: Screen Sharing's server, 127.0.0.1:5900. With a user, the device logs in as that
+// Mac user (Apple's own authentication, as the Screen Sharing app does), straight into that user's session; with only
+// a password, VNC authentication ("VNC viewers may control screen with password"), which macOS answers with a login
+// screen of its own for every viewer. Either way the device logs in itself and offers the app no security at all: the
+// password never leaves this machine.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -17,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import type { WebSocket } from 'ws';
 import { expand } from './config.js';
 
-export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string | null, log = console.log) {
+export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string | null, user: string | null, log = console.log) {
   const at = vnc.lastIndexOf(':');
   const [host, port] = at >= 0 ? [vnc.slice(0, at) || '127.0.0.1', Number(vnc.slice(at + 1))] : ['127.0.0.1', Number(vnc)];
   const up = net.connect(port, host);
@@ -47,7 +51,7 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
   ws.on('close', () => { fromUp.end(); fromWs.end(); });
   up.on('close', () => { fromUp.end(); fromWs.end(); });
   (async () => {
-    await loginUpstream(up, fromUp, password);
+    await loginUpstream(up, fromUp, password, user);
     await greetApp(ws, fromWs);
     // ClientInit and ServerInit pass through here, for the desktop's size.
     up.write(await fromWs.take(1));
@@ -68,14 +72,21 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
   })().catch((e: Error) => fail(e.message));
 }
 
-/** RFB 3.8 with the server, as a client with VNC authentication (the password's first 8 characters). */
-async function loginUpstream(up: net.Socket, r: Reader, password: string) {
+/** RFB 3.8 with the server, as a client: Apple's authentication as a user, or VNC authentication. */
+async function loginUpstream(up: net.Socket, r: Reader, password: string, user: string | null) {
   const version = (await r.take(12)).toString('latin1');
   if (!version.startsWith('RFB ')) throw new Error(`not a VNC server (${JSON.stringify(version)})`);
   up.write('RFB 003.008\n');
   const n = (await r.take(1))[0];
   if (n === 0) throw new Error(`the VNC server refused: ${await reason(r)}`);
   const types = [...await r.take(n)];
+  if (user) {
+    if (!types.includes(30)) throw new Error(`the VNC server offers no Mac user login (its types: ${types.join(', ')})`);
+    up.write(Buffer.from([30]));
+    await appleLogin(up, r, user, password);
+    if ((await r.take(4)).readUInt32BE(0) !== 0) throw new Error(`the Mac didn't take ${user}'s password: ${await reason(r)}`);
+    return;
+  }
   if (!types.includes(2)) throw new Error(`the VNC server offers no password login (its types: ${types.join(', ')}); on a Mac, turn on "VNC viewers may control screen with password" in Screen Sharing`);
   up.write(Buffer.from([2]));
   const challenge = [...await r.take(16)];
@@ -84,6 +95,36 @@ async function loginUpstream(up: net.Socket, r: Reader, password: string) {
   const Des = await des();
   up.write(Buffer.from(new Des(key).encrypt(challenge)));
   if ((await r.take(4)).readUInt32BE(0) !== 0) throw new Error(`the VNC server didn't take the password: ${await reason(r)}`);
+}
+
+/**
+ * Apple's authentication (security type 30, as Screen Sharing.app logs in): Diffie-Hellman with the server's group,
+ * the shared secret's MD5 as an AES-128 key, and the user name and password (64 bytes each, NUL-ended, the rest random)
+ * sent encrypted, then this side's public key.
+ */
+async function appleLogin(up: net.Socket, r: Reader, user: string, password: string) {
+  const head = await r.take(4);
+  const generator = head.subarray(0, 2), len = head.readUInt16BE(2);
+  const prime = await r.take(len), theirs = await r.take(len);
+  const dh = crypto.createDiffieHellman(prime, generator);
+  const ours = pad(dh.generateKeys(), len), secret = pad(dh.computeSecret(theirs), len);
+  const key = crypto.createHash('md5').update(secret).digest();
+  const creds = crypto.randomBytes(128);
+  const field = (s: string, at: number) => {
+    const b = Buffer.from(s, 'utf8');
+    if (b.length > 63) throw new Error('a user name or password over 63 bytes');
+    b.copy(creds, at);
+    creds[at + b.length] = 0;
+  };
+  field(user, 0);
+  field(password, 64);
+  const aes = crypto.createCipheriv('aes-128-ecb', key, null).setAutoPadding(false);
+  up.write(Buffer.concat([aes.update(creds), aes.final(), ours]));
+}
+
+/** A big-endian number as exactly len bytes. */
+function pad(b: Buffer, len: number): Buffer {
+  return b.length >= len ? b.subarray(b.length - len) : Buffer.concat([Buffer.alloc(len - b.length), b]);
 }
 
 /** RFB 3.8 with the app, as a server with no security: the login is done already. */
