@@ -64,6 +64,12 @@ import io.github.otto.ui.ArtifactsScreen
 import io.github.otto.ui.ClipboardModel
 import io.github.otto.ui.ClipboardScreen
 import io.github.otto.ui.SchedulesModel
+import io.github.otto.ui.DeviceGrid
+import io.github.otto.ui.DevicesModel
+import io.github.otto.ui.GridSection
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.otto.ui.SchedulesScreen
 import io.github.otto.ui.ComposeHost
 import io.github.otto.ui.DevboxModel
@@ -141,6 +147,10 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     private val devboxModel = DevboxModel(ctx)
     private val clipboardModel = ClipboardModel(ctx)
     private val schedulesModel = SchedulesModel(ctx)
+    private val devicesModel = DevicesModel(ctx)
+    private var gridView: ComposeView? = null // the grid, made once, shown in the menu each time
+    private var gridChips by mutableStateOf<List<GridSection>>(emptyList())
+    private var gridTools by mutableStateOf<List<GridSection>>(emptyList())
     private val files: ComposeView
     private val artifacts: ComposeView
     private val desktop: WebView
@@ -503,6 +513,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         devboxModel.destroy()
         clipboardModel.destroy()
         schedulesModel.destroy()
+        devicesModel.destroy()
         compose.destroy()
     }
 
@@ -1401,30 +1412,46 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         return (0 until gs.length()).map { gs.optJSONObject(it) }.firstOrNull { it.optString("id") == id }
     }
 
-    /** The section menu, under the title. */
+    /**
+     * The grid, under the title, in place of the old section menu: the phone's and the hub's sections as chips, then a
+     * column per device (ui/Devices.kt). Files, Terminal, Desktop and Status sit in the column of the relay's machine,
+     * the one they're bound to; with no such device they're chips too.
+     */
     private fun sectionMenu() {
-        val list = menuBox()
         val all = tabState.optJSONArray("tabs")
-        for (i in intArrayOf(ARTIFACTS, BROWSER, FILES, CLIPBOARD, SCHEDULES, DESKTOP, TERMINAL, DEVBOX)) {
-            val sub = if (i == BROWSER && all != null) "${all.length()} " + (if (all.length() == 1) "tab" else "tabs") else null
-            list.addView(menuItem(ICONS[i], NAMES[i], sub, i == tab && viewer == null, {
-                menu?.dismiss()
-                val p = parked
-                when {
-                    viewer == null && p != null && p.section == i -> unpark() // the viewer left there, as it was
-                    viewer != null && viewerSection() != i -> { // the viewer stays in its section, for coming back
-                        park()
-                        select(i)
-                    }
-                    else -> {
-                        closeViewer(refresh = false) // its own section, at home
-                        select(i)
-                    }
-                }
-            }, null))
+        fun entry(i: Int) = GridSection(ICONS[i], NAMES[i],
+            if (i == BROWSER && all != null) all.length().toString() else null, i == tab && viewer == null) {
+            menu?.dismiss()
+            openSection(i)
         }
-        showMenu(list, dp(220), false)
+        val chips = intArrayOf(ARTIFACTS, BROWSER, CLIPBOARD, SCHEDULES).map(::entry)
+        val tools = intArrayOf(FILES, TERMINAL, DESKTOP, DEVBOX).map(::entry)
+        gridChips = chips
+        gridTools = tools
+        val v = gridView ?: compose.view(ctx, ops) { DeviceGrid(devicesModel, gridChips, gridTools) }.also { gridView = it }
+        (v.parent as? ViewGroup)?.removeView(v)
+        devicesModel.shown(true)
+        showMenu(v, resources().displayMetrics.widthPixels - dp(16), true)
+        menu?.setOnDismissListener { devicesModel.shown(false) }
     }
+
+    /** A section, from the grid: the viewer parked (or closed, in its own section) as the menu did. */
+    private fun openSection(i: Int) {
+        val p = parked
+        when {
+            viewer == null && p != null && p.section == i -> unpark() // the viewer left there, as it was
+            viewer != null && viewerSection() != i -> { // the viewer stays in its section, for coming back
+                park()
+                select(i)
+            }
+            else -> {
+                closeViewer(refresh = false) // its own section, at home
+                select(i)
+            }
+        }
+    }
+
+    private fun resources() = ctx.resources
 
     /** The browser's options, under ⋮ (at the right end): settings for the current tab's site, and Chrome. */
     private fun optionsMenu() {

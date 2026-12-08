@@ -55,6 +55,8 @@ import java.time.format.DateTimeFormatter
 data class ScheduleItem(
     val name: String, val description: String, val prompt: String, val agent: String,
     val paused: Boolean, val running: Boolean, val next: String?, val last: RunItem?,
+    /** The device it's aimed at (a chat there), or null for one otto-bots runs itself. */
+    val device: String? = null, val chat: String? = null,
 )
 
 data class RunItem(val id: String, val schedule: String, val started: String, val status: String, val trigger: String, val result: String) {
@@ -78,14 +80,18 @@ object SchedulesApi {
         }
     }
 
-    fun list(): Pair<String, List<ScheduleItem>> {
-        val o = JSONObject(call("GET", "/schedules"))
+    fun raw(): String = call("GET", "/schedules")
+
+    fun list(): Pair<String, List<ScheduleItem>> = parse(JSONObject(raw()))
+
+    fun parse(o: JSONObject): Pair<String, List<ScheduleItem>> {
         val a = o.getJSONArray("schedules")
         return o.optString("timezone", "Asia/Kolkata") to (0 until a.length()).map { i ->
             val s = a.getJSONObject(i)
             ScheduleItem(s.getString("name"), s.optString("description"), s.optString("prompt"), s.optString("agent", "claude"),
                 s.optBoolean("paused"), s.optBoolean("running"), if (s.isNull("next")) null else s.optString("next"),
-                s.optJSONObject("last")?.let { RunItem.parse(it) })
+                s.optJSONObject("last")?.let { RunItem.parse(it) },
+                s.optString("device").ifEmpty { null }, s.optString("chat").ifEmpty { null })
         }
     }
 
