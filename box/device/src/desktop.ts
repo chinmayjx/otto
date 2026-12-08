@@ -49,9 +49,22 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
   (async () => {
     await loginUpstream(up, fromUp, password);
     await greetApp(ws, fromWs);
+    // ClientInit and ServerInit pass through here, for the desktop's size.
+    up.write(await fromWs.take(1));
+    const head = await fromUp.take(24);
+    const name = await fromUp.take(head.readUInt32BE(20));
+    ws.send(Buffer.concat([head, name]), { binary: true });
     up.off('data', onUp);
     ws.off('message', onWs);
     bridge(fromUp.rest(), fromWs.rest());
+    // macOS Screen Sharing's first full frame is black (its capture is still starting), and after it only what changes
+    // is sent: on a still screen the viewer stays black. Whole frames asked for again, a moment later, fix that.
+    const w = head.readUInt16BE(0), h = head.readUInt16BE(2);
+    const full = Buffer.alloc(10);
+    full[0] = 3; // FramebufferUpdateRequest, not incremental
+    full.writeUInt16BE(w, 6);
+    full.writeUInt16BE(h, 8);
+    for (const ms of [1200, 3500]) setTimeout(() => { if (!up.destroyed) up.write(full); }, ms).unref();
   })().catch((e: Error) => fail(e.message));
 }
 
