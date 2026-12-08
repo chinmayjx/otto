@@ -54,7 +54,10 @@ vnc = "127.0.0.1:5901"
   machine's screen: TigerVNC's virtual display, an XFCE session with its own D-Bus session, and the window-fit helper
   (`install/desktop/desktop-refit`), as systemd units (`otto-desktop-xvnc`, `-xfce`, `-refit`). It installs packages
   with sudo, and writes `[device.desktop] vnc`. It runs beside whatever desktop the machine's own screen has.
-- `macos-screen-sharing`: macOS's own VNC server (System Settings, Sharing, Screen Sharing); nothing to install.
+- `macos-screen-sharing`: macOS's own VNC server (System Settings, General, Sharing, Screen Sharing, with "VNC
+  viewers may control screen with password" on); nothing to install. It takes VNC viewers only with that password, so
+  the device logs in itself (`[device.desktop] password_file`, 0600) and the app's side needs none: the password
+  stays on the Mac. Screen Sharing listens on every network the Mac is on, not loopback only.
 - `none`.
 
 ## In the app

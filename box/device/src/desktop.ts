@@ -1,35 +1,142 @@
 // The desktop component: this machine's VNC server, over a WebSocket (what noVNC speaks, web/desktop.js). The device
-// only bridges: each binary frame is VNC bytes, both ways. Where the VNC server is comes from the desktop provider
-// that set it up (docs/device-components.md):
+// bridges: each binary frame is VNC bytes, both ways. Where the VNC server is comes from the desktop provider that set
+// it up (docs/device-components.md):
 //
 //   [device.desktop]
 //   vnc = "127.0.0.1:5901"
+//   password_file = "~/.config/otto/vnc-password"   (only for a server that asks for one)
 //
-// linux-virtual (install/desktop/linux-virtual.sh): TigerVNC's own display with an XFCE session. macOS: Screen
-// Sharing's server, 127.0.0.1:5900.
+// linux-virtual (install/desktop/linux-virtual.sh): TigerVNC's own display with an XFCE session, no password (it
+// listens on loopback only). macOS: Screen Sharing's server, 127.0.0.1:5900, which takes VNC viewers only with a
+// password ("VNC viewers may control screen with password"). With a password the device logs in itself (VNC
+// authentication), and offers the app no security at all: the password never leaves this machine.
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { WebSocket } from 'ws';
+import { expand } from './config.js';
 
-export function attachDesktop(ws: WebSocket, vnc: string, log = console.log) {
-  const [host, port] = vnc.includes(':') ? [vnc.slice(0, vnc.lastIndexOf(':')), Number(vnc.slice(vnc.lastIndexOf(':') + 1))] : ['127.0.0.1', Number(vnc)];
-  const up = net.connect(port, host || '127.0.0.1');
+export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string | null, log = console.log) {
+  const at = vnc.lastIndexOf(':');
+  const [host, port] = at >= 0 ? [vnc.slice(0, at) || '127.0.0.1', Number(vnc.slice(at + 1))] : ['127.0.0.1', Number(vnc)];
+  const up = net.connect(port, host);
   up.setNoDelay(true);
-  up.on('data', d => {
-    if (ws.readyState !== ws.OPEN) return;
-    ws.send(d, { binary: true });
-    // Back-pressure: a slow phone pauses the VNC server rather than filling memory.
-    if (ws.bufferedAmount > 4 << 20) { up.pause(); waitDrain(ws, () => up.resume()); }
-  });
-  up.on('error', e => { log(`desktop: ${vnc}: ${e.message}`); ws.close(1011, 'no desktop here'); });
+  const fail = (why: string) => { log(`desktop: ${vnc}: ${why}`); ws.close(1011, why.slice(0, 120)); up.destroy(); };
+  up.on('error', e => fail(e.message));
   up.on('close', () => ws.close());
-  ws.on('message', (d: Buffer) => up.write(d));
   ws.on('close', () => up.destroy());
   const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); }, 30_000);
   ws.on('close', () => clearInterval(ping));
+
+  const bridge = (fromUp: Buffer[] = [], fromWs: Buffer[] = []) => {
+    for (const b of fromUp) send(ws, up, b);
+    for (const b of fromWs) up.write(b);
+    up.on('data', d => send(ws, up, d));
+    ws.on('message', (d: Buffer) => up.write(d));
+  };
+
+  if (!passwordFile) return bridge();
+  let password: string;
+  try { password = fs.readFileSync(expand(passwordFile), 'utf8').replace(/\r?\n$/, ''); } catch (e: any) { return fail(`no VNC password: ${e.message}`); }
+  // Both handshakes, then the bytes as they come. Until then, each side's bytes are read here.
+  const fromUp = new Reader(), fromWs = new Reader();
+  const onUp = (d: Buffer) => fromUp.push(d), onWs = (d: Buffer) => fromWs.push(d);
+  up.on('data', onUp);
+  ws.on('message', onWs);
+  ws.on('close', () => { fromUp.end(); fromWs.end(); });
+  up.on('close', () => { fromUp.end(); fromWs.end(); });
+  (async () => {
+    await loginUpstream(up, fromUp, password);
+    await greetApp(ws, fromWs);
+    up.off('data', onUp);
+    ws.off('message', onWs);
+    bridge(fromUp.rest(), fromWs.rest());
+  })().catch((e: Error) => fail(e.message));
 }
 
-function waitDrain(ws: WebSocket, then: () => void) {
-  const t = setInterval(() => {
-    if (ws.readyState !== ws.OPEN || ws.bufferedAmount < 1 << 20) { clearInterval(t); then(); }
-  }, 20);
+/** RFB 3.8 with the server, as a client with VNC authentication (the password's first 8 characters). */
+async function loginUpstream(up: net.Socket, r: Reader, password: string) {
+  const version = (await r.take(12)).toString('latin1');
+  if (!version.startsWith('RFB ')) throw new Error(`not a VNC server (${JSON.stringify(version)})`);
+  up.write('RFB 003.008\n');
+  const n = (await r.take(1))[0];
+  if (n === 0) throw new Error(`the VNC server refused: ${await reason(r)}`);
+  const types = [...await r.take(n)];
+  if (!types.includes(2)) throw new Error(`the VNC server offers no password login (its types: ${types.join(', ')}); on a Mac, turn on "VNC viewers may control screen with password" in Screen Sharing`);
+  up.write(Buffer.from([2]));
+  const challenge = [...await r.take(16)];
+  const key = [...Buffer.from(password, 'latin1').subarray(0, 8)];
+  while (key.length < 8) key.push(0);
+  const Des = await des();
+  up.write(Buffer.from(new Des(key).encrypt(challenge)));
+  if ((await r.take(4)).readUInt32BE(0) !== 0) throw new Error(`the VNC server didn't take the password: ${await reason(r)}`);
+}
+
+/** RFB 3.8 with the app, as a server with no security: the login is done already. */
+async function greetApp(ws: WebSocket, r: Reader) {
+  ws.send(Buffer.from('RFB 003.008\n', 'latin1'), { binary: true });
+  await r.take(12); // the app's version
+  ws.send(Buffer.from([1, 1]), { binary: true }); // one security type: None
+  await r.take(1);
+  ws.send(Buffer.from([0, 0, 0, 0]), { binary: true }); // SecurityResult: OK
+}
+
+async function reason(r: Reader) {
+  try { const len = (await r.take(4)).readUInt32BE(0); return (await r.take(Math.min(len, 1024))).toString('utf8'); } catch { return 'no reason given'; }
+}
+
+// noVNC's DES (web/vendor/novnc/core/des.js), as VNC authentication uses it: Node's OpenSSL has no DES any more.
+let DES: any = null;
+async function des() {
+  if (!DES) {
+    const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../web/vendor/novnc/core/des.js');
+    DES = (await import(file)).default;
+  }
+  return DES;
+}
+
+/** Bytes from one side, read in exact amounts. */
+class Reader {
+  private bufs: Buffer[] = [];
+  private len = 0;
+  private wait: { n: number; resolve: (b: Buffer) => void; reject: (e: Error) => void } | null = null;
+  private ended = false;
+
+  push(b: Buffer) { this.bufs.push(Buffer.from(b)); this.len += b.length; this.check(); }
+  end() { this.ended = true; this.check(); }
+
+  take(n: number): Promise<Buffer> {
+    return new Promise((resolve, reject) => { this.wait = { n, resolve, reject }; this.check(); });
+  }
+
+  /** What came beyond what was read, to pass on. */
+  rest(): Buffer[] { const b = this.bufs; this.bufs = []; this.len = 0; return b; }
+
+  private check() {
+    const w = this.wait;
+    if (!w) return;
+    if (this.len >= w.n) {
+      const all = Buffer.concat(this.bufs);
+      this.bufs = all.length > w.n ? [all.subarray(w.n)] : [];
+      this.len = all.length - w.n;
+      this.wait = null;
+      w.resolve(all.subarray(0, w.n));
+    } else if (this.ended) {
+      this.wait = null;
+      w.reject(new Error('the connection closed during the VNC handshake'));
+    }
+  }
+}
+
+function send(ws: WebSocket, up: net.Socket, d: Buffer) {
+  if (ws.readyState !== ws.OPEN) return;
+  ws.send(d, { binary: true });
+  // Back-pressure: a slow phone pauses the VNC server rather than filling memory.
+  if (ws.bufferedAmount > 4 << 20) {
+    up.pause();
+    const t = setInterval(() => {
+      if (ws.readyState !== ws.OPEN || ws.bufferedAmount < 1 << 20) { clearInterval(t); up.resume(); }
+    }, 20);
+  }
 }

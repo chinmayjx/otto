@@ -14,7 +14,8 @@
 //   terminal_session   the tmux session the app's terminal attaches to ("phone")
 //   status       false: the app can't see how this machine is doing; on by default
 //   [device.desktop] vnc   where this machine's VNC server is ("127.0.0.1:5901"), written by its desktop provider
-//                (install/desktop/); without it, no desktop
+//                (install/desktop/); without it, no desktop. password_file: its VNC password, for a server that asks
+//                for one (macOS Screen Sharing); the device logs in with it
 //   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
 //                assistant: its voice, schedules, otto send)
 import fs from 'node:fs';
@@ -38,6 +39,8 @@ export interface DeviceConfig {
   status: boolean;
   /** The VNC server the app's desktop is bridged to, or null for no desktop. */
   desktopVnc: string | null;
+  /** The VNC server's password (a file), when it asks for one. */
+  desktopPasswordFile: string | null;
   /** otto-bots' port on this machine, when the relay reaches it through this link. */
   botsPort: number | null;
 }
@@ -74,6 +77,7 @@ export function loadConfig(file = configPath()): DeviceConfig {
     terminalSession: d.terminal_session ?? 'phone',
     status: d.status ?? true,
     desktopVnc: d.desktop?.vnc ?? null,
+    desktopPasswordFile: d.desktop?.password_file ?? null,
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
   };
 }
