@@ -167,6 +167,8 @@ class DevicesModel(private val ctx: Context) {
             try {
                 val text = withContext(Dispatchers.IO) { DevicesApi.list() }
                 val ds = DevicesApi.parseDevices(text)
+                // Where the app reaches the machines' files (and their other components): FilesApi.
+                JSONObject(text).str("web")?.let { ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).edit().putString("web", it).apply() }
                 Store.write(ctx, "devices", text)
                 if (ds != devices) { devices = ds; then(ds) }
             } catch (_: Exception) {

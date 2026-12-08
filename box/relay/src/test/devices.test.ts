@@ -11,7 +11,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const base = 20000 + Math.floor(Math.random() * 600);
-const ports = { tunnel: base, pipe: base + 1, local: base + 3, voice: base + 4 };
+const ports = { tunnel: base, pipe: base + 1, local: base + 3, voice: base + 4, web: base + 5 };
 const api = `http://127.0.0.1:${ports.local}`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-devices-test-'));
 let relay: ChildProcess;
@@ -24,6 +24,8 @@ tailnet_host = "127.0.0.1"
 tunnel_port = ${ports.tunnel}
 pipe_port = ${ports.pipe}
 local_port = ${ports.local}
+web_port = ${ports.web}
+web_url = "https://hub.example:8463"
 state_file = "${dir}/state.json"
 clips_dir = "${dir}/clips"
 [phone]
@@ -176,6 +178,29 @@ test('exec: the command goes to the device, with who asked and a time limit', as
   assert.equal((await fetch(api + '/devices/alpha/exec')).status, 405);
   d.close();
   await wait(300);
+});
+
+test("files: the app's web server passes a device's files through, Range and all, and serves nothing else", async () => {
+  let got: any = null;
+  const d = new FakeDevice((req, res) => {
+    got = { url: req.url, range: req.headers.range };
+    res.writeHead(206, { 'content-type': 'video/mp4', 'content-range': 'bytes 2-5/10', 'content-length': '4' });
+    res.end('2345');
+  });
+  assert.equal(await d.link('alpha', token), 'ok');
+  await wait(200);
+  const web = `http://127.0.0.1:${ports.web}`;
+  const r = await fetch(web + '/devices/alpha/files/raw?path=~/v.mp4', { headers: { range: 'bytes=2-5' } });
+  assert.equal(r.status, 206);
+  assert.equal(r.headers.get('content-range'), 'bytes 2-5/10');
+  assert.equal(await r.text(), '2345');
+  assert.deepEqual(got, { url: '/files/raw?path=~/v.mp4', range: 'bytes=2-5' });
+  assert.equal((await fetch(web + '/devices/alpha/exec', { method: 'POST', body: '{}' })).status, 404);
+  assert.equal((await fetch(web + '/devices')).status, 404);
+  assert.equal((await (await fetch(api + '/devices')).json()).web, 'https://hub.example:8463');
+  d.close();
+  await wait(300);
+  assert.equal((await fetch(web + '/devices/alpha/files/list')).status, 503);
 });
 
 test('a device that goes silent is dropped', async () => {

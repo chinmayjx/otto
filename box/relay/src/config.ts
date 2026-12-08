@@ -26,6 +26,10 @@ export interface Config {
   devicesState: string;
   /** The device otto-bots runs on (the assistant's container), when it isn't this machine: [voice] device. */
   voiceDevice: string | null;
+  /** The devices' components for the app (files, and later status, terminal, desktop): served on loopback at
+   *  [relay] web_port, given HTTPS on the tailnet by tailscale serve at [relay] web_url (docs/device-components.md). */
+  webPort: number;
+  webUrl: string | null;
 }
 
 const home = os.homedir();
@@ -59,6 +63,8 @@ export function loadConfig(file = configPath()): Config {
     devicesFile: expand(devices.registry ?? '~/.config/otto/devices.json'),
     devicesState: expand(devices.state_file ?? '~/.local/state/otto/devices.json'),
     voiceDevice: voice.device ?? null,
+    webPort: relay.web_port ?? 9335,
+    webUrl: relay.web_url ?? null,
   };
 }
 

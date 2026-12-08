@@ -9,6 +9,7 @@
 //   cwd          where chats it's asked to start begin, when no folder is given (~/code, or ~ without it)
 //   chats        false: this machine has no chats to serve (the assistant's container)
 //   exec         false: the hub can't run commands here (otto exec); on by default
+//   files        false: the app can't see this machine's files; on by default
 //   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
 //                assistant: its voice, schedules, otto send)
 import fs from 'node:fs';
@@ -26,6 +27,7 @@ export interface DeviceConfig {
   cwd: string;
   chats: boolean;
   exec: boolean;
+  files: boolean;
   /** otto-bots' port on this machine, when the relay reaches it through this link. */
   botsPort: number | null;
 }
@@ -57,6 +59,7 @@ export function loadConfig(file = configPath()): DeviceConfig {
     cwd: expand(d.cwd ?? (fs.existsSync(code) ? code : home)),
     chats: d.chats ?? true,
     exec: d.exec ?? true,
+    files: d.files ?? true,
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
   };
 }
