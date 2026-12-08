@@ -46,7 +46,6 @@ class DeviceSheet(
     private val columns = ArrayList<LinearLayout>()
     private val pillViews = ArrayList<View>()
     private lateinit var scroll: HorizontalScrollView
-    private lateinit var tip: TextView
     private var hot: View? = null
     private var edgeDir = 0
     private val edgeTick = object : Runnable {
@@ -76,7 +75,7 @@ class DeviceSheet(
             }
         }
         root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(10), dp(10), dp(10), dp(8))
+        root.setPadding(dp(10), dp(10), dp(10), dp(10))
 
         // The pills: the phone's and the hub's sections.
         val pillRow = LinearLayout(ctx)
@@ -86,7 +85,8 @@ class DeviceSheet(
             v.gravity = Gravity.CENTER
             v.setPadding(0, dp(9), 0, dp(7))
             v.addView(icon(p.icon, BrowserService.TEXT), LinearLayout.LayoutParams(dp(19), dp(19)))
-            v.addView(text(p.name, 11.5f, BrowserService.MUTED).apply { setPadding(0, dp(4), 0, 0) })
+            v.addView(text(p.name, 11.5f, BrowserService.MUTED).apply { gravity = Gravity.CENTER; setPadding(dp(2), dp(4), dp(2), 0) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             v.isClickable = true
             v.contentDescription = p.name
             v.setOnClickListener { pick(p.id, null) }
@@ -111,7 +111,8 @@ class DeviceSheet(
             h.addView(icon(r.icon, BrowserService.TEXT), LinearLayout.LayoutParams(dp(17), dp(17)))
             h.addView(text(r.name, 12.5f, BrowserService.MUTED).apply { setPadding(dp(8), 0, 0, 0) })
             rowHeads.add(h)
-            names.addView(h, LinearLayout.LayoutParams(dp(NAMES_DP), dp(CELL_DP)))
+            names.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(dp(NAMES_DP), 1))
+            names.addView(h, LinearLayout.LayoutParams(dp(NAMES_DP), dp(CELL_DP) - 1))
         }
         sheet.addView(names)
         sheet.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(1, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -129,12 +130,13 @@ class DeviceSheet(
             val head = LinearLayout(ctx)
             head.orientation = LinearLayout.VERTICAL
             head.gravity = Gravity.CENTER
-            head.addView(text(d.name, 12.5f, BrowserService.TEXT).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(dp(4), 0, dp(4), 0) })
+            head.addView(text(d.name, 12.5f, BrowserService.TEXT).apply { typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; setPadding(dp(4), 0, dp(4), 0) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             val state = LinearLayout(ctx)
             state.gravity = Gravity.CENTER_VERTICAL
             state.addView(View(ctx).apply { background = dot(d.online) }, LinearLayout.LayoutParams(dp(6), dp(6)))
             state.addView(text(if (d.online) d.arch.ifEmpty { "online" } else "offline", 10f, BrowserService.MUTED).apply { setPadding(dp(4), 0, 0, 0) })
-            head.addView(state)
+            head.addView(state, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
             if (!d.online) head.alpha = 0.45f
             colHeads.add(head)
             col.addView(head, LinearLayout.LayoutParams(colW, dp(HEAD_DP)))
@@ -163,9 +165,6 @@ class DeviceSheet(
             root.addView(text("No machines yet. On one: otto setup --hub <hub>", 12f, BrowserService.MUTED).apply { setPadding(dp(4), dp(10), dp(4), 0) })
         }
 
-        tip = text("", 12f, BrowserService.MUTED)
-        tip.gravity = Gravity.CENTER
-        root.addView(tip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(26)).apply { topMargin = dp(4) })
 
         // Where it was left; and the machine in use in view.
         scroll.post {
@@ -221,7 +220,7 @@ class DeviceSheet(
         focus(null)
     }
 
-    /** Lights up the item (a cell: its row and column too), and says where letting go lands. */
+    /** Lights up the item (a cell: its row and column too). */
     fun focus(item: View?) {
         if (item === hot) return
         hot = item
@@ -230,12 +229,11 @@ class DeviceSheet(
         rowHeads.forEach { it.background = null }
         colHeads.forEach { it.background = null }
         markCurrent()
-        if (item == null) { tip.text = ""; return }
+        if (item == null) return
         item.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         val at = cells[item]
         if (at == null) {
             paintPill(item, true)
-            tip.text = pills.firstOrNull { it.id == item.tag }?.name ?: ""
             return
         }
         val (i, j) = at
@@ -243,13 +241,6 @@ class DeviceSheet(
         paintCell(item, true, false)
         rowHeads[i].setBackgroundColor(ACCENT_BG)
         colHeads[j].setBackgroundColor(ACCENT_BG)
-        val d = devices[j]
-        val r = rows[i]
-        tip.text = when {
-            !d.online -> "${d.name} is offline"
-            !has(d, r.id) -> "${d.name} has no ${r.name} yet"
-            else -> "${r.name} on ${d.name}"
-        }
     }
 
     private fun markCurrent() {
