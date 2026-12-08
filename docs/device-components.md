@@ -19,9 +19,9 @@ its link (a pipe it dials; nothing listens on a device).
 | Component | Interface | Implementation |
 |---|---|---|
 | files | HTTP: `files/list?path=`, `files/info?path=`, `files/raw?path=[&download=1]` (Range requests) | one, in Node, the same everywhere (`box/device/src/files.ts`): the user's home, read-only |
-| terminal | a WebSocket: a terminal attached to a tmux session | one, in Node (a pty running tmux); needs tmux, which setup installs |
-| desktop | a WebSocket carrying VNC (what noVNC speaks), bridged by the device to its VNC server | where the VNC server comes from is the platform's: a desktop provider (below) |
-| status | HTTP: `status`, one JSON shape (uptime, load, CPU, memory, disks, temperatures, battery) | a collector per OS: `/proc` and `/sys` on Linux, `sysctl`, `vm_stat`, `pmset` on macOS |
+| terminal | a WebSocket at `terminal`: a terminal attached to a tmux session (`[device] terminal_session`, "phone") | one, in Node (`box/device/src/terminal.ts`): tmux on a pty from Python's `pty` module, so nothing native is built; needs tmux and python3 |
+| desktop | a WebSocket at `desktop` carrying VNC (what noVNC speaks), bridged by the device to its VNC server (`box/device/src/desktop.ts`) | where the VNC server comes from is the platform's: a desktop provider (below) |
+| status | HTTP: `status`, one JSON shape (uptime, load, CPU and its last 30 minutes, memory, disks, memory by program, temperatures, battery) | `box/device/src/status.ts`: CPU from `os.cpus()` everywhere; `/proc` and `/sys` on Linux, `vm_stat`, `sysctl`, `pmset` on macOS |
 
 A device says which it offers in its info (`serves`: `sessions`, `exec`, `files`, `terminal`, `desktop`, `status`), and
 the app shows exactly those.
@@ -34,6 +34,8 @@ desktop with their WebSockets. So the hub has one tailnet-only HTTPS address for
 
 - The relay serves the `/devices/<name>/…` component routes, and nothing else, on `[relay] web_port` (loopback;
   9335, the dev relay 9435), and `tailscale serve` gives it HTTPS on the tailnet. Its URL is `[relay] web_url`.
+  HTTP requests go to the device as they are, their answers streamed back; each WebSocket (terminal, desktop) rides a
+  pipe of its own to the device, its bytes passed through untouched. An offline machine gets a 503 at once.
 - The app learns it from the relay (`GET /devices` says `web`), so pairing doesn't change.
 - Like the hub's other web services today, it trusts the tailnet: only the user's machines and phone are on it.
 
@@ -48,16 +50,25 @@ into the device's config:
 vnc = "127.0.0.1:5901"
 ```
 
-- `linux-virtual`: a desktop of its own, independent of the machine's screen: TigerVNC's virtual display, an XFCE
-  session with its own D-Bus session, and the window-fit helper, as systemd units. Opt-in at setup (it installs
-  packages with sudo). It runs beside whatever desktop the machine's own screen has.
+- `linux-virtual` (`install/desktop/linux-virtual.sh [--display N]`): a desktop of its own, independent of the
+  machine's screen: TigerVNC's virtual display, an XFCE session with its own D-Bus session, and the window-fit helper
+  (`install/desktop/desktop-refit`), as systemd units (`otto-desktop-xvnc`, `-xfce`, `-refit`). It installs packages
+  with sudo, and writes `[device.desktop] vnc`. It runs beside whatever desktop the machine's own screen has.
 - `macos-screen-sharing`: macOS's own VNC server (System Settings, Sharing, Screen Sharing); nothing to install.
 - `none`.
 
+## In the app
+
+The section menu's sheet shows, for each machine, the components it serves. Files, Terminal, Desktop and Status each
+remember the machine last picked for them. The devbox's Status also has its control panel's start and stop (the
+panel's, since it answers while the devbox is off); every other machine's comes from its own `status`.
+
 ## Order
 
-1. The interfaces, and files.
-2. Status, with the Linux and macOS collectors.
-3. Terminal.
-4. Desktop, `linux-virtual` first.
-5. The devbox on all of it: devbox-hub's files, terminal and desktop, and their fixed ports, retired.
+1. The interfaces, and files. Done.
+2. Status, with the Linux and macOS collectors. Done.
+3. Terminal. Done.
+4. Desktop, `linux-virtual` first. Done; `macos-screen-sharing` needs only `[device.desktop] vnc = "127.0.0.1:5900"`.
+5. The devbox on all of it: the app reaches its files, terminal and desktop through otto-device. Its desktop is still
+   devbox-hub's units (the same as `linux-virtual`'s), and devbox-hub's own terminal and websockify keep serving its
+   browser pages (:8446/desktop, /terminal) until those move too.

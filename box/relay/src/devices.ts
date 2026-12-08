@@ -220,6 +220,8 @@ export class Devices implements DeviceCheck {
    */
   serveWeb(port: number) {
     const server = http.createServer((req, res) => {
+      // The app's pages (its own origin) read these too: why a terminal can't connect, a machine's status.
+      res.setHeader('access-control-allow-origin', '*');
       const u = new URL(req.url ?? '/', 'http://x');
       const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status)$/);
       if (!m || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { 'content-type': 'text/plain' }); return void res.end('not found\n'); }

@@ -32,7 +32,10 @@ if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null && ! systemctl is-activ
 fi
 
 echo "packages: TigerVNC, XFCE, and the tools desktop-refit uses"
-sudo apt-get install -y -q tigervnc-standalone-server xfce4 xfce4-terminal dbus-x11 wmctrl x11-utils python3 >/dev/null
+# Without recommends: XFCE's would bring a display manager (lightdm), which asks to take over the machine's own screen.
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends tigervnc-standalone-server \
+  xfce4 xfce4-terminal xfce4-notifyd dbus-x11 at-spi2-core adwaita-icon-theme fonts-dejavu-core wmctrl x11-utils \
+  python3 >/dev/null
 
 unit() { sudo tee "/etc/systemd/system/$1.service" >/dev/null; }
 

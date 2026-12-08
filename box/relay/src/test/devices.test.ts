@@ -61,7 +61,7 @@ function ask(first: string): Promise<string> {
 class FakeDevice {
   sock!: net.Socket;
   lines: string[] = [];
-  private server: http.Server;
+  server: http.Server;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(handler: http.RequestListener) { this.server = http.createServer(handler); }
@@ -201,6 +201,41 @@ test("files: the app's web server passes a device's files through, Range and all
   d.close();
   await wait(300);
   assert.equal((await fetch(web + '/devices/alpha/files/list')).status, 503);
+});
+
+test("terminal and desktop: a WebSocket on the app's web server reaches the device on a pipe of its own; status passes through", async () => {
+  const { WebSocketServer, WebSocket } = await import('ws');
+  const wss = new WebSocketServer({ noServer: true });
+  const d = new FakeDevice((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ url: req.url }));
+  });
+  d.server.on('upgrade', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) =>
+    wss.handleUpgrade(req, sock, head, ws => ws.on('message', (m: Buffer) => ws.send(`${req.url} ${m}`))));
+  assert.equal(await d.link('alpha', token), 'ok');
+  await wait(200);
+  const web = `http://127.0.0.1:${ports.web}`;
+  const st = await fetch(web + '/devices/alpha/status');
+  assert.deepEqual(await st.json(), { url: '/status' });
+  assert.equal(st.headers.get('access-control-allow-origin'), '*');
+  const echo = (what: string) => new Promise<string>((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${ports.web}/devices/alpha/${what}`);
+    ws.on('open', () => ws.send('hi'));
+    ws.on('message', m => { resolve(String(m)); ws.close(); });
+    ws.on('error', reject);
+  });
+  assert.equal(await echo('terminal'), '/terminal hi');
+  assert.equal(await echo('desktop'), '/desktop hi');
+  const refused = (url: string) => new Promise<number>(resolve => {
+    const ws = new WebSocket(url);
+    ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+    ws.on('error', () => {});
+  });
+  assert.equal(await refused(`ws://127.0.0.1:${ports.web}/devices/alpha/files`), 404);
+  assert.equal(await refused(`ws://127.0.0.1:${ports.web}/devices/nobody/terminal`), 404);
+  d.close();
+  await wait(300);
+  assert.equal(await refused(`ws://127.0.0.1:${ports.web}/devices/alpha/terminal`), 503);
 });
 
 test('a device that goes silent is dropped', async () => {
