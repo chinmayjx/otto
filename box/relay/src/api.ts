@@ -14,10 +14,16 @@
 //   GET  /clips[?limit=N], /clips/<id>, /clips/<id>/<n>.png; DELETE /clips/<id>
 //                                         clips from the phone (clips.ts)
 //
+//   /devices…                             the user's machines and their chats (devices.ts)
+//
 // The box API, served to the app on the pipes it dials itself (tunnel.ts "dial ... box"), never on a port: the
 // clip routes, with POST /clips for uploads (clips.ts), and /voice/… and /schedules…, passed on as they are to
 // otto-bots' server (box/bots: channels/voice, and local.ts for the schedules) on 127.0.0.1, which answers 503 here
-// when it isn't running; its WebSockets (/voice/transcribe) too.
+// when it isn't running; its WebSockets (/voice/transcribe) too. The app also reads /devices… there.
+//
+// A device (box/device) dials box pipes too, for the otto CLI on that machine: it gets the local API's routes (its
+// browser sessions named "<device>:<id>", so two machines' "default" don't share a tab group), the /devices…
+// routes, otto-bots' (/send, /channels/, /schedules, /voice/), and reading clips; never the DevTools endpoints.
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { Browser, NO_PHONE } from './browser.js';
@@ -25,23 +31,35 @@ import { Device, NO_DEVICE } from './device.js';
 import { Driver } from './driver.js';
 import type { Sessions } from './sessions.js';
 import type { Clips } from './clips.js';
-import type { Phone, Tunnel } from './tunnel.js';
+import type { Peer, Tunnel } from './tunnel.js';
+import type { Caller, Devices } from './devices.js';
 import net from 'node:net';
 
 const SESSION = '[\\w.:@-]{1,200}';
 
-export function serve(port: number, browser: Browser, device: Device, sessions: Sessions, clips: Clips, log = console.log) {
+export type Handler = (req: http.IncomingMessage, res: http.ServerResponse, caller?: Caller) => Promise<unknown>;
+
+/** Where otto-bots is: on this machine at a port, or on a device (the assistant's container), over its link. */
+export interface BotsAt { port: number; device: string | null; devices: Devices }
+
+export function serve(port: number, browser: Browser, device: Device, sessions: Sessions, clips: Clips, devices: Devices, bots: BotsAt, log = console.log) {
   const titles = new Map<string, string>(); // titles named before a session's first tab
   const driver = new Driver(id => `http://127.0.0.1:${port}/s/${encodeURIComponent(id)}`, browser);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 30 });
 
-  const server = http.createServer(async (req, res) => {
+  const handle: Handler = async (req, res, caller = { kind: 'local' }) => {
     const u = new URL(req.url ?? '/', 'http://x');
+    // A device's browser sessions are its own: "<device>:<id>".
+    const sid = (id: string) => (caller.kind === 'device' ? `${caller.name}:${id}` : id);
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json' });
       res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body, null, 1) + '\n');
     };
     try {
+      if (await devices.serve(req, res, caller)) return;
+      // With otto-bots on another machine, the CLI here reaches it through this API.
+      if (caller.kind === 'local' && bots.device && BOTS.test(req.url ?? '')) return voice(req, res, bots);
+      if (caller.kind === 'device' && /^\/s\//.test(u.pathname)) return send(404, 'not found');
       if (u.pathname === '/status' || u.pathname === '/') {
         return send(200, { browser: browser.status(), device: device.status(), sessions: sessions.list() });
       }
@@ -52,12 +70,12 @@ export function serve(port: number, browser: Browser, device: Device, sessions: 
       }
       let m = u.pathname.match(new RegExp(`^/sessions/(${SESSION})$`));
       if (m && req.method === 'POST') {
-        const id = decodeURIComponent(m[1]), title = u.searchParams.get('title') ?? '';
+        const id = sid(decodeURIComponent(m[1])), title = u.searchParams.get('title') ?? '';
         titles.set(id, title);
         return send(200, 'ok');
       }
       if (u.pathname === '/close' && req.method === 'POST') {
-        const g = browser.close(u.searchParams.get('session') ?? '');
+        const g = browser.close(sid(u.searchParams.get('session') ?? ''));
         return send(200, g ? `closed group ${g}` : 'no tabs');
       }
       m = u.pathname.match(new RegExp(`^/s/(${SESSION})/json(/version|/list)?/?$`));
@@ -71,7 +89,7 @@ export function serve(port: number, browser: Browser, device: Device, sessions: 
       m = u.pathname.match(new RegExp(`^/browser/(${SESSION})/(\\w+)$`));
       if (m && req.method === 'POST') {
         if (!browser.phone()) return send(503, NO_PHONE);
-        const id = decodeURIComponent(m[1]);
+        const id = sid(decodeURIComponent(m[1]));
         const raw = await body(req);
         const args = raw.length ? JSON.parse(raw.toString('utf8')) : {};
         // A name given before the session has a group is the new group's title.
@@ -92,7 +110,8 @@ export function serve(port: number, browser: Browser, device: Device, sessions: 
     } catch (e: any) {
       if (!res.headersSent) send(500, e.message);
     }
-  });
+  };
+  const server = http.createServer((req, res) => void handle(req, res));
 
   server.on('upgrade', (req, sock, head) => {
     const m = new URL(req.url ?? '/', 'http://x').pathname.match(new RegExp(`^/s/(${SESSION})/browser$`));
@@ -105,14 +124,25 @@ export function serve(port: number, browser: Browser, device: Device, sessions: 
   });
 
   server.listen(port, '127.0.0.1', () => log(`local API on 127.0.0.1:${port}`));
-  return server;
+  return { server, handle };
 }
 
-/** The box API, for the app: HTTP on each pipe it dials (kept alive, as many requests as it likes). */
-export function serveBox(tunnel: Tunnel, clips: Clips, voicePort: number, log = console.log) {
+/** otto-bots' routes: the voice, the schedules, and (for a device's CLI) messages and channels. */
+const BOTS = /^\/(voice\/|schedules(\/|\?|$)|send(\?|$)|channels\/)/;
+
+/** The box API, for the app and the devices: HTTP on each pipe they dial (kept alive, as many requests as they like). */
+export function serveBox(tunnel: Tunnel, clips: Clips, bots: BotsAt, devices: Devices, local: Handler, log = console.log) {
   const server = http.createServer(async (req, res) => {
     try {
-      if (req.url?.startsWith('/voice/') || /^\/schedules(\/|\?|$)/.test(req.url ?? '')) return voice(req, res, voicePort);
+      const peer: Peer | undefined = (req.socket as any).ottoPeer;
+      if (peer?.kind === 'device') {
+        const caller: Caller = { kind: 'device', name: peer.name };
+        if (BOTS.test(req.url ?? '')) return voice(req, res, bots);
+        if (req.method === 'POST' && /^\/clips/.test(req.url ?? '')) { res.writeHead(404); return void res.end('not found\n'); }
+        return await local(req, res, caller);
+      }
+      if (req.url?.startsWith('/voice/') || /^\/schedules(\/|\?|$)/.test(req.url ?? '')) return voice(req, res, bots);
+      if (await devices.serve(req, res, { kind: 'phone' })) return;
       if (await clips.serve(req, res, true)) return;
       res.writeHead(404, { 'content-type': 'text/plain' });
       res.end('not found\n');
@@ -124,10 +154,11 @@ export function serveBox(tunnel: Tunnel, clips: Clips, voicePort: number, log = 
   });
   server.on('upgrade', (req, sock, head) => {
     if (!req.url?.startsWith('/voice/')) return void sock.destroy();
-    voiceSocket(req, sock as net.Socket, head, voicePort);
+    voiceSocket(req, sock as net.Socket, head, bots);
   });
-  tunnel.on('dial', (_p: Phone, service: string, s: net.Socket) => {
+  tunnel.on('dial', (p: Peer, service: string, s: net.Socket) => {
     if (service !== 'box') return void s.destroy();
+    (s as any).ottoPeer = p;
     server.emit('connection', s);
     s.resume();
   });
@@ -135,8 +166,14 @@ export function serveBox(tunnel: Tunnel, clips: Clips, voicePort: number, log = 
 }
 
 /** A box API request for otto-bots (the voice, the schedules), passed on and its answer streamed back. */
-function voice(req: http.IncomingMessage, res: http.ServerResponse, port: number) {
-  const up = http.request({ host: '127.0.0.1', port, method: req.method, path: req.url, headers: { 'content-type': req.headers['content-type'] ?? 'application/json' } }, r => {
+function voice(req: http.IncomingMessage, res: http.ServerResponse, bots: BotsAt) {
+  let where: http.RequestOptions = { host: '127.0.0.1', port: bots.port };
+  if (bots.device) {
+    const agent = bots.devices.botsAgent(bots.device);
+    if (!agent) { res.writeHead(503, { 'content-type': 'text/plain' }); return void res.end(`the assistant's hub (${bots.device}) is offline\n`); }
+    where = { agent, host: bots.device };
+  }
+  const up = http.request({ ...where, method: req.method, path: req.url, headers: { 'content-type': req.headers['content-type'] ?? 'application/json' } }, r => {
     res.writeHead(r.statusCode ?? 502, { 'content-type': r.headers['content-type'] ?? 'text/plain', 'cache-control': 'no-store' });
     r.pipe(res);
   });
@@ -151,15 +188,29 @@ function voice(req: http.IncomingMessage, res: http.ServerResponse, port: number
 }
 
 /** A WebSocket for the voice server: the upgrade request passed on as it came, then the bytes both ways. */
-function voiceSocket(req: http.IncomingMessage, sock: net.Socket, head: Buffer, port: number) {
-  const up = net.connect(port, '127.0.0.1', () => {
+function voiceSocket(req: http.IncomingMessage, sock: net.Socket, head: Buffer, bots: BotsAt) {
+  const joined = (up: net.Socket) => {
     const lines = [`${req.method} ${req.url} HTTP/1.1`];
     for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
     up.write(lines.join('\r\n') + '\r\n\r\n');
     if (head.length) up.write(head);
     up.pipe(sock);
     sock.pipe(up);
-  });
+  };
+  if (bots.device) {
+    bots.devices.botsPipe(bots.device).then(up => {
+      up.on('error', () => sock.destroy());
+      sock.on('error', () => up.destroy());
+      sock.on('close', () => up.destroy());
+      up.on('close', () => sock.destroy());
+      joined(up.resume());
+    }, (e: Error) => {
+      const text = `voice: ${e.message}\n`;
+      sock.end(`HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\ncontent-length: ${Buffer.byteLength(text)}\r\n\r\n${text}`);
+    });
+    return;
+  }
+  const up = net.connect(bots.port, '127.0.0.1', () => joined(up));
   up.on('error', (e: any) => {
     if (!sock.writable) return void sock.destroy();
     const text = e.code === 'ECONNREFUSED' ? 'voice: the bots service (otto-bots) is not running\n' : `voice: ${e.message}\n`;

@@ -1,0 +1,73 @@
+// This machine's chats, for the hub: an HTTP server that never listens. Each "sessions" pipe the relay opens is
+// handed to it, as one more connection. The answers come from the otto CLI's own sessions code (cli/src/sessions.ts),
+// the one implementation of listing, sending and starting.
+//
+//   GET  /sessions?since=MS&limit=N   {sessions}: running ones and those active since MS, newest first
+//   POST /sessions                    {text, cwd?, name?, model?}: a new chat, in the background (claude --bg)
+//   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
+//   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who
+// Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
+import http from 'node:http';
+import { deliver, listSessions, startSession } from '@otto/cli/sessions';
+import { run } from './exec.js';
+import type { DeviceConfig } from './config.js';
+
+const CACHE_MS = 5000;
+
+export function chatsServer(config: DeviceConfig, log = console.log): http.Server {
+  let cached: { since: number; at: number; list: any[] } | null = null;
+  return http.createServer(async (req, res) => {
+    const u = new URL(req.url ?? '/', 'http://x');
+    const send = (code: number, body: unknown) => {
+      res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json' });
+      res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
+    };
+    try {
+      if (u.pathname.startsWith('/sessions') && !config.chats) return send(404, `${config.name} has no chats`);
+      if (u.pathname === '/sessions' && req.method === 'GET') {
+        const since = Number(u.searchParams.get('since') ?? 0) || 0;
+        const limit = Number(u.searchParams.get('limit')) || 0;
+        // Phones polling the grid shouldn't each rescan every transcript.
+        if (!cached || cached.since !== since || Date.now() - cached.at > CACHE_MS) cached = { since, at: Date.now(), list: await listSessions(since) };
+        return send(200, { sessions: limit ? cached.list.slice(0, limit) : cached.list });
+      }
+      if (req.method !== 'POST') return send(404, 'not found');
+      const body = JSON.parse((await read(req)).toString('utf8') || '{}');
+      if (u.pathname === '/exec') {
+        if (!config.exec) return send(403, `${config.name} doesn't take commands from the hub ([device] exec = false)`);
+        if (typeof body.command !== 'string' || !body.command.trim()) return send(400, 'command, please');
+        const from = String(req.headers['x-otto-from'] ?? 'hub');
+        const r = await run(body.command, body.cwd, Number(body.timeout) || 60, from);
+        log(`exec: from ${from}: ${body.command.slice(0, 80)} → ${r.timedOut ? 'timed out' : r.code ?? r.signal} in ${r.ms} ms`);
+        return send(200, r);
+      }
+      if (u.pathname === '/sessions/send') {
+        if (!body.chat || !body.text) return send(400, 'chat and text, please');
+        const r = await deliver(String(body.chat), String(body.text));
+        cached = null;
+        log(`chats: sent to ${r.session.id.slice(0, 8)} (${r.how})`);
+        return send(200, { id: r.session.id, name: r.session.name, title: r.session.title, cwd: r.session.cwd, how: r.how, detail: r.detail });
+      }
+      if (u.pathname === '/sessions') {
+        if (!body.text) return send(400, 'text, please: what the new chat should do');
+        const r = await startSession({ text: String(body.text), cwd: body.cwd ?? config.cwd, name: body.name, model: body.model });
+        cached = null;
+        log(`chats: started ${r.id.slice(0, 8)} in ${r.cwd}`);
+        return send(200, r);
+      }
+      send(404, 'not found');
+    } catch (e: any) {
+      const m = String(e.message ?? e);
+      send(/^no session matches/.test(m) ? 404 : /could be any of these/.test(m) ? 409 : 502, m);
+    }
+  });
+}
+
+function read(req: http.IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}

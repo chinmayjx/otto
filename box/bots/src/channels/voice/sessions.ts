@@ -9,11 +9,15 @@ const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..
 export const SESSION_TOOLS = [
   {
     type: 'function', name: 'list_chats',
-    description: "The user's chats (their Claude Code sessions on their computer), most recently active first: id, name "
-      + 'and title, folder, last active, busy/idle/not running, remote. Use it to find the chat the user names; if none clearly matches, hand the request to ask_otto instead of asking the user.',
+    description: "The user's chats (their Claude Code sessions) on all their computers (devices, like devbox or lenovo), "
+      + 'most recently active first: the device, id, name and title, folder, last active, busy/idle/not running, remote. '
+      + 'Use it to find the chat the user names; if none clearly matches, hand the request to ask_otto instead of asking the user.',
     parameters: {
       type: 'object',
-      properties: { all: { type: 'boolean', description: 'Include ones older than 3 days (default: running and recent only)' } },
+      properties: {
+        device: { type: 'string', description: 'Only this device\'s chats (default: every device)' },
+        all: { type: 'boolean', description: 'Include ones older than 3 days (default: running and recent only)' },
+      },
     },
   },
   {
@@ -24,11 +28,12 @@ export const SESSION_TOOLS = [
     parameters: {
       type: 'object',
       properties: {
+        device: { type: 'string', description: 'The device the chat is on, as list_chats names it' },
         chat: { type: 'string', description: "The chat's id from list_chats (or its exact name)" },
         text: { type: 'string', description: "The user's own words, as they said them, in the first person (\"I\", "
           + "\"my\"): no greeting, no \"the user wants…\", no summary. Leave out only the part that names the chat." },
       },
-      required: ['chat', 'text'],
+      required: ['device', 'chat', 'text'],
     },
   },
 ];
@@ -50,11 +55,12 @@ function otto(args: string[], input = '', timeoutMs = 20_000): Promise<string> {
 
 /** One of the voice's session tools, run: what to tell the voice. */
 export function sessionTool(name: string, args: any): Promise<string> {
-  if (name === 'list_chats') return otto(['sessions', 'list', '--limit', '20', ...(args?.all ? ['--all'] : [])]);
+  const device = String(args?.device ?? '').trim();
+  if (name === 'list_chats') return otto(['sessions', 'list', '--device', device || 'all', '--limit', '20', ...(args?.all ? ['--all'] : [])]);
   const chat = String(args?.chat ?? '').trim(), text = String(args?.text ?? '').trim();
   if (!chat || !text) return Promise.resolve('Failed: give the chat and the text');
   // A stopped session is continued in the background first (claude --bg --resume), which takes a few seconds.
-  return otto(['sessions', 'send', chat], text, 60_000);
+  return otto(['sessions', 'send', ...(device ? ['--device', device] : []), chat], text, 75_000);
 }
 
 export const isSessionTool = (name: string) => SESSION_TOOLS.some(t => t.name === name);

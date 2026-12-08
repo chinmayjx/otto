@@ -64,6 +64,11 @@ import io.github.otto.ui.ArtifactsScreen
 import io.github.otto.ui.ClipboardModel
 import io.github.otto.ui.ClipboardScreen
 import io.github.otto.ui.SchedulesModel
+import io.github.otto.ui.ChatsScreen
+import io.github.otto.ui.DeviceItem
+import io.github.otto.ui.DeviceSheet
+import io.github.otto.ui.toast
+import io.github.otto.ui.DevicesModel
 import io.github.otto.ui.SchedulesScreen
 import io.github.otto.ui.ComposeHost
 import io.github.otto.ui.DevboxModel
@@ -141,6 +146,10 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     private val devboxModel = DevboxModel(ctx)
     private val clipboardModel = ClipboardModel(ctx)
     private val schedulesModel = SchedulesModel(ctx)
+    private val devicesModel = DevicesModel(ctx)
+    private var sheet: DeviceSheet? = null // the section menu, while it's up
+    private val chats: ComposeView
+    private val titleDevice: TextView // the machine, after the section's icon, for a machine's section
     private val files: ComposeView
     private val artifacts: ComposeView
     private val desktop: WebView
@@ -233,6 +242,9 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         // Schedules: the box's schedules and their runs (native, from otto-bots through the relay's box API).
         schedules = compose.view(ctx, ops) { SchedulesScreen(schedulesModel) }
         body.addView(schedules, underBar())
+        // Chats: one machine's chats (picked in the section menu's sheet), from the relay's /devices… routes.
+        chats = compose.view(ctx, ops) { ChatsScreen(devicesModel) }
+        body.addView(chats, underBar())
 
         // Browser: BrowserService's views from the ":browser" process.
         // Typing in the browser needs window focus, which only the host can grant the embedded views: a focused
@@ -271,6 +283,10 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         title.addView(titleText)
         titleIcon = icon(ICONS[ARTIFACTS], BrowserService.TEXT)
         title.addView(titleIcon, LinearLayout.LayoutParams(dp(22), dp(22)))
+        titleDevice = line(13f, BrowserService.MUTED)
+        titleDevice.setPadding(dp(7), 0, 0, 0)
+        titleDevice.visibility = View.GONE
+        title.addView(titleDevice)
         title.addView(icon(R.drawable.ccm_chevron_down, BrowserService.MUTED), LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(5) })
         title.contentDescription = "Switch section"
         onPress(title) { sectionMenu() }
@@ -503,6 +519,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         devboxModel.destroy()
         clipboardModel.destroy()
         schedulesModel.destroy()
+        devicesModel.destroy()
         compose.destroy()
     }
 
@@ -660,6 +677,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val item = menuItemAt(e.rawX, e.rawY)
+                        sheet?.let { it.focus(item); it.dragAt(e.rawX, e.rawY) }
                         if (item !== hot) {
                             hot?.isPressed = false
                             hot = item
@@ -672,6 +690,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
                         item?.let { at(it, e.rawX, e.rawY) }
                     }
                     MotionEvent.ACTION_UP -> {
+                        sheet?.release()
                         view.isPressed = false
                         hot?.isPressed = false
                         hot = null
@@ -685,6 +704,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
                         }
                     }
                     MotionEvent.ACTION_CANCEL -> {
+                        sheet?.release()
                         view.isPressed = false
                         hot?.isPressed = false
                         hot = null
@@ -705,6 +725,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     private fun menuItemAt(x: Float, y: Float): View? {
         val d = menu ?: return null
         if (!d.isShowing) return null
+        sheet?.let { return it.itemAt(x, y) }
         val root = d.window?.decorView ?: return null
         val loc = IntArray(2)
         fun find(v: View): View? {
@@ -905,6 +926,16 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             hide() // the share sheet opens under the second screen
         }
         override fun hide() = this@Screen.hide()
+
+        /** A link, to whichever app the system gives it to (its own app, or the browser); the screen steps aside. */
+        override fun openUrl(url: String) {
+            try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                animateTo(0f)
+            } catch (e: Exception) {
+                toast(ctx, "Nothing on this phone opens $url")
+            }
+        }
         override fun artifactsChanged() = refreshArtifacts()
         override fun showDevbox() {
             closeViewer(refresh = false)
@@ -933,6 +964,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         if (which == SCHEDULES) schedulesModel.refresh()
         tab = which
         devboxModel.shown(which == DEVBOX && position > 0f)
+        devicesModel.shown(which == CHATS && position > 0f)
         syncBar()
         files.visibility = if (which == FILES) View.VISIBLE else View.GONE
         artifacts.visibility = if (which == ARTIFACTS) View.VISIBLE else View.GONE
@@ -943,6 +975,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         devbox.visibility = if (which == DEVBOX) View.VISIBLE else View.GONE
         clipboard.visibility = if (which == CLIPBOARD) View.VISIBLE else View.GONE
         schedules.visibility = if (which == SCHEDULES) View.VISIBLE else View.GONE
+        chats.visibility = if (which == CHATS) View.VISIBLE else View.GONE
         placeSurface()
         if (isOpen) focusTab()
     }
@@ -958,6 +991,9 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         titleText.text = NAMES[section]
         titleIcon.setImageResource(ICONS[section])
         titleIcon.contentDescription = NAMES[section]
+        val machine = if (v) null else machineOf(section)
+        titleDevice.text = machine ?: ""
+        titleDevice.visibility = if (machine != null) View.VISIBLE else View.GONE
         val browser = !v && tab == BROWSER
         if (!browser && finding) endFind()
         if (!browser && editing) endEdit()
@@ -1038,6 +1074,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         DEVBOX -> devbox
         CLIPBOARD -> clipboard
         SCHEDULES -> schedules
+        CHATS -> chats
         TERMINAL -> terminal
         else -> desktop
     }
@@ -1181,6 +1218,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             tab == CLIPBOARD -> clipboardModel.refresh(pull = true)
             tab == SCHEDULES -> schedulesModel.refresh(pull = true)
             tab == DEVBOX -> devboxModel.shown(true)
+            tab == CHATS -> devicesModel.pull()
             else -> (sectionView() as? WebView)?.reload()
         }
     }
@@ -1239,6 +1277,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
                 menu?.dismiss()
             }
             devboxModel.shown(open && tab == DEVBOX) // its metrics poll only while it's in view
+            devicesModel.shown(open && tab == CHATS)
         }
     }
 
@@ -1401,29 +1440,74 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         return (0 until gs.length()).map { gs.optJSONObject(it) }.firstOrNull { it.optString("id") == id }
     }
 
-    /** The section menu, under the title. */
+    /**
+     * The section menu, under the title: a sheet (ui/DeviceSheet). The phone's and the hub's sections as pills on top;
+     * then the machines across, and what each has down. Pressed and dragged from the title (onPress), the finger's
+     * cell lights up with its row and column, and letting go opens it. The machines are the last ones known, then the
+     * box's: the sheet is made again if they changed while it's up.
+     */
     private fun sectionMenu() {
-        val list = menuBox()
-        val all = tabState.optJSONArray("tabs")
-        for (i in intArrayOf(ARTIFACTS, BROWSER, FILES, CLIPBOARD, SCHEDULES, DESKTOP, TERMINAL, DEVBOX)) {
-            val sub = if (i == BROWSER && all != null) "${all.length()} " + (if (all.length() == 1) "tab" else "tabs") else null
-            list.addView(menuItem(ICONS[i], NAMES[i], sub, i == tab && viewer == null, {
-                menu?.dismiss()
-                val p = parked
-                when {
-                    viewer == null && p != null && p.section == i -> unpark() // the viewer left there, as it was
-                    viewer != null && viewerSection() != i -> { // the viewer stays in its section, for coming back
-                        park()
-                        select(i)
-                    }
-                    else -> {
-                        closeViewer(refresh = false) // its own section, at home
-                        select(i)
-                    }
-                }
-            }, null))
+        val s = makeSheet()
+        showMenu(s.view, ctx.resources.displayMetrics.widthPixels - dp(16), false)
+        menu?.setOnDismissListener { sheet?.release(); sheet = null }
+        devicesModel.refreshDevices {
+            val d = menu
+            if (sheet === s && d != null && d.isShowing) {
+                val again = makeSheet()
+                d.setContentView(again.view)
+            }
         }
-        showMenu(list, dp(220), false)
+    }
+
+    private fun makeSheet(): DeviceSheet {
+        val pills = intArrayOf(ARTIFACTS, BROWSER, CLIPBOARD, SCHEDULES).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
+        val rows = intArrayOf(CHATS, TERMINAL, FILES, DESKTOP, DEVBOX).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
+        val machines = devicesModel.devices.filter { it.hasChats || it.isBox }
+        val ordered = machines.filter { it.online } + machines.filter { !it.online }
+        val here = if (viewer != null) viewerSection() else tab
+        val s = DeviceSheet(ctx, pills, rows, ordered, ::machineHas, here to machineOf(here)) { id, d -> pickFromSheet(id, d) }
+        sheet = s
+        return s
+    }
+
+    /** What a machine has: chats where it runs them; Terminal, Files, Desktop and Status on the relay's machine only. */
+    private fun machineHas(d: DeviceItem, section: Int) = if (section == CHATS) d.hasChats && "claude" in d.agents else d.isBox
+
+    /** The machine a section is on: the Chats section's; the relay's for the sections bound to it; else none. */
+    private fun machineOf(section: Int): String? = when (section) {
+        CHATS -> devicesModel.device
+        FILES, TERMINAL, DESKTOP, DEVBOX -> devicesModel.devices.firstOrNull { it.isBox }?.name
+        else -> null
+    }
+
+    private fun pickFromSheet(id: Int, d: DeviceItem?) {
+        menu?.dismiss()
+        if (d == null) return openSection(id)
+        when {
+            !d.online -> toast(ctx, "${d.name} is offline")
+            !machineHas(d, id) -> toast(ctx, "${d.name} has no ${NAMES[id]} yet")
+            id == CHATS -> {
+                devicesModel.open(d.name)
+                openSection(CHATS)
+            }
+            else -> openSection(id)
+        }
+    }
+
+    /** A section, from the menu: the viewer parked (or closed, in its own section) as the menu did. */
+    private fun openSection(i: Int) {
+        val p = parked
+        when {
+            viewer == null && p != null && p.section == i -> unpark() // the viewer left there, as it was
+            viewer != null && viewerSection() != i -> { // the viewer stays in its section, for coming back
+                park()
+                select(i)
+            }
+            else -> {
+                closeViewer(refresh = false) // its own section, at home
+                select(i)
+            }
+        }
     }
 
     /** The browser's options, under ⋮ (at the right end): settings for the current tab's site, and Chrome. */
@@ -1891,10 +1975,10 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         private const val TAG = "Screen"
         var current: Screen? = null // for AppWeb and LinkActivity
             private set
-        private val NAMES = arrayOf("Files", "Artifacts", "Browser", "Desktop", "Devbox", "Terminal", "Clipboard", "Schedules")
+        private val NAMES = arrayOf("Files", "Artifacts", "Browser", "Desktop", "Status", "Terminal", "Clipboard", "Schedules", "Chats")
         private val ICONS = intArrayOf(R.drawable.ccm_tab_files, R.drawable.ccm_tab_artifacts, R.drawable.ccm_tab_browser,
             R.drawable.ccm_tab_desktop, R.drawable.ccm_tab_devbox, R.drawable.ccm_tab_terminal, R.drawable.ccm_tab_clipboard,
-            R.drawable.ccm_tab_schedules)
+            R.drawable.ccm_tab_schedules, R.drawable.ccm_tab_chats)
         private const val FILES = 0
         private const val ARTIFACTS = 1
         private const val BROWSER = 2
@@ -1903,6 +1987,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         private const val TERMINAL = 5
         private const val CLIPBOARD = 6
         private const val SCHEDULES = 7
+        private const val CHATS = 8
         private const val BAR_DP = 48
         private const val FIELD_DP = 36 // the address (and find) field in the bar: 6dp of bar above and below it
         private const val TITLE_PAD = 6

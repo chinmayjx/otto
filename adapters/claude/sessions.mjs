@@ -206,6 +206,33 @@ export async function send(id, text) {
   return { how: 'resumed', detail: `continued in the background in ${cwd} (claude --bg --resume)${said ? `: ${said.split('\n').pop()}` : ''}` };
 }
 
+/**
+ * A new session in the background, in cwd: `claude --bg` with the text as its first prompt. Never Remote Control:
+ * it stays on this machine. `--session-id` isn't taken with `--bg` (it gets an id of its own), so the id is read
+ * from what `claude --bg` prints ("backgrounded · <short id>") and looked up in `claude agents --json`.
+ * Returns { id, name, cwd, how: 'started', detail }.
+ */
+export async function start({ text, cwd, name, model, permissionMode = 'auto' }) {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k === 'CLAUDECODE' || k.startsWith('CLAUDE_CODE_')) delete env[k];
+  const args = ['--bg', '--permission-mode', permissionMode, '-n', name, ...(model ? ['--model', model] : []), text];
+  const out = await new Promise((resolve, reject) => {
+    execFile(CLAUDE, args, { cwd, env, timeout: 60_000 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`claude --bg failed: ${String(stderr).trim() || String(stdout).trim() || err.message}`));
+      else resolve(String(stdout));
+    });
+  });
+  const short = out.match(/backgrounded\s*·\s*([0-9a-f]{8})/)?.[1];
+  if (!short) throw new Error(`claude --bg said nothing about the new session: ${out.trim().slice(0, 200)}`);
+  const agents = await new Promise(resolve => {
+    execFile(CLAUDE, ['agents', '--json'], { cwd, env, timeout: 20_000 }, (err, stdout) => {
+      try { resolve(err ? [] : JSON.parse(String(stdout))); } catch { resolve([]); }
+    });
+  });
+  const found = agents.find(a => a.id === short || String(a.sessionId ?? '').startsWith(short));
+  return { id: found?.sessionId ?? short, name, cwd, how: 'started', detail: `started in the background in ${cwd} (claude --bg, ${short})` };
+}
+
 /** One user message through a running session's peer inbox: the auth line, the message line, then end. */
 function inbox(r, text) {
   const sock = r.messagingSocketPath;

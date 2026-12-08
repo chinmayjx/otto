@@ -18,6 +18,22 @@
 //                  ping                                  every 30 s, so the app notices a dead path
 //                  ... and the browser's lines (browser.ts)
 //
+// Devices (the user's other machines, box/device) dial the same ports, with their own first line and lines:
+//   device to relay: device <name> <token> 1            first line: a registered device and its token (devices.ts)
+//                    register <name> 1                   first line instead: register (or re-register) this machine;
+//                                                        answered "token <token>", then closed. Anyone who reaches
+//                                                        the tunnel (it listens on the tailnet only) may register.
+//                    info <json>                         what the device is: host, agents, version, ...
+//                    ping                                every 30 s
+//                    dial <req> box                      a pipe of its own to the box API, as the app's
+//   relay to device: ok | no <reason>                    accepted, or refused and closed
+//                    open <pipe> sessions                open a pipe to the device's chats API (HTTP/1.1)
+//                    dialed <req> <pipe> | dialed <req> -
+//                    bye <reason>                        the link is dropped (replaced, removed), then closed
+//                    ping                                every 30 s
+// A device that says nothing for 90 s (OTTO_DEVICE_SILENCE_MS) is dropped: a stopped EC2 or a sleeping laptop
+// leaves a half-open connection that TCP takes many minutes to notice.
+//
 // Pipe (TCP, the pipe port): the app connects, sends "<pipe>\n", and from then on the connection is the service's
 // stream. A pipe id is 24 random hex digits, asked for moments before and good once, so it needs no token. The
 // same goes for a pipe the app dials for itself: it asks on the (authenticated) control connection, and the pipe
@@ -27,8 +43,9 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
 const PING_MS = 30_000;
+const SILENCE_MS = Number(process.env.OTTO_DEVICE_SILENCE_MS) || 90_000;
 
-export type Service = 'devtools' | 'device';
+export type Service = 'devtools' | 'device' | 'sessions' | 'bots';
 
 /** What the relay serves the app on a pipe the app dials. */
 export const DIALS = new Set(['box']);
@@ -36,6 +53,7 @@ export const DIALS = new Set(['box']);
 export interface Tab { tab: string; group: string | null }
 
 export interface Phone {
+  kind?: 'phone';
   sock: net.Socket;
   app: string;
   /** What the app speaks: 2 for this tunnel, 1 for an older app's browser link. */
@@ -48,22 +66,63 @@ export interface Phone {
   since: number;
 }
 
-interface Waiting { resolve: (s: net.Socket) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; phone: Phone }
+/** One of the user's machines, linked to the relay (box/device). */
+export interface DevicePeer {
+  kind: 'device';
+  name: string;
+  sock: net.Socket;
+  version: number;
+  info: Record<string, any>;
+  since: number;
+  lastSeen: number;
+  address: string;
+}
+
+export type Peer = Phone | DevicePeer;
+
+/** What the tunnel asks of the device registry (devices.ts). */
+export interface DeviceCheck {
+  verify(name: string, token: string): 'ok' | 'unknown device' | 'wrong token';
+  register(name: string, address: string): string;
+}
+
+interface Waiting { resolve: (s: net.Socket) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; peer: Peer }
 
 /**
  * Events: "phone" (p) once a phone has said hello, "line" (p, words, line) for each control line after that,
- * "gone" (p) when its control connection closes, "dial" (p, service, socket) for a pipe the app dialled.
+ * "gone" (p) when its control connection closes, "dial" (peer, service, socket) for a pipe the app or a device
+ * dialled; "device" (d) once a device is accepted, "device-info" (d) when it says what it is, "device-gone" (d).
  */
 export class Tunnel extends EventEmitter {
   readonly phones = new Set<Phone>();
+  readonly devices = new Map<string, DevicePeer>();
   private pipes = new Map<string, Waiting>();
 
-  constructor(private token: string, private log = console.log) { super(); }
+  constructor(private token: string, private log = console.log, private check: DeviceCheck | null = null) { super(); }
 
   listen(host: string, controlPort: number, pipePort: number) {
     net.createServer(s => this.accept(s)).listen(controlPort, host, () => this.log(`tunnel on ${host}:${controlPort} (pipes ${pipePort})`));
     net.createServer(s => this.acceptPipe(s)).listen(pipePort, host);
-    setInterval(() => { for (const p of this.phones) this.send(p, 'ping'); }, PING_MS).unref();
+    setInterval(() => {
+      for (const p of this.phones) this.send(p, 'ping');
+      for (const d of this.devices.values()) this.send(d, 'ping');
+    }, PING_MS).unref();
+    setInterval(() => {
+      const now = Date.now();
+      for (const d of this.devices.values()) if (now - d.lastSeen > SILENCE_MS) {
+        this.log(`tunnel: device ${d.name} silent for ${Math.round((now - d.lastSeen) / 1000)} s: dropped`);
+        d.sock.destroy();
+      }
+    }, Math.min(15_000, SILENCE_MS / 3)).unref();
+  }
+
+  /** Drops a device's link, telling it why. */
+  drop(name: string, reason: string) {
+    const d = this.devices.get(name);
+    if (!d) return;
+    this.send(d, `bye ${reason}`);
+    d.sock.end();
+    setTimeout(() => d.sock.destroy(), 1000).unref();
   }
 
   /** The phone used last, if any is connected (and, given a test, the last used of those that pass it). */
@@ -73,19 +132,20 @@ export class Tunnel extends EventEmitter {
     return best;
   }
 
-  send(p: Phone, line: string) {
+  send(p: Peer, line: string) {
     if (!p.sock.destroyed) p.sock.write(line + '\n');
   }
 
-  /** A new pipe to one of the phone's services. */
-  openPipe(p: Phone, service: Service, timeoutMs = 10_000): Promise<net.Socket> {
+  /** A new pipe to one of the phone's (or a device's) services. */
+  openPipe(p: Peer, service: Service, timeoutMs = 10_000): Promise<net.Socket> {
     const id = crypto.randomBytes(12).toString('hex');
     this.send(p, `open ${id} ${service}`);
+    const who = p.kind === 'device' ? `device ${p.name}` : 'the phone';
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.pipes.delete(id)) reject(new Error(`the phone did not open a ${service} pipe`));
+        if (this.pipes.delete(id)) reject(new Error(`${who} did not open a ${service} pipe`));
       }, timeoutMs);
-      this.pipes.set(id, { resolve, reject, timer, phone: p });
+      this.pipes.set(id, { resolve, reject, timer, peer: p });
     });
   }
 
@@ -105,6 +165,12 @@ export class Tunnel extends EventEmitter {
         buf = buf.slice(nl + 1);
         if (!ok) {
           const [w, app, token, version] = line.split(' ');
+          if ((w === 'device' || w === 'register') && this.check) {
+            clearTimeout(hello);
+            sock.removeAllListeners('data');
+            sock.removeAllListeners('close');
+            return void this.acceptDevice(sock, line, buf);
+          }
           if (w !== 'hello' || !same(token, this.token)) {
             this.log(`tunnel: refused ${sock.remoteAddress}`);
             return void sock.destroy();
@@ -128,7 +194,7 @@ export class Tunnel extends EventEmitter {
       if (!this.phones.delete(p)) return;
       this.log(`tunnel: ${p.app} gone`);
       for (const [id, w] of this.pipes) {
-        if (w.phone !== p) continue;
+        if (w.peer !== p) continue;
         this.pipes.delete(id);
         clearTimeout(w.timer);
         w.reject(new Error('the phone disconnected'));
@@ -150,16 +216,85 @@ export class Tunnel extends EventEmitter {
         p.browser = w[1] === 'up';
         p.tabs.clear(); // "up" is followed by the live tabs
         break;
-      case 'dial': {
-        if (!w[1] || !DIALS.has(w[2])) return void this.send(p, `dialed ${w[1] ?? '-'} -`);
-        const id = crypto.randomBytes(12).toString('hex'), service = w[2];
-        const timer = setTimeout(() => this.pipes.delete(id), 10_000);
-        this.pipes.set(id, { resolve: s => this.emit('dial', p, service, s), reject: () => {}, timer, phone: p });
-        this.send(p, `dialed ${w[1]} ${id}`);
-        return;
-      }
+      case 'dial': return this.dial(p, w);
     }
     this.emit('line', p, w, line);
+  }
+
+  /** A pipe the app or a device asked for, to one of the relay's own services. */
+  private dial(p: Peer, w: string[]) {
+    if (!w[1] || !DIALS.has(w[2])) return void this.send(p, `dialed ${w[1] ?? '-'} -`);
+    const id = crypto.randomBytes(12).toString('hex'), service = w[2];
+    const timer = setTimeout(() => this.pipes.delete(id), 10_000);
+    this.pipes.set(id, { resolve: s => this.emit('dial', p, service, s), reject: () => {}, timer, peer: p });
+    this.send(p, `dialed ${w[1]} ${id}`);
+  }
+
+  /** A device's first line: its link (device …), or a registration (register …). */
+  private acceptDevice(sock: net.Socket, first: string, rest: string) {
+    const [w, name, token, version] = first.split(' ');
+    const address = sock.remoteAddress ?? '?';
+    const check = this.check!;
+    if (!name || !/^[\w.-]{1,64}$/.test(name)) return void sock.end('no bad name\n');
+    if (w === 'register') {
+      const t = check.register(name, address);
+      this.log(`tunnel: device ${name} registered from ${address}`);
+      this.drop(name, 'replaced');
+      return void sock.end(`token ${t}\n`);
+    }
+    const v = check.verify(name, token ?? '');
+    if (v !== 'ok') {
+      this.log(`tunnel: device ${name} refused (${v}) from ${address}`);
+      return void sock.end(`no ${v}\n`);
+    }
+    const d: DevicePeer = { kind: 'device', name, sock, version: Number(version) || 1, info: {}, since: Date.now(), lastSeen: Date.now(), address };
+    const old = this.devices.get(name);
+    if (old) {
+      this.send(old, 'bye replaced');
+      old.sock.destroy();
+    }
+    this.devices.set(name, d);
+    this.send(d, 'ok');
+    this.log(`tunnel: device ${name} linked from ${address}`);
+    this.emit('device', d);
+    let buf = rest;
+    const take = () => {
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line) this.deviceLine(d, line);
+      }
+    };
+    sock.on('data', c => {
+      d.lastSeen = Date.now();
+      buf += c;
+      if (buf.length > 1 << 20) return void sock.destroy();
+      take();
+    });
+    sock.on('close', () => {
+      if (this.devices.get(name) === d) this.devices.delete(name);
+      for (const [id, x] of this.pipes) {
+        if (x.peer !== d) continue;
+        this.pipes.delete(id);
+        clearTimeout(x.timer);
+        x.reject(new Error(`device ${name} disconnected`));
+      }
+      this.log(`tunnel: device ${name} gone`);
+      this.emit('device-gone', d);
+    });
+    take();
+  }
+
+  private deviceLine(d: DevicePeer, line: string) {
+    const w = line.split(' ');
+    switch (w[0]) {
+      case 'ping': return;
+      case 'info':
+        try { d.info = JSON.parse(line.slice(5)); } catch { return; }
+        return void this.emit('device-info', d);
+      case 'dial': return this.dial(d, w);
+    }
   }
 
   private acceptPipe(s: net.Socket) {

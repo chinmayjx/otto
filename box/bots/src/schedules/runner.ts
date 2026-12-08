@@ -23,6 +23,14 @@ export interface SchedulerDeps {
   now?: () => number;
   /** How often to look (ms). */
   every?: number;
+  /** The relay's API (http://127.0.0.1:<port>), for schedules aimed at a device. */
+  relay?: string;
+  /** Tells the user something (a schedule that couldn't run), on the channel the config says. */
+  tell?(text: string): Promise<void>;
+  /** Wakes a device that's down; what happened. Throws when it can't. */
+  wake?(device: string): Promise<string>;
+  /** How long to wait for a woken device to link (ms). */
+  wakeWaitMs?: number;
 }
 
 export interface ScheduleView extends Schedule {
@@ -98,6 +106,7 @@ export class Scheduler {
       store.record(skipped);
       return skipped;
     }
+    if (s.device) return this.dispatch(name, s, run);
     const launch = (this.d.agents ?? AGENTS)[s.agent ?? 'claude'];
     if (!launch) {
       const failed: Run = { ...run, status: 'failed', ended: run.started, result: `unknown agent "${s.agent}" (known: ${Object.keys(this.d.agents ?? AGENTS).join(', ')})` };
@@ -126,6 +135,54 @@ export class Scheduler {
       store.record(done);
       this.log(name, `run ${run.id} ${o.status} after ${Math.round((this.now() - started) / 1000)} s`);
       if (o.status !== 'ok') this.warn(name);
+    });
+    return run;
+  }
+
+  /**
+   * A schedule aimed at a device: a new chat there (or a message to one), through the relay. A device that's down is
+   * woken when it can be, and waited for; otherwise the run fails and the user is told. The run is "ok" once the
+   * device has the work: what the chat does after is its own (it reaches the user with otto send).
+   */
+  private dispatch(name: string, s: Schedule, run: Run): Run {
+    store.record(run);
+    let stopped = false;
+    this.going.set(name, { run, handle: { stop: () => { stopped = true; }, done: new Promise(() => {}) } as unknown as Running });
+    const device = s.device!;
+    const finish = (status: Run['status'], result: string, session?: string) => {
+      this.going.delete(name);
+      store.record({ ...run, ended: new Date(this.now()).toISOString(), status, result: result.slice(0, 2000), session });
+      this.log(name, `run ${run.id} ${status}: ${result.split('\n')[0].slice(0, 160)}`);
+    };
+    const api = async (method: string, p: string, body?: unknown) => {
+      const r = await fetch(`${this.d.relay ?? 'http://127.0.0.1:9334'}${p}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+      const text = await r.text();
+      if (!r.ok) throw new Error(text.trim() || `${p}: HTTP ${r.status}`);
+      try { return JSON.parse(text); } catch { return text; }
+    };
+    (async () => {
+      let d = await api('GET', `/devices/${encodeURIComponent(device)}`);
+      let woke = '';
+      if (d.state !== 'online') {
+        if (s.wake === false || !this.d.wake) throw new Error(`${device} is offline (last seen ${d.lastSeen ?? 'never'})`);
+        woke = await this.d.wake(device);
+        this.log(name, `${device} was down: ${woke}; waiting for it to link`);
+        const until = this.now() + (this.d.wakeWaitMs ?? 5 * 60_000);
+        while (d.state !== 'online' && this.now() < until && !stopped) {
+          await new Promise(r => setTimeout(r, 10_000));
+          d = await api('GET', `/devices/${encodeURIComponent(device)}`);
+        }
+        if (d.state !== 'online') throw new Error(`${device} was down; ${woke}, but it didn't come online within ${Math.round((this.d.wakeWaitMs ?? 300_000) / 60_000)} min`);
+      }
+      const text = `${this.preamble(name, run.id, Date.parse(run.started))}\n\n${s.prompt}`;
+      const r = s.chat
+        ? await api('POST', `/devices/${encodeURIComponent(device)}/sessions/send`, { chat: s.chat, text })
+        : await api('POST', `/devices/${encodeURIComponent(device)}/sessions`, { text, cwd: s.cwd, name: s.chatName || `schedule ${name}`, model: s.model });
+      finish('ok', `${woke ? `woke ${device} (${woke}); ` : ''}${s.chat ? 'sent to' : 'started'} ${r.name ?? r.id} on ${device}: ${r.detail ?? ''}`, r.id);
+    })().catch(e => {
+      finish('failed', String(e.message ?? e));
+      const why = `Schedule "${name}" couldn't run on ${device}: ${e.message}`;
+      (this.d.tell ?? this.d.notify)(why).catch(err => this.log(name, `couldn't tell the user: ${err.message}`));
     });
     return run;
   }

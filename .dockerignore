@@ -1,0 +1,7 @@
+.git
+.github
+android
+site
+web
+**/node_modules
+**/dist

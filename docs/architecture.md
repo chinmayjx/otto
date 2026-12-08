@@ -238,7 +238,7 @@ Files, terminal, desktop and the artifacts browser, from `assets/ide`. Used by a
 
 Each adapter does three things, none of them in the conversation:
 
-1. **Setup**: put `otto` on the agent's PATH and allow it in the agent's permissions; register the eyes MCP server; install the shared instructions as `CLAUDE.md` / `AGENTS.md` from one source; set `OTTO_SESSION`; install hooks where the agent has them (Claude's Stop and Notification → `otto notify`); check the agent's own login (`claude login`, `codex login`). Otto never holds provider credentials.
+1. **Setup**: put `otto` on the agent's PATH and allow `otto send` in the agent's permissions (so a chat nobody watches can still reply; the rest of otto goes through the agent's own checks); register the eyes MCP server; install the shared instructions as `CLAUDE.md` / `AGENTS.md` from one source; set `OTTO_SESSION`; install hooks where the agent has them (Claude's Stop and Notification → `otto notify`); check the agent's own login (`claude login`, `codex login`). Otto never holds provider credentials.
 2. **Run headless**: `claude -p …`, `codex exec …`, for the scheduler later.
 3. **List sessions** (optional).
 

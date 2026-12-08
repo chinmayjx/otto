@@ -58,22 +58,27 @@ function fields(a: Args): Record<string, unknown> {
   if (a['prompt-file'] !== undefined) {
     try { f.prompt = fs.readFileSync(String(a['prompt-file']), 'utf8'); } catch (e: any) { throw new OttoError(`can't read ${a['prompt-file']}: ${e.message}`); }
   } else if (a.prompt !== undefined) f.prompt = String(a.prompt);
-  for (const k of ['at', 'every', 'cron', 'once', 'agent', 'cwd', 'model']) if (a[k] !== undefined) f[k] = String(a[k]);
-  if (f.cwd) f.cwd = path.resolve(String(f.cwd));
+  for (const k of ['at', 'every', 'cron', 'once', 'agent', 'cwd', 'model', 'device', 'chat']) if (a[k] !== undefined) f[k] = String(a[k]);
+  if (a['chat-name'] !== undefined) f.chatName = String(a['chat-name']);
+  if (a['no-wake']) f.wake = false;
+  // On a device, the folder is that machine's: passed as it is.
+  if (f.cwd && !f.device) f.cwd = path.resolve(String(f.cwd));
   if (a.timeout !== undefined) f.timeout = a.timeout === '' ? null : span(a.timeout) / 60_000;
   return f;
 }
 
 function line(config: Config, s: any): string {
   const last = s.running ? 'running now' : s.last ? `last ${s.last.status} ${time(config, s.last.started)}` : 'never run';
-  return `${s.name}  ${s.description}${s.paused ? '  (paused)' : s.next ? `  next ${time(config, s.next)}` : '  (done)'}  ${last}`;
+  return `${s.name}  ${s.description}${s.device ? `  on ${s.device}${s.chat ? ` → ${s.chat}` : ''}` : ''}${s.paused ? '  (paused)' : s.next ? `  next ${time(config, s.next)}` : '  (done)'}  ${last}`;
 }
 
 function detail(config: Config, s: any): string {
   return [
     `${s.name}: ${s.description} (${config.timezone})${s.paused ? ', paused' : ''}`,
     `next:    ${s.paused ? 'paused' : s.next ? time(config, s.next) : 'none (done)'}`,
-    `agent:   ${s.agent ?? 'claude'}${s.model ? ` (${s.model})` : ''}, in ${s.cwd || '~/code'}, up to ${s.timeout ?? 30} min`,
+    s.device
+      ? `on:      ${s.device}, ${s.chat ? `a message to ${s.chat}` : `a new chat "${s.chatName || `schedule ${s.name}`}" in ${s.cwd || 'its own folder'}`}${s.wake === false ? ' (not woken when down)' : ''}`
+      : `agent:   ${s.agent ?? 'claude'}${s.model ? ` (${s.model})` : ''}, in ${s.cwd || '~/code'}, up to ${s.timeout ?? 30} min`,
     `last:    ${s.running ? 'running now' : s.last ? `${s.last.status} ${time(config, s.last.started)} (run ${s.last.id})` : 'never run'}`,
     '', s.prompt.trimEnd(),
   ].join('\n');

@@ -4,7 +4,7 @@
   "type": "module",
   "description": "otto: the one command agents, people and scripts use for the phone, its browser, the desktop and artifacts",
   "bin": { "otto": "dist/main.js" },
-  "exports": { ".": "./dist/lib.js" },
+  "exports": { ".": "./dist/lib.js", "./sessions": "./dist/sessions.js" },
   "scripts": {
     "build": "tsc -p .",
     "test": "npm run build && node --test dist/test/*.test.js"

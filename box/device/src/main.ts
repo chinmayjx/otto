@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+// otto-device: this machine on the Otto hub. One link to the hub's relay (link.ts), this machine's chats served on the
+// pipes the relay opens (chats.ts), and, unless this is the hub itself, the otto CLI's way to the hub (proxy.ts).
+// Set up with `otto setup --hub <hub>`; runs as the otto-device service.
+import { execFileSync } from 'node:child_process';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chatsServer } from './chats.js';
+import { loadConfig } from './config.js';
+import { Link } from './link.js';
+import { proxy } from './proxy.js';
+
+const config = loadConfig();
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+function version(): string {
+  try { return execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return '?'; }
+}
+
+function has(cmd: string): boolean {
+  try { execFileSync('/bin/sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore', env: { ...process.env, PATH: `${os.homedir()}/.local/bin:${process.env.PATH}` } }); return true; } catch { return false; }
+}
+
+const info = () => ({
+  host: os.hostname(),
+  os: process.platform,
+  arch: process.arch,
+  version: process.env.OTTO_VERSION || version(),
+  agents: ['claude'].filter(has),
+  cwd: config.cwd.replace(os.homedir(), '~'),
+  hub: !config.localPort || !!config.botsPort, // the relay's machine, or the assistant's container
+  serves: [...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.botsPort ? ['bots'] : [])],
+});
+
+const link = new Link(config, info);
+const chats = chatsServer(config);
+link.on('pipe', (service: string, s: net.Socket) => {
+  if (service === 'sessions' && (config.chats || config.exec)) return void chats.emit('connection', s);
+  if (service === 'bots' && config.botsPort) {
+    // otto-bots here: the pipe's bytes both ways, HTTP and WebSockets alike.
+    const up = net.connect(config.botsPort, '127.0.0.1', () => { up.pipe(s); s.pipe(up); });
+    up.on('error', () => s.destroy());
+    s.on('error', () => up.destroy());
+    s.on('close', () => up.destroy());
+    up.on('close', () => s.destroy());
+    return;
+  }
+  s.destroy();
+});
+link.start();
+if (config.localPort) proxy(config, link);
+
+const stop = () => { link.stop(); setTimeout(() => process.exit(0), 300); };
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);

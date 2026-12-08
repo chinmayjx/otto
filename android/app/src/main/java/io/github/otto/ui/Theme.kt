@@ -110,6 +110,9 @@ interface ScreenOps {
     /** The screen out of the way (something opens under it: a share sheet, another app). */
     fun hide()
 
+    /** A link in whichever app the system picks for it. */
+    fun openUrl(url: String) {}
+
     /** Files: which of the top bar's buttons apply. */
     fun filesBar(up: Boolean, home: Boolean, hidden: Boolean) {}
 

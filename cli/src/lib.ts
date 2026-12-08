@@ -8,7 +8,8 @@ import { parse } from 'smol-toml';
 const home = os.homedir();
 
 export interface Config {
-  relay: string; // the relay's local API
+  relay: string; // the relay's local API (on a device: its link to the hub, otto-device)
+  device: string | null; // this machine's name on the hub, when it's a device ([device] local_port: not the hub)
   bots: string; // otto-bots' local API (the voice server's port): otto send, channel, schedule
   timezone: string; // the user's, for schedules' times ([schedules] timezone)
   display: string; // the box's desktop
@@ -16,7 +17,7 @@ export interface Config {
   shots: string; // where screenshots are saved
 }
 
-const configFile = () => process.env.OTTO_CONFIG || path.join(home, '.config/otto/config.toml');
+export const configFile = () => process.env.OTTO_CONFIG || path.join(home, '.config/otto/config.toml');
 
 function readToml(file: string): Record<string, any> {
   try { return parse(fs.readFileSync(file, 'utf8')) as Record<string, any>; } catch (e: any) {
@@ -27,9 +28,13 @@ function readToml(file: string): Record<string, any> {
 
 export function loadConfig(): Config {
   const t = readToml(configFile());
+  // A device (otto setup) reaches the hub through its link; otto-bots' routes too, which the hub passes on.
+  const link = t.device?.local_port;
   return {
-    relay: `http://127.0.0.1:${t.relay?.local_port ?? 9334}`,
-    bots: `http://127.0.0.1:${t.voice?.port ?? 9336}`,
+    relay: `http://127.0.0.1:${link ?? t.relay?.local_port ?? 9334}`,
+    device: link ? String(t.device.name ?? os.hostname()) : null,
+    // otto-bots on another machine ([voice] device, on the hub): through the relay, which passes its routes on.
+    bots: link ? `http://127.0.0.1:${link}` : t.voice?.device ? `http://127.0.0.1:${t.relay?.local_port ?? 9334}` : `http://127.0.0.1:${t.voice?.port ?? 9336}`,
     timezone: t.schedules?.timezone ?? 'Asia/Kolkata',
     display: t.desktop?.display ?? ':1',
     sessionCommand: process.env.OTTO_SESSION_COMMAND || t.session?.command || null,
@@ -140,7 +145,9 @@ export async function relay(config: Config, method: string, p: string, body?: un
       body: body === undefined ? undefined : Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body),
     });
   } catch {
-    throw new OttoError(`the Otto relay isn't running (expected at ${config.relay}); start it with: systemctl start otto-relay`);
+    throw new OttoError(config.device
+      ? `otto-device isn't running (expected at ${config.relay}); start it with: sudo systemctl start otto-device`
+      : `the Otto relay isn't running (expected at ${config.relay}); start it with: systemctl start otto-relay`);
   }
   if (!r.ok) throw new OttoError((await r.text()).trim() || `${p}: HTTP ${r.status}`);
   return r;

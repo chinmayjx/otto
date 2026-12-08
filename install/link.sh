@@ -5,8 +5,9 @@ set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-/usr/local/bin}
 sudo=; [ -w "$bin" ] || sudo=sudo
-chmod +x "$root/cli/dist/main.js" "$root/mcp/dist/main.js" "$root/box/relay/dist/main.js"
+chmod +x "$root/cli/dist/main.js" "$root/mcp/dist/main.js" "$root/box/relay/dist/main.js" "$root/box/device/dist/main.js"
 $sudo ln -sf "$root/cli/dist/main.js" "$bin/otto"
 $sudo ln -sf "$root/mcp/dist/main.js" "$bin/otto-eyes"
 $sudo ln -sf "$root/box/relay/dist/main.js" "$bin/otto-relay"
-echo "linked otto, otto-eyes and otto-relay into $bin"
+$sudo ln -sf "$root/box/device/dist/main.js" "$bin/otto-device"
+echo "linked otto, otto-eyes, otto-relay and otto-device into $bin"
