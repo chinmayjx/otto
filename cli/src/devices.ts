@@ -92,14 +92,20 @@ function withSection(text: string, section: string): string {
   return (out.join('\n').trimEnd() + '\n\n' + section).replace(/^\n+/, '');
 }
 
+/** This machine's name on the tailnet (what the other machines call it), when Tailscale can say. */
+function tailnetName(): string | null {
+  const r = spawnSync('tailscale', ['status', '--self', '--json'], { encoding: 'utf8', timeout: 5000 });
+  try { return JSON.parse(r.stdout).Self.DNSName.split('.')[0] || null; } catch { return null; }
+}
+
 export async function setup(config: Config, a: Args, out: Out) {
   const hub = a.hub;
   if (!hub) throw new OttoError('otto setup --hub <hub> [--name N] [--port 9401] [--pipe-port 9402] [--local-port 9334] [--no-service]');
-  const name = String(a.name ?? os.hostname()).toLowerCase();
+  const name = String(a.name ?? tailnetName() ?? os.hostname()).toLowerCase();
   if (!/^[\w.-]{1,64}$/.test(name)) throw new OttoError(`"${name}" can't be a device's name: letters, digits, . _ - only`);
   const port = Number(a.port ?? 9401), pipePort = Number(a['pipe-port'] ?? port + 1);
   // The hub itself is a device too (its chats), but its CLI talks to the relay directly: no local port.
-  const self = a['is-hub'] || [os.hostname(), 'localhost', '127.0.0.1'].includes(String(hub).split('.')[0]);
+  const self = a['is-hub'] || [os.hostname(), tailnetName(), 'localhost', '127.0.0.1'].includes(String(hub).split('.')[0]);
   const localPort = self ? null : Number(a['local-port'] ?? 9334);
 
   const file = configFile();

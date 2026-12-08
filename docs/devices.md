@@ -13,7 +13,7 @@ On the machine, on your tailnet, with Node 22 and a checkout of this repo built 
 node cli/dist/main.js setup --hub <hub's tailnet name>
 ```
 
-It registers with the hub's relay (the machine's name is its host name; `--name` to change it), writes `[device]` into
+It registers with the hub's relay (the machine's name is its tailnet name, else its host name; `--name` to change it), writes `[device]` into
 `~/.config/otto/config.toml` and its token beside it (0600), and installs and starts the `otto-device` service
 (`sudo` without a password; otherwise it prints the commands to run). Being on your tailnet is what lets a machine
 register: the relay's tunnel listens on the hub's tailnet address only. Run it again to register again: a new token,
