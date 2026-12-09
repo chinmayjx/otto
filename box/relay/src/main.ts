@@ -21,6 +21,7 @@ const device = new Device(tunnel);
 const clips = new Clips(config.clipsDir);
 
 tunnel.listen(config.tailnetHost, config.tunnelPort, config.pipePort);
+if (config.doorPort) tunnel.listenDoor(config.doorHost, config.doorPort);
 const bots = { port: config.voicePort, device: config.voiceDevice, devices };
 const { handle } = serve(config.localPort, browser, device, sessions, clips, devices, bots);
 serveBox(tunnel, clips, bots, devices, handle);

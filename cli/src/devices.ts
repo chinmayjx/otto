@@ -5,6 +5,7 @@
 // it's in at once; without one, the owner approves it on the phone (or with `otto devices approve` on the hub),
 // checking the six digits both show. Then it writes [device] into the config and runs otto-device as a service,
 // which keeps one link to the hub open. Run it again to join again (the hub forgets the old key; the old link drops).
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -88,7 +89,7 @@ export async function devices(config: Config, cmd: string | undefined, a: Args, 
  */
 function join(hub: string, port: number, name: string, pub: string, code: string | null, out: Out): Promise<void> {
   return new Promise((resolve, reject) => {
-    const s = net.connect(port, hub);
+    const s = /^(wss?|https?):\/\//.test(hub) ? doorSocket(hub) : net.connect(port, hub);
     let buf = '';
     const fail = (why: string) => { clearTimeout(timer); s.destroy(); reject(new OttoError(why)); };
     let timer = setTimeout(() => fail(`no answer from ${hub}:${port} (is the relay running there, and can this machine reach it?)`), 15_000);
@@ -114,6 +115,21 @@ function join(hub: string, port: number, name: string, pub: string, code: string
     s.on('error', e => fail(`can't reach ${hub}:${port}: ${e.message}`));
     s.on('close', () => fail(`${hub} closed the connection`)); // after "joined": nothing (it's settled)
   });
+}
+
+/** A WebSocket to the hub's door (/link), as much of a socket as join() uses. */
+function doorSocket(hub: string): net.Socket {
+  const url = hub.replace(/^http/, 'ws').replace(/\/+$/, '') + '/link';
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer';
+  const s = new EventEmitter() as any;
+  ws.onopen = () => s.emit('connect');
+  ws.onmessage = (m: MessageEvent) => s.emit('data', Buffer.from(typeof m.data === 'string' ? m.data : new Uint8Array(m.data as ArrayBuffer)));
+  ws.onerror = (e: any) => s.emit('error', new Error(e?.message ?? 'the door refused the connection'));
+  ws.onclose = () => s.emit('close');
+  s.write = (t: string) => { ws.send(Buffer.from(t)); return true; };
+  s.destroy = () => { ws.close(); return s; };
+  return s as net.Socket;
 }
 
 /** The config file with its [device] section replaced by `section`. */

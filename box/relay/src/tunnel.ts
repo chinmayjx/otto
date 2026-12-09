@@ -52,6 +52,7 @@
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { listenDoor } from './door.js';
 
 const PING_MS = 30_000;
 const SILENCE_MS = Number(process.env.OTTO_DEVICE_SILENCE_MS) || 90_000;
@@ -136,6 +137,11 @@ export class Tunnel extends EventEmitter {
   private pipes = new Map<string, Waiting>();
 
   constructor(private token: string, private log = console.log, private check: DeviceCheck | null = null) { super(); }
+
+  /** The tunnel over WebSockets (door.ts), beside or instead of its TCP ports. */
+  listenDoor(host: string, port: number) {
+    listenDoor(host, port, s => this.accept(s), s => this.acceptPipe(s), this.log);
+  }
 
   listen(host: string, controlPort: number, pipePort: number) {
     net.createServer(s => this.accept(s)).listen(controlPort, host, () => this.log(`tunnel on ${host}:${controlPort} (pipes ${pipePort})`));

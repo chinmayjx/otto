@@ -19,6 +19,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { deviceKey, publicB64, signLink } from '@otto/cli/key';
 import type { DeviceConfig } from './config.js';
+import { dialDoor, isDoor } from './door.js';
 
 const PING_MS = Number(process.env.OTTO_DEVICE_PING_MS) || 30_000;
 const SILENCE_MS = Number(process.env.OTTO_DEVICE_SILENCE_MS) || 90_000;
@@ -89,7 +90,7 @@ export class Link extends EventEmitter {
     const { relay, port, name, token, keyFile, tokenFile } = this.config;
     const key = deviceKey(keyFile);
     this.set('linking', `dialling ${relay}:${port}`);
-    const sock = net.connect(port, relay);
+    const sock = isDoor(relay) ? dialDoor(relay, '/link') : net.connect(port, relay);
     this.sock = sock;
     sock.setNoDelay(true);
     sock.setKeepAlive(true, 10_000);
@@ -116,7 +117,7 @@ export class Link extends EventEmitter {
             }
             this.tries = 0;
             this.set('linked', `linked to ${relay} as ${name}`);
-            this.log(`link: linked to ${relay}:${port} as ${name}`);
+            this.log(`link: linked to ${isDoor(relay) ? relay : `${relay}:${port}`} as ${name}`);
             this.sendInfo();
             break;
           case 'no':
@@ -156,7 +157,9 @@ export class Link extends EventEmitter {
 
   private connectPipe(id: string): Promise<net.Socket> {
     return new Promise((resolve, reject) => {
-      const s = net.connect(this.config.pipePort, this.config.relay, () => {
+      const { relay, pipePort } = this.config;
+      const s = isDoor(relay) ? dialDoor(relay, '/pipe') : net.connect(pipePort, relay);
+      s.once('connect', () => {
         s.write(id + '\n');
         resolve(s);
       });
