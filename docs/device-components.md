@@ -23,8 +23,8 @@ its link (a pipe it dials; nothing listens on a device).
 | desktop | a WebSocket at `desktop` carrying VNC (what noVNC speaks), bridged by the device to its VNC server (`box/device/src/desktop.ts`) | where the VNC server comes from is the platform's: a desktop provider (below) |
 | status | HTTP: `status`, one JSON shape (uptime, load, CPU and its last 30 minutes, memory, disks, memory by program, temperatures, battery) | `box/device/src/status.ts`: CPU from `os.cpus()` everywhere; `/proc` and `/sys` on Linux, `vm_stat`, `sysctl`, `pmset` on macOS |
 
-A device says which it offers in its info (`serves`: `sessions`, `exec`, `files`, `terminal`, `desktop`, `status`), and
-the app shows exactly those.
+A device says which it offers in its info (`serves`: `sessions`, `exec`, `files`, `terminal`, `desktop`, `status`,
+and `rtc` when it can stream its desktop over WebRTC, below), and the app shows exactly those.
 
 ## Where the app reaches them
 
@@ -44,8 +44,30 @@ is what authenticates it, so none of this is on a web address anyone else can re
   gets (`ottoPipe`, web/ui.js `deviceSocket`), the app opens the WebSocket on a pipe and passes the messages both ways
   (binary ones as array buffers). The page sees a WebSocket all the same; noVNC and xterm don't know the difference.
 - The app knows a hub serves them this way from `GET /devices` (`pipes: true`).
+- The desktop goes direct when it can (next section).
 - Older apps used a tailnet-only web address (`[relay] web_port`, `web_url`, `GET /devices` says `web`). The relay
   still serves it until they've updated; then it goes.
+
+## The desktop over WebRTC
+
+The hub is far from most people (a desktop stream through it pays two trips to wherever it runs), so the desktop
+tries a direct path between the phone and the machine first and goes through the hub only when there's none:
+
+- The page makes a WebRTC offer with one data channel and sends it through the hub: `POST /devices/<name>/rtc`
+  (`{sdp, what: "desktop"}`; in the app over its pipe, `PageSockets.kt`'s `post`). The device answers with its
+  candidates already gathered, no trickle (`box/device/src/rtc.ts`, node-datachannel). STUN only (Cloudflare's and
+  Google's), no TURN: no relay of Otto's own.
+- If the channel opens within 5 s, noVNC runs over it (the device bridges it like the WebSocket; DTLS encrypts it end
+  to end). If not, the page opens the WebSocket through the hub, as before.
+- node-datachannel is an optional dependency: a device without it (no prebuilt binary for its platform) doesn't list
+  `rtc` and its desktop goes through the hub.
+- The page's info button (bottom row) shows the path (on this network, over the internet, through the hub), the round
+  trip and frames per second. Through the hub it turns amber, says why and what to try, and can try again.
+
+Why it can fail: both sides behind NATs that map each destination to a new port (symmetric, as on many mobile
+networks), a firewall that drops UDP, or a VPN that carries all the machine's traffic. On a Mac, macOS's Local
+Network privacy blocks the device from the machine's own network until "node" is allowed in System Settings,
+Privacy & Security, Local Network: without it a phone on the same Wi-Fi gets no direct path.
 
 ## Platforms
 

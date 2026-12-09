@@ -74,7 +74,7 @@ export async function desktop({ device = '', box = '' } = {}) {
   // its direction is read once the finger has gone LOCK px, steadier than at SLOP.
   const SNAP = 25, LOCK = 16;
   // A second tap this soon (ms) and this near (px on the phone) clicks exactly where the first did, so the desktop
-  // takes the two as a double-click: a finger never lands on the same pixel twice, and macOS wants nearly that.
+  // takes them as a double-click (or a triple): a finger never lands on the same pixel twice, and macOS wants nearly that.
   const TWICE_MS = 450, TWICE_PX = 28;
   let prevTap = null;
 
@@ -468,7 +468,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     else if (g.mode === 'pending') {
       const near = prevTap && e.timeStamp - prevTap.t < TWICE_MS && Math.hypot(g.x0 - prevTap.cx, g.y0 - prevTap.cy) < TWICE_PX;
       const p = near ? prevTap.p : fb(g.x0, g.y0);
-      prevTap = near ? null : { t: e.timeStamp, cx: g.x0, cy: g.y0, p }; // a third tap starts afresh
+      prevTap = { t: e.timeStamp, cx: near ? prevTap.cx : g.x0, cy: near ? prevTap.cy : g.y0, p }; // and a third: a triple-click
       lastTapY = p[1]; follow = true; click(...p, BTN.left);
     }
     else if (g.mode === 'armed' && hovering) { const p = fb(g.x0, g.y0); lastTapY = p[1]; follow = true; click(...p, BTN.left); setHover(false); }
