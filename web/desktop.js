@@ -76,7 +76,7 @@ export async function desktop({ device = '', box = '' } = {}) {
   // A second tap this soon (ms) and this near (px on the phone) clicks exactly where the first did, so the desktop
   // takes the two as a double-click: a finger never lands on the same pixel twice, and macOS wants nearly that.
   const TWICE_MS = 450, TWICE_PX = 28;
-  let lastTap = null;
+  let prevTap = null;
 
   let rfb, canvas, fbW = 0, fbH = 0, scale = 1, ox = +(localStorage.getItem('desktop.ox') || 0), oy = 0;
   let x0 = 0, y0 = 0, fitH = 0, lastTapY = 0; // the view's height without the keyboard (the zoom); where the last tap was (desktop px)
@@ -466,9 +466,9 @@ export async function desktop({ device = '', box = '' } = {}) {
     const [x, y] = fb(g.x, g.y);
     if (g.mode === 'pending' && hovering) { send(...fb(g.x0, g.y0), 0); ring(g.x0, g.y0); }
     else if (g.mode === 'pending') {
-      const near = lastTap && e.timeStamp - lastTap.t < TWICE_MS && Math.hypot(g.x0 - lastTap.cx, g.y0 - lastTap.cy) < TWICE_PX;
-      const p = near ? lastTap.p : fb(g.x0, g.y0);
-      lastTap = near ? null : { t: e.timeStamp, cx: g.x0, cy: g.y0, p }; // a third tap starts afresh
+      const near = prevTap && e.timeStamp - prevTap.t < TWICE_MS && Math.hypot(g.x0 - prevTap.cx, g.y0 - prevTap.cy) < TWICE_PX;
+      const p = near ? prevTap.p : fb(g.x0, g.y0);
+      prevTap = near ? null : { t: e.timeStamp, cx: g.x0, cy: g.y0, p }; // a third tap starts afresh
       lastTapY = p[1]; follow = true; click(...p, BTN.left);
     }
     else if (g.mode === 'armed' && hovering) { const p = fb(g.x0, g.y0); lastTapY = p[1]; follow = true; click(...p, BTN.left); setHover(false); }
