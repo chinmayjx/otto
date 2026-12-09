@@ -24,7 +24,9 @@
 //                                                        <nonce>": the device signs "otto-link <name> <nonce>" with
 //                                                        its private key and sends "sig <base64>"; then ok | no.
 //                    device <name> <token> 2 <key>       a device from before keys (a token, no key kept yet): the
-//                                                        token is checked, and the key kept in its place, once
+//                                                        token is checked, and the key kept in its place, once.
+//                                                        After "ok", "keyed" says the hub keeps its key (either way
+//                                                        in): only then does the device delete its token.
 //                    device <name> <token> 1             an older device: its token, until its key is kept
 //                    join <name> <key> <code|-> 2        first line instead: this machine joins the hub (devices.ts).
 //                                                        With an invite code (otto devices invite): at once. Without:
@@ -308,11 +310,12 @@ export class Tunnel extends EventEmitter {
     if (!e) return refuse('unknown device');
     if (!e.key) {
       if (!token || !check.verifyToken(name, token)) return refuse('wrong token');
-      if (version >= 2 && publicKey(key)) {
+      const keyed = version >= 2 && !!publicKey(key);
+      if (keyed) {
         check.setKey(name, key);
         this.log(`tunnel: device ${name} gave its key: its token is forgotten`);
       }
-      return this.linked(sock, name, version, address, rest);
+      return this.linked(sock, name, version, address, rest, keyed);
     }
     // Its key: a fresh challenge, signed.
     const k = publicKey(e.key);
@@ -329,13 +332,14 @@ export class Tunnel extends EventEmitter {
       sock.off('data', onData);
       const [sw, sig] = buf.slice(0, nl).trim().split(' ');
       if (sw !== 'sig' || !signedLink(k, name, nonce, sig ?? '')) return refuse('bad signature');
-      this.linked(sock, name, version, address, buf.slice(nl + 1));
+      this.linked(sock, name, version, address, buf.slice(nl + 1), true);
     };
     sock.on('data', onData);
   }
 
   /** A device that proved who it is: its link, from now on. */
-  private linked(sock: net.Socket, name: string, version: number, address: string, rest: string) {
+  /** keyed: the device's key is what the hub keeps for it now (it says so after "ok", so the device can drop its token). */
+  private linked(sock: net.Socket, name: string, version: number, address: string, rest: string, keyed = false) {
     const d: DevicePeer = { kind: 'device', name, sock, version, info: {}, since: Date.now(), lastSeen: Date.now(), address };
     const old = this.devices.get(name);
     if (old) {
@@ -344,6 +348,7 @@ export class Tunnel extends EventEmitter {
     }
     this.devices.set(name, d);
     this.send(d, 'ok');
+    if (keyed) this.send(d, 'keyed');
     this.log(`tunnel: device ${name} linked from ${address}`);
     this.emit('device', d);
     let buf = rest;

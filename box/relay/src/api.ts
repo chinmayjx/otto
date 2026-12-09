@@ -45,7 +45,8 @@ export interface BotsAt { port: number; device: string | null; devices: Devices 
 
 export function serve(port: number, browser: Browser, device: Device, sessions: Sessions, clips: Clips, devices: Devices, bots: BotsAt, log = console.log) {
   const titles = new Map<string, string>(); // titles named before a session's first tab
-  const driver = new Driver(id => `http://127.0.0.1:${port}/s/${encodeURIComponent(id)}`, browser);
+  // Session names are path-safe as they are (SESSION): encoded, a device's "<device>:<id>" (%3A) wouldn't match.
+  const driver = new Driver(id => `http://127.0.0.1:${port}/s/${id}`, browser);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 30 });
 
   const handle: Handler = async (req, res, caller = { kind: 'local' }) => {
