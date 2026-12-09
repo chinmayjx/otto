@@ -1446,7 +1446,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
 
     /**
      * The section menu, under the title: a sheet (ui/DeviceSheet). The phone's and the hub's sections as pills on top;
-     * then the machines across, and what each has down. Pressed and dragged from the title (onPress), the finger's
+     * then a grid of the machines (down) and what each has (across). Pressed and dragged from the title (onPress), the finger's
      * cell lights up with its row and column, and letting go opens it. The machines are the last ones known, then the
      * box's: the sheet is made again if they changed while it's up.
      */
