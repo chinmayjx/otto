@@ -261,7 +261,7 @@ Setup is by hand at first and gets standardised later. Previews are made when an
 
 ## Security
 
-The full model is in the [README](../README.md#security-model): machines' Ed25519 keys and joining by approval or invite, the phone's token, owner-only local ports, what each side may do, and the known gaps. The gap left from this section's first version: the machines' files, terminal and desktop pages still reach the app over the tailnet with no login of their own (anyone on the tailnet is treated as you), until they move behind the door. The tunnel token is per install and never part of a public build.
+The full model is in the [README](../README.md#security-model): machines' Ed25519 keys and joining by approval or invite, the phone's token, owner-only local ports, what each side may do, and the known gaps. The machines' files, terminal and desktop now reach the app on its own pipes ([device components](device-components.md#where-the-app-reaches-them)); the artifact hub's private pages and the panel are still on the tailnet. The tunnel token is per install and never part of a public build.
 
 ## The Claude frontend repo
 

@@ -245,9 +245,8 @@ behind an HTTPS edge.
 
 A security model is only as good as its list of gaps, so here they are:
 
-- **The machines' files, terminal and desktop pages** still reach the app over the tailnet, with no login of their
-  own, so anyone on your tailnet counts as you there. Next: serve them through the door, authorized by the phone's
-  link.
+- **The artifact hub's private pages and the panel** still reach the app over the tailnet. The machines' files,
+  terminal and desktop no longer do: they ride the app's own pipes. Next: the same for these two.
 - **The phone's token is a bearer secret.** Anyone who copies it can pose as your phone. Next: a key in the Android
   Keystore, which can't be copied off the phone, signing a challenge the way the machines' keys do.
 - **The door does no rate limiting of its own**, beyond what the edge in front of it does.
