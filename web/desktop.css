@@ -12,8 +12,8 @@
 #keys button, #kb { flex:none; height:34px; min-width:44px; padding:0 10px; border:0; border-radius:8px; background:var(--track); color:var(--fg); font:inherit; }
 #keys button[aria-pressed="true"] { background:var(--accent); color:var(--on-accent); }
 #bar { display:flex; align-items:center; gap:10px; height:48px; padding:0 10px; background:var(--dbar); }
-#kb, #hover, #zoom, #info { min-width:40px; padding:0; display:flex; align-items:center; justify-content:center; }
-#hover, #zoom, #info { flex:none; height:34px; border:0; border-radius:8px; background:var(--track); color:var(--fg); }
+#kb, #hover, #zoom, #info, #dock { min-width:40px; padding:0; display:flex; align-items:center; justify-content:center; }
+#hover, #zoom, #info, #dock { flex:none; height:34px; border:0; border-radius:8px; background:var(--track); color:var(--fg); }
 #app.typing #kb, #app.hovering #hover, #app.whole #zoom { background:var(--accent); color:var(--on-accent); }
 /* The connection: amber with a dot when the desktop comes through the hub (no direct path). */
 #info { position:relative; }

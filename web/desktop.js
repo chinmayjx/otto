@@ -58,6 +58,7 @@ export async function desktop({ device = '', box = '' } = {}) {
       <button id="info" aria-label="Connection"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.01"/></svg></button>
       <div id="spacer" style="flex:1"></div>
       <button id="zoom" aria-label="Zoom out: show the whole desktop" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3 20.5 20.5M7.5 10.5h6"/><path class="plus" d="M10.5 7.5v6"/></svg></button>
+      <button id="dock" aria-label="Dock: the pointer to the middle of the bottom edge, where a hidden dock shows"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M7 16.5h10"/><path d="M12 8v4.5M10 10.5l2 2 2-2"/></svg></button>
       <button id="hover" aria-label="Hover: a tap only moves the pointer; long-press clicks" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5.5 3.5v15l4-3.8 2.7 5.8 2.6-1.2-2.7-5.7h5.4Z"/></svg></button>
       <button id="mode" aria-label="Switch between mobile and desktop"><svg class="phone" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M11 18.5h2"/></svg><svg class="monitor" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="12.5" rx="1.8"/><path d="M9 20.5h6M12 16.5v4"/></svg><span id="modelabel">Mobile</span></button>
     </div>
@@ -69,6 +70,13 @@ export async function desktop({ device = '', box = '' } = {}) {
   const view = $('view'), touch = $('touch'), ime = $('ime');
   const BTN = { left: 1, right: 4, wheelUp: 8, wheelDown: 16, wheelLeft: 32, wheelRight: 64 };
   const LONG_PRESS = 450, SLOP = 8, STEP = 28; // ms; px before a touch is a drag; px of finger per wheel notch
+  // A scroll that starts within SNAP degrees of straight up/down (or across) stays on that axis, as a page scrolls;
+  // its direction is read once the finger has gone LOCK px, steadier than at SLOP.
+  const SNAP = 25, LOCK = 16;
+  // A second tap this soon (ms) and this near (px on the phone) clicks exactly where the first did, so the desktop
+  // takes them as a double-click (or a triple): a finger never lands on the same pixel twice, and macOS wants nearly that.
+  const TWICE_MS = 450, TWICE_PX = 28;
+  let prevTap = null;
 
   let rfb, canvas, fbW = 0, fbH = 0, scale = 1, ox = +(localStorage.getItem('desktop.ox') || 0), oy = 0;
   let x0 = 0, y0 = 0, fitH = 0, lastTapY = 0; // the view's height without the keyboard (the zoom); where the last tap was (desktop px)
@@ -402,6 +410,22 @@ export async function desktop({ device = '', box = '' } = {}) {
 
   const trail = new Trail($('trail'), view);
 
+  // Dock: a dock or panel that hides until the pointer reaches the bottom edge (macOS, a hidden taskbar). The pointer
+  // glides down onto the edge's middle (macOS wants movement into the edge, not a jump), and the view pans there.
+  $('dock').addEventListener('click', () => {
+    if (!fbW) return;
+    const x = Math.round(fbW / 2), vw = view.clientWidth, vh = view.clientHeight;
+    const maxOx = Math.max(0, fbW * scale - vw);
+    if (maxOx && (x * scale < ox + 40 || x * scale > ox + vw - 40)) { ox = x * scale - vw / 2; localStorage.setItem('desktop.ox', String(Math.round(ox))); }
+    oy = Math.max(0, fbH * scale - vh); follow = false;
+    layout();
+    const r = view.getBoundingClientRect();
+    ring(r.left + x0 + x * scale, r.top + y0 + (fbH - 1) * scale);
+    const from = fbH - 80, steps = 8;
+    for (let i = 0; i <= steps; i++) setTimeout(() => send(x, Math.round(from + (fbH - 1 - from) * i / steps), 0), i * 25);
+    setTimeout(() => send(x, fbH - 1, 0), 400); // once more at rest, for docks that wait for the pointer to stop
+  });
+
   // Gestures.
   let g = null, fling = 0;
   touch.addEventListener('pointerdown', e => {
@@ -424,7 +448,13 @@ export async function desktop({ device = '', box = '' } = {}) {
     }
     if (g.mode === 'drag') send(...fb(e.clientX, e.clientY), BTN.left);
     if (g.mode === 'scroll') {
-      scrollBy(g, dx, dy, e.clientX, e.clientY);
+      if (g.lock === undefined) {
+        const tx = e.clientX - g.x0, ty = e.clientY - g.y0;
+        if (Math.hypot(tx, ty) < LOCK) return; // g.x/g.y stay put: this bit counts once the axis is known
+        const deg = Math.atan2(Math.abs(ty), Math.abs(tx)) * 180 / Math.PI;
+        g.lock = deg > 90 - SNAP ? 'y' : deg < SNAP ? 'x' : null;
+      }
+      scrollBy(g, g.lock === 'y' ? 0 : dx, g.lock === 'x' ? 0 : dy, e.clientX, e.clientY);
       g.samples.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
       if (g.samples.length > 6) g.samples.shift();
     }
@@ -435,7 +465,12 @@ export async function desktop({ device = '', box = '' } = {}) {
     clearTimeout(g.timer);
     const [x, y] = fb(g.x, g.y);
     if (g.mode === 'pending' && hovering) { send(...fb(g.x0, g.y0), 0); ring(g.x0, g.y0); }
-    else if (g.mode === 'pending') { const p = fb(g.x0, g.y0); lastTapY = p[1]; follow = true; click(...p, BTN.left); }
+    else if (g.mode === 'pending') {
+      const near = prevTap && e.timeStamp - prevTap.t < TWICE_MS && Math.hypot(g.x0 - prevTap.cx, g.y0 - prevTap.cy) < TWICE_PX;
+      const p = near ? prevTap.p : fb(g.x0, g.y0);
+      prevTap = { t: e.timeStamp, cx: near ? prevTap.cx : g.x0, cy: near ? prevTap.cy : g.y0, p }; // and a third: a triple-click
+      lastTapY = p[1]; follow = true; click(...p, BTN.left);
+    }
     else if (g.mode === 'armed' && hovering) { const p = fb(g.x0, g.y0); lastTapY = p[1]; follow = true; click(...p, BTN.left); setHover(false); }
     else if (g.mode === 'armed') click(...fb(g.x0, g.y0), BTN.right);
     else if (g.mode === 'drag') send(x, y, 0);
@@ -472,6 +507,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     if (!a || b.t - a.t < 10 || s.samples.length < 3) return;
     if (upAt - b.t > 80) return; // the finger had stopped before it lifted: no fling
     let vx = (b.x - a.x) / (b.t - a.t) * 16, vy = (b.y - a.y) / (b.t - a.t) * 16; // px per frame
+    if (s.lock === 'y') vx = 0; else if (s.lock === 'x') vy = 0;
     if (Math.hypot(vx, vy) < 6) return;
     const st = { ax: 0, ay: 0 }, at = [b.x, b.y];
     const step = () => {
