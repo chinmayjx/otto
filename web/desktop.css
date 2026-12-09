@@ -24,7 +24,7 @@
 #mini canvas { display:block; width:100%; border-radius:6px; background:#111; }
 #win { position:absolute; border:2px solid var(--accent); border-radius:3px; box-shadow:0 0 0 999px #0005; pointer-events:none; }
 /* The square's corners: round handles, as for resizing anything (it's resized from there, or its edges). */
-#win i { position:absolute; width:11px; height:11px; margin:-6.5px 0 0 -6.5px; border-radius:50%; background:var(--accent); border:2px solid var(--dbar); }
+#win i { position:absolute; width:12px; height:12px; margin:-7px 0 0 -7px; border-radius:50%; background:var(--accent); }
 #win .tl { left:0; top:0; }
 #win .tr { left:100%; top:0; }
 #win .bl { left:0; top:100%; }
