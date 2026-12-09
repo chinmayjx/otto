@@ -257,7 +257,7 @@
         <p class="lede">Three steps, on machines you already own.</p>
         <ol class="setup">
           <li><b>Pick a hub.</b><span>Any small machine that stays on. No VPN to set up.</span><code>git clone https://github.com/chinmayjx/otto</code></li>
-          <li><b>Add each machine.</b><span>One command links a laptop, a Mac or a cloud box to the hub.</span><code>otto setup --hub my-hub --name laptop</code></li>
+          <li><b>Add each machine.</b><span>One command on a laptop, a Mac or a cloud box. Your phone asks you to approve it: match six digits and tap.</span><code>otto setup --hub my-hub --name laptop</code></li>
           <li><b>Pair your phone.</b><span>Install the Otto app on Android and scan the code.</span><code>otto pair --qr</code></li>
         </ol>
         <p class="fine">Early access: parts of the setup are still by hand. The <a href="https://github.com/chinmayjx/otto#readme">README</a> has the details.</p>
@@ -268,6 +268,7 @@
         <details><summary>Is it free?</summary><p>Yes. Otto is open source under the MIT licence. You bring your own agent subscriptions.</p></details>
         <details><summary>Does my code leave my machines?</summary><p>No. Otto runs on your own machines. They and your phone connect to your own hub, and there is no Otto cloud in the middle.</p></details>
         <details><summary>Do I need a VPN?</summary><p>No. Each machine and your phone connect out to your hub, the way you’d add a device to an account. Nothing on your machines listens on the internet.</p></details>
+        <details><summary>What stops someone else joining my hub?</summary><p>Every machine makes its own key, and the private half never leaves it. A new machine gets in only when you approve it on your phone, after checking six digits against the ones it shows. The hub checks that key on every connection.</p></details>
         <details><summary>Which agents does it work with?</summary><p>Claude Code, Codex and Antigravity today. Anything that can run a command can use the <code>otto</code> CLI.</p></details>
         <details><summary>How is it different from an agent app like Rabbit’s OS3?</summary><p>Those are agents. Otto has no agent of its own: it’s the place you steer yours from, and it gives them your phone’s screen, browser and voice.</p></details>
         <details><summary>Does it work on iPhone?</summary><p>Not yet. Letting agents use the phone depends on Android’s accessibility access.</p></details>
