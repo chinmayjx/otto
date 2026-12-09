@@ -28,16 +28,24 @@ the app shows exactly those.
 
 ## Where the app reaches them
 
-The app's tunnel carries its own calls, but some things need a plain address on the tailnet: downloads (Android's
-download manager), video (the media player), "open with" (another app), and the web views of the terminal and the
-desktop with their WebSockets. So the hub has one tailnet-only HTTPS address for the device components:
+On the pipes the app dials on its link to the hub (`dial <req> box`), the same way as its clips and voice: the link
+is what authenticates it, so none of this is on a web address anyone else can reach.
 
-- The relay serves the `/devices/<name>/…` component routes, and nothing else, on `[relay] web_port` (loopback;
-  9335, the dev relay 9435), and `tailscale serve` gives it HTTPS on the tailnet. Its URL is `[relay] web_url`.
-  HTTP requests go to the device as they are, their answers streamed back; each WebSocket (terminal, desktop) rides a
-  pipe of its own to the device, its bytes passed through untouched. An offline machine gets a 503 at once.
-- The app learns it from the relay (`GET /devices` says `web`), so pairing doesn't change.
-- Like the hub's other web services today, it trusts the tailnet: only the user's machines and phone are on it.
+- The relay serves a machine's components on the box API, to the app only (a machine's own box pipes don't reach
+  them): `GET /devices/<name>/files/<list|info|raw>?path=…` and `/devices/<name>/status`, passed to the device as they
+  are and their answers streamed back (Range requests included, for video); and WebSockets on
+  `/devices/<name>/terminal|desktop`, each riding a pipe of its own to the device, its bytes passed through untouched.
+  An offline machine gets a 503 at once.
+- In the app, the hub's own address is `http://otto-relay`, which only the app's pipes' client reaches. Its general
+  HTTP client hands requests for it to that client, so the file list, pictures, downloads, video (ExoPlayer over
+  OkHttp) and "open with" all ride the pipes. An HTML file is fetched by the app and framed as `srcdoc`, sandboxed.
+- The terminal and desktop pages are the app's own (web/, in its assets). A page can't dial the app's pipes, so the
+  app carries their WebSockets (`PageSockets.kt`): the page asks through a message listener only the app's own origin
+  gets (`ottoPipe`, web/ui.js `deviceSocket`), the app opens the WebSocket on a pipe and passes the messages both ways
+  (binary ones as array buffers). The page sees a WebSocket all the same; noVNC and xterm don't know the difference.
+- The app knows a hub serves them this way from `GET /devices` (`pipes: true`).
+- Older apps used a tailnet-only web address (`[relay] web_port`, `web_url`, `GET /devices` says `web`). The relay
+  still serves it until they've updated; then it goes.
 
 ## Platforms
 

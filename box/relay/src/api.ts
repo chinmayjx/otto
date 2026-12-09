@@ -19,7 +19,9 @@
 // The box API, served to the app on the pipes it dials itself (tunnel.ts "dial ... box"), never on a port: the
 // clip routes, with POST /clips for uploads (clips.ts), and /voice/… and /schedules…, passed on as they are to
 // otto-bots' server (box/bots: channels/voice, and local.ts for the schedules) on 127.0.0.1, which answers 503 here
-// when it isn't running; its WebSockets (/voice/transcribe) too. The app also reads /devices… there.
+// when it isn't running; its WebSockets (/voice/transcribe) too. The app also reads /devices… there, and reaches its
+// machines' files and status (GET /devices/<name>/files/…, /status) and their terminals and desktops (WebSockets on
+// /devices/<name>/terminal|desktop): through its own pipes, so none of it is on a port anyone else reaches.
 //
 // A device (box/device) dials box pipes too, for the otto CLI on that machine: it gets the local API's routes (its
 // browser sessions named "<device>:<id>", so two machines' "default" don't share a tab group), the /devices…
@@ -145,6 +147,7 @@ export function serveBox(tunnel: Tunnel, clips: Clips, bots: BotsAt, devices: De
         return await local(req, res, caller);
       }
       if (req.url?.startsWith('/voice/') || /^\/schedules(\/|\?|$)/.test(req.url ?? '')) return voice(req, res, bots);
+      if (devices.serveComponent(req, res)) return; // a machine's files and status: the app's only
       if (await devices.serve(req, res, { kind: 'phone' })) return;
       if (await clips.serve(req, res, true)) return;
       res.writeHead(404, { 'content-type': 'text/plain' });
@@ -156,8 +159,11 @@ export function serveBox(tunnel: Tunnel, clips: Clips, bots: BotsAt, devices: De
     }
   });
   server.on('upgrade', (req, sock, head) => {
-    if (!req.url?.startsWith('/voice/')) return void sock.destroy();
-    voiceSocket(req, sock as net.Socket, head, bots);
+    if (req.url?.startsWith('/voice/')) return voiceSocket(req, sock as net.Socket, head, bots);
+    // A machine's terminal or desktop: the app's only, never another machine's.
+    const peer: Peer | undefined = (req.socket as any).ottoPeer;
+    if (peer?.kind !== 'device' && devices.upgradeComponent(req, sock as net.Socket, head)) return;
+    sock.destroy();
   });
   tunnel.on('dial', (p: Peer, service: string, s: net.Socket) => {
     if (service !== 'box') return void s.destroy();

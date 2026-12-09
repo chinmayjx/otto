@@ -271,7 +271,7 @@ export class Devices implements DeviceCheck {
       res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
     };
     const [, name, sessions, toChat] = m;
-    if (!name) return req.method === 'GET' ? (send(200, { devices: this.list(), web: this.webUrl }), true) : (send(405, 'GET only'), true);
+    if (!name) return req.method === 'GET' ? (send(200, { devices: this.list(), web: this.webUrl, pipes: true }), true) : (send(405, 'GET only'), true);
     if (!this.registry[name]) return send(404, `no device named "${name}" (otto devices)`), true;
     if (!sessions) {
       if (req.method === 'GET') return send(200, this.get(name)), true;
@@ -323,40 +323,63 @@ export class Devices implements DeviceCheck {
   }
 
   /**
-   * The web server for the app: the devices' components and nothing else. Requests go to the device as they are, and
-   * its answers come back streamed (a video, a big file), Range requests included.
+   * A machine's files and status, for the app: GET /devices/<name>/files/<list|info|raw>?path=… and /status. Requests
+   * go to the device as they are, and its answers come back streamed (a video, a big file), Range requests included.
+   * On the box API (the pipes the app dials on its link: what authenticates it), and on serveWeb for older apps.
+   */
+  serveComponent(req: http.IncomingMessage, res: http.ServerResponse): boolean {
+    const u = new URL(req.url ?? '/', 'http://x');
+    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status)$/);
+    if (!m) return false;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { 'content-type': 'text/plain' });
+      return res.end('GET only\n'), true;
+    }
+    this.proxy(m[1], req, res, m[2] + u.search);
+    return true;
+  }
+
+  /**
+   * A machine's terminal or desktop, for the app: the WebSocket upgrade for /devices/<name>/terminal|desktop, passed
+   * on as it came through a pipe of its own to the device, then the bytes both ways. False for any other path.
+   */
+  upgradeComponent(req: http.IncomingMessage, sock: net.Socket, head: Buffer): boolean {
+    const m = new URL(req.url ?? '/', 'http://x').pathname.match(/^\/devices\/([\w.-]{1,64})(\/terminal|\/desktop)$/);
+    if (!m) return false;
+    const fail = (code: number, text: string) =>
+      sock.end(`HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r\ncontent-type: text/plain\r\ncontent-length: ${Buffer.byteLength(text) + 1}\r\nconnection: close\r\n\r\n${text}\n`);
+    sock.on('error', () => {});
+    const d = this.tunnel?.devices.get(m[1]);
+    if (!d) return fail(this.registry[m[1]] ? 503 : 404, this.offline(m[1])), true;
+    this.tunnel!.openPipe(d, 'sessions').then(up => {
+      // The request as it came, with the device's own path; then the bytes both ways.
+      const lines = [`GET ${m[2]} HTTP/1.1`];
+      for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+      up.write(lines.join('\r\n') + '\r\n\r\n');
+      if (head.length) up.write(head);
+      up.setNoDelay(true);
+      sock.setNoDelay(true);
+      up.pipe(sock);
+      sock.pipe(up);
+      up.on('error', () => sock.destroy());
+      sock.on('close', () => up.destroy());
+      up.on('close', () => sock.destroy());
+    }, (e: Error) => fail(502, `${m[1]}: ${e.message}`));
+    return true;
+  }
+
+  /**
+   * The web server for older apps (before they reached the components on their own pipes): the devices' components
+   * and nothing else, on the hub's private network. To go once every app uses its pipes.
    */
   serveWeb(port: number, host = '127.0.0.1') {
     const server = http.createServer((req, res) => {
       // The app's pages (its own origin) read these too: why a terminal can't connect, a machine's status.
       res.setHeader('access-control-allow-origin', '*');
-      const u = new URL(req.url ?? '/', 'http://x');
-      const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status)$/);
-      if (!m || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { 'content-type': 'text/plain' }); return void res.end('not found\n'); }
-      this.proxy(m[1], req, res, m[2] + u.search);
+      if (!this.serveComponent(req, res)) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found\n'); }
     });
     server.on('upgrade', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) => {
-      const m = new URL(req.url ?? '/', 'http://x').pathname.match(/^\/devices\/([\w.-]{1,64})(\/terminal|\/desktop)$/);
-      const fail = (code: number, text: string) =>
-        sock.end(`HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r\ncontent-type: text/plain\r\ncontent-length: ${Buffer.byteLength(text) + 1}\r\nconnection: close\r\n\r\n${text}\n`);
-      sock.on('error', () => {});
-      if (!m) return fail(404, 'not found');
-      const d = this.tunnel?.devices.get(m[1]);
-      if (!d) return fail(this.registry[m[1]] ? 503 : 404, this.offline(m[1]));
-      this.tunnel!.openPipe(d, 'sessions').then(up => {
-        // The request as it came, with the device's own path; then the bytes both ways.
-        const lines = [`GET ${m[2]} HTTP/1.1`];
-        for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
-        up.write(lines.join('\r\n') + '\r\n\r\n');
-        if (head.length) up.write(head);
-        up.setNoDelay(true);
-        sock.setNoDelay(true);
-        up.pipe(sock);
-        sock.pipe(up);
-        up.on('error', () => sock.destroy());
-        sock.on('close', () => up.destroy());
-        up.on('close', () => sock.destroy());
-      }, (e: Error) => fail(502, `${m[1]}: ${e.message}`));
+      if (!this.upgradeComponent(req, sock, head)) sock.end('HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n');
     });
     // Taken (another relay on this machine): the rest of the relay goes on without it, and says so.
     // tailscale serve (root) passes the tailnet's requests on; no other user on this machine gets in. In a container

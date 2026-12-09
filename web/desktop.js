@@ -19,7 +19,7 @@
 // (box/device/src/desktop.ts), through the hub.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, deviceUrl, whyNot } from './ui.js';
+import { app, deviceSocket, whyNot } from './ui.js';
 
 const NOVNC = './vendor/novnc';
 
@@ -54,7 +54,6 @@ export async function desktop({ device = '', box = '' } = {}) {
 
   const $ = id => document.getElementById(id);
   const view = $('view'), touch = $('touch'), ime = $('ime');
-  const URL_WS = deviceUrl(device, 'desktop', true);
   const BTN = { left: 1, right: 4, wheelUp: 8, wheelDown: 16, wheelLeft: 32, wheelRight: 64 };
   const LONG_PRESS = 450, SLOP = 8, STEP = 28; // ms; px before a touch is a drag; px of finger per wheel notch
 
@@ -72,7 +71,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     $('target').replaceChildren(); // one canvas only: a leftover one would show unscaled over the live one
     $('status').textContent = 'Connecting…';
     $('status').hidden = false;
-    const r = rfb = new RFB($('target'), URL_WS, { shared: true });
+    const r = rfb = new RFB($('target'), deviceSocket(device, 'desktop'), { shared: true });
     r.scaleViewport = false;
     r.clipViewport = false;
     r.resizeSession = false;

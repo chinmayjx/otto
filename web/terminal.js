@@ -7,10 +7,10 @@
 // to the width; the keyboard shrinks the page and it refits again.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, deviceUrl, send as nativeSend, whyNot } from './ui.js';
+import { app, deviceSocket, send as nativeSend, whyNot } from './ui.js';
 
 export async function terminal({ device = '', box = '' } = {}) {
-  const WS_URL = deviceUrl(device, 'terminal', true), KEY_SEL = `terminal-window:${device}`;
+  const KEY_SEL = `terminal-window:${device}`;
   const [{ Terminal }, { FitAddon }] = await Promise.all([
     import('./vendor/xterm/xterm.js'), import('./vendor/xterm/addon-fit.js')]);
   const root = app;
@@ -134,7 +134,7 @@ export async function terminal({ device = '', box = '' } = {}) {
     if (ws && ws.readyState !== WebSocket.CLOSED) { ws.dropped = true; ws.close(); }
     status.textContent = 'Connecting…';
     status.hidden = false;
-    const socket = ws = new WebSocket(WS_URL);
+    const socket = ws = deviceSocket(device, 'terminal');
     socket.binaryType = 'arraybuffer';
     socket.addEventListener('open', () => {
       status.hidden = true; term.reset(); sendSize();

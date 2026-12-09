@@ -325,6 +325,74 @@ test("terminal and desktop: a WebSocket on the app's web server reaches the devi
   assert.equal(await refused(`ws://127.0.0.1:${ports.web}/devices/alpha/terminal`), 503);
 });
 
+/** A box API pipe for a peer whose link is sock (its lines collected in lines): dial, then connect with the id. */
+function boxPipe(sock: net.Socket, lines: string[], req: string): Promise<net.Socket> {
+  return new Promise((resolve, reject) => {
+    sock.write(`dial ${req} box\n`);
+    const check = setInterval(() => {
+      const l = lines.find(x => x.startsWith(`dialed ${req} `));
+      if (!l) return;
+      clearInterval(check);
+      const id = l.split(' ')[2];
+      if (id === '-') return reject(new Error('no pipe'));
+      const s = net.connect(ports.pipe, '127.0.0.1', () => { s.write(id + '\n'); resolve(s); });
+    }, 20);
+  });
+}
+
+test("the app reaches a machine's files, status, terminal and desktop on its own pipes; a machine doesn't", async () => {
+  const { WebSocketServer, WebSocket } = await import('ws');
+  const wss = new WebSocketServer({ noServer: true });
+  const d = new FakeDevice((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ url: req.url, range: req.headers.range ?? null }));
+  });
+  d.server.on('upgrade', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) =>
+    wss.handleUpgrade(req, sock, head, ws => ws.on('message', (m: Buffer) => ws.send(`${req.url} ${m}`))));
+  assert.equal(await d.link('alpha', alpha), 'ok');
+  const phone = net.connect(ports.tunnel, '127.0.0.1', () => phone.write('hello io.example phone-secret 2\n'));
+  const told: string[] = [];
+  phone.on('data', b => told.push(...String(b).trim().split('\n')));
+  await wait(200);
+  // HTTP on a pipe: what the app's OkHttp does with its socket factory.
+  const get = (pipe: net.Socket, p: string, headers: Record<string, string> = {}) => new Promise<{ status: number, body: string }>(resolve => {
+    const agent = new http.Agent({ keepAlive: false });
+    (agent as any).createConnection = (_o: unknown, cb: any) => { cb(null, pipe); };
+    const q = http.request({ agent, host: 'otto-relay', path: p, headers }, r => {
+      let body = '';
+      r.on('data', c => body += c);
+      r.on('end', () => resolve({ status: r.statusCode!, body }));
+    });
+    q.end();
+  });
+  assert.equal((await (await fetch(api + '/devices')).json()).pipes, true);
+  let r = await get(await boxPipe(phone, told, 'p1'), '/devices/alpha/files/raw?path=~/v.mp4', { range: 'bytes=2-5' });
+  assert.deepEqual(JSON.parse(r.body), { url: '/files/raw?path=~/v.mp4', range: 'bytes=2-5' });
+  r = await get(await boxPipe(phone, told, 'p2'), '/devices/alpha/status');
+  assert.deepEqual(JSON.parse(r.body), { url: '/status', range: null });
+  r = await get(await boxPipe(phone, told, 'p3'), '/devices/alpha/files/nope');
+  assert.equal(r.status, 404);
+  // A WebSocket on a pipe: what the app's OkHttp WebSocket does for a terminal or a desktop page.
+  const echo = async (peer: net.Socket, lines: string[], req: string, what: string) => {
+    const pipe = await boxPipe(peer, lines, req);
+    return new Promise<string>(resolve => {
+      const ws = new WebSocket(`ws://otto-relay/devices/alpha/${what}`, { createConnection: () => pipe } as any);
+      ws.on('open', () => ws.send('hi'));
+      ws.on('message', m => { resolve(String(m)); ws.close(); });
+      ws.on('error', () => resolve('error'));
+      ws.on('close', () => resolve('closed'));
+    });
+  };
+  assert.equal(await echo(phone, told, 'p4', 'terminal'), '/terminal hi');
+  assert.equal(await echo(phone, told, 'p5', 'desktop'), '/desktop hi');
+  // A machine's box pipes don't reach the components (its own included): those are the app's.
+  const p = await boxPipe(d.sock, d.lines, 'd1');
+  assert.notEqual((await get(p, '/devices/alpha/status')).status, 200);
+  assert.notEqual(await echo(d.sock, d.lines, 'd2', 'terminal'), '/terminal hi');
+  phone.destroy();
+  d.close();
+});
+
 test('a device that goes silent is dropped', async () => {
   const d = new FakeDevice((_q, r) => r.end());
   assert.equal(await d.link('alpha', alpha, true), 'ok');

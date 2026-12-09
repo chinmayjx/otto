@@ -34,6 +34,11 @@ object Net {
 
     fun client(ctx: Context): OkHttpClient = client ?: synchronized(this) {
         client ?: OkHttpClient.Builder()
+            // The hub's own address (a machine's files, on the app's pipes): through the pipes' client.
+            .addInterceptor { chain ->
+                val r = chain.request()
+                if (r.url.host == "otto-relay") io.github.otto.Clips.client().newCall(r).execute() else chain.proceed(r)
+            }
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build().also { client = it }

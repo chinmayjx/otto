@@ -208,9 +208,17 @@ object FilesApi {
     fun raw(ctx: Context, path: String) = url(ctx, "raw", path)
 }
 
-/** The hub's address for the devices' components (the relay tells it: GET /devices says web): <web>/devices/<name>/…. */
+/**
+ * The hub's address for the devices' components: <root>/devices/<name>/…. A hub that serves them on the app's own
+ * pipes (GET /devices says pipes) is reached there, http://otto-relay (Net and PageSockets carry those requests on
+ * the pipes); an older one at its private network's address (GET /devices says web).
+ */
 object DeviceWeb {
-    fun root(ctx: Context) = base(ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).getString("web", null) ?: "")
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE)
+    fun pipes(ctx: Context) = prefs(ctx).getBoolean("pipes", false)
+    fun root(ctx: Context) = if (pipes(ctx)) io.github.otto.Clips.BASE else base(prefs(ctx).getString("web", null) ?: "")
+    /** A URL only the app reaches (on its pipes): no other app, nor a web page, can open it. */
+    fun isPipe(url: String) = Uri.parse(url).host == "otto-relay"
     fun url(ctx: Context, device: String, what: String) = "${root(ctx)}/devices/${Uri.encode(device)}/$what"
     suspend fun status(ctx: Context, device: String) = JSONObject(Net.text(ctx, url(ctx, device, "status")))
 }
