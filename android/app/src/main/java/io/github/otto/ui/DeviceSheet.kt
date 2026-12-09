@@ -10,7 +10,6 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -22,9 +21,8 @@ import kotlin.math.roundToInt
  * The second screen's section menu as a sheet: the sections that are the phone's and the hub's as pills on top, then
  * the user's machines, each its name over a row of tiles like the pills, one per section a machine can have (Chats,
  * Terminal, Files, Desktop, Status), each section in the same column on every machine. Every tile names itself, so
- * nothing needs decoding; the one the screen is on is tinted. The finger's place fills its tile in the accent, and a tip
- * above the finger names it (the finger covers the tile's own name). Pills and tiles are the clickable views the
- * screen's press-drag-lift finds (Screen.menuItemAt); a tap works as well.
+ * nothing needs decoding; the one the screen is on is tinted. The finger's place fills its tile in the accent. Pills
+ * and tiles are the clickable views the screen's press-drag-lift finds (Screen.menuItemAt); a tap works as well.
  *
  * A finger moves through it one way only, whether it came from the title (press-drag-lift) or touched the open
  * sheet: what's under it lights up, and lifting it there picks it. Swiping doesn't scroll. More machines than fit
@@ -54,8 +52,6 @@ class DeviceSheet(
     private lateinit var scroll: ScrollView
     private lateinit var grid: View
     /** Above the finger, while it's on a cell: the machine and the section ("lenovo · Terminal"), or why not. */
-    private lateinit var tip: TextView
-    private lateinit var frame: FrameLayout
     private var hot: View? = null
     private var edgeDir = 0
     private val edgeTick = object : Runnable {
@@ -63,7 +59,7 @@ class DeviceSheet(
             if (edgeDir == 0) return
             scroll.scrollBy(0, edgeDir * dp(7))
             edgeScrolled = true
-            lastX?.let { x -> lastY?.let { y -> focus(itemAt(x, y)); tipAt(x, y) } }
+            lastX?.let { x -> lastY?.let { y -> focus(itemAt(x, y)) } }
             scroll.postOnAnimation(this)
         }
     }
@@ -196,18 +192,7 @@ class DeviceSheet(
         }
         scroll.setOnScrollChangeListener { _, _, y, _, _ -> prefs.edit().putInt("y", y).apply() }
         markCurrent()
-        // The tip floats over the sheet, above the finger (moved there in tipAt).
-        frame = FrameLayout(ctx)
-        frame.addView(root)
-        tip = text("", 13f, BrowserService.ON_ACCENT).apply {
-            typeface = Typeface.DEFAULT_BOLD
-            background = round(BrowserService.ACCENT, dp(9))
-            setPadding(dp(11), dp(6), dp(11), dp(6))
-            elevation = dp(6).toFloat()
-            visibility = View.GONE
-        }
-        frame.addView(tip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return frame
+        return root
     }
 
     /** The pill or cell under a point on the screen. */
@@ -245,7 +230,6 @@ class DeviceSheet(
     fun dragAt(x: Float, y: Float) {
         lastX = x
         lastY = y
-        tipAt(x, y)
         val dir = edgeAt(x, y)
         if (dir != edgeDir) {
             edgeDir = dir
@@ -255,28 +239,9 @@ class DeviceSheet(
         }
     }
 
-    /** The tip above the finger at x, y (on the screen), for the lit cell; gone over anything else. */
-    private fun tipAt(x: Float, y: Float) {
-        val at = hot?.let { cells[it] }
-        if (at == null) { tip.visibility = View.GONE; return }
-        val (i, j) = at
-        val d = devices[j]
-        val r = sections[i]
-        tip.text = "${d.name} · ${r.name}" // the finger covers the tile's own name
-        tip.visibility = View.VISIBLE
-        tip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        val loc = IntArray(2)
-        frame.getLocationOnScreen(loc)
-        val w = tip.measuredWidth
-        // Above the finger, clear of it (a thumb covers ~50 dp above its touch point), and inside the sheet.
-        tip.translationX = (x - loc[0] - w / 2f).coerceIn(0f, maxOf(0f, (frame.width - w).toFloat()))
-        tip.translationY = maxOf(0f, y - loc[1] - dp(TIP_ABOVE_DP) - tip.measuredHeight)
-    }
-
     /** The drag ended (or the sheet went). */
     fun release() {
         edgeDir = 0
-        tip.visibility = View.GONE
         scroll.removeCallbacks(edgeTick)
         focus(null)
     }
@@ -346,7 +311,6 @@ class DeviceSheet(
         /** About a machine's height (its name and tiles, and the rule): how far a tap on an edge scrolls. */
         private const val MACHINE_DP = 88
         private const val MAX_MACHINES = 6
-        private const val TIP_ABOVE_DP = 56
         private const val EDGE_DP = 32
         private const val EDGE_HOLD_MS = 250L
         private val CARD = Color.parseColor("#242428") // a step up from the sheet (FIELD, #17171a), so a tile reads as one
