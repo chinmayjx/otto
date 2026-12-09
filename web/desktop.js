@@ -70,6 +70,9 @@ export async function desktop({ device = '', box = '' } = {}) {
   const view = $('view'), touch = $('touch'), ime = $('ime');
   const BTN = { left: 1, right: 4, wheelUp: 8, wheelDown: 16, wheelLeft: 32, wheelRight: 64 };
   const LONG_PRESS = 450, SLOP = 8, STEP = 28; // ms; px before a touch is a drag; px of finger per wheel notch
+  // A scroll that starts within SNAP degrees of straight up/down (or across) stays on that axis, as a page scrolls;
+  // its direction is read once the finger has gone LOCK px, steadier than at SLOP.
+  const SNAP = 25, LOCK = 16;
 
   let rfb, canvas, fbW = 0, fbH = 0, scale = 1, ox = +(localStorage.getItem('desktop.ox') || 0), oy = 0;
   let x0 = 0, y0 = 0, fitH = 0, lastTapY = 0; // the view's height without the keyboard (the zoom); where the last tap was (desktop px)
@@ -441,7 +444,13 @@ export async function desktop({ device = '', box = '' } = {}) {
     }
     if (g.mode === 'drag') send(...fb(e.clientX, e.clientY), BTN.left);
     if (g.mode === 'scroll') {
-      scrollBy(g, dx, dy, e.clientX, e.clientY);
+      if (g.lock === undefined) {
+        const tx = e.clientX - g.x0, ty = e.clientY - g.y0;
+        if (Math.hypot(tx, ty) < LOCK) return; // g.x/g.y stay put: this bit counts once the axis is known
+        const deg = Math.atan2(Math.abs(ty), Math.abs(tx)) * 180 / Math.PI;
+        g.lock = deg > 90 - SNAP ? 'y' : deg < SNAP ? 'x' : null;
+      }
+      scrollBy(g, g.lock === 'y' ? 0 : dx, g.lock === 'x' ? 0 : dy, e.clientX, e.clientY);
       g.samples.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
       if (g.samples.length > 6) g.samples.shift();
     }
@@ -489,6 +498,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     if (!a || b.t - a.t < 10 || s.samples.length < 3) return;
     if (upAt - b.t > 80) return; // the finger had stopped before it lifted: no fling
     let vx = (b.x - a.x) / (b.t - a.t) * 16, vy = (b.y - a.y) / (b.t - a.t) * 16; // px per frame
+    if (s.lock === 'y') vx = 0; else if (s.lock === 'x') vy = 0;
     if (Math.hypot(vx, vy) < 6) return;
     const st = { ax: 0, ay: 0 }, at = [b.x, b.y];
     const step = () => {
