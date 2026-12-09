@@ -67,22 +67,22 @@ class DeviceSheet(
 
     private fun build(): View {
         val root = object : LinearLayout(ctx) {
-            // A finger inside the sheet (tap, then tap; or a drag within it) lights up what it's over, too. Until it
-            // turns into a sideways swipe: then the machines scroll, nothing is lit, and lifting picks nothing.
+            // A finger inside the sheet, once the one that opened it has lifted, works as in any list that scrolls:
+            // a tap picks what's under it (lit while pressed), a swipe scrolls. Moving never carries the light to
+            // another cell: only press-drag-lift from the title (dragAt) does that.
             private var downX = 0f
             private var downY = 0f
-            private var swiping = false
+            private var moved = false
             private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
 
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; swiping = false; focus(itemAt(e.rawX, e.rawY)) }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = Math.abs(e.rawX - downX)
-                        if (!swiping && dx > slop && dx > Math.abs(e.rawY - downY) && inside(scroll, downX, downY)) swiping = true
-                        focus(if (swiping) null else itemAt(e.rawX, e.rawY))
+                    MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; moved = false; focus(itemAt(e.rawX, e.rawY)) }
+                    MotionEvent.ACTION_MOVE -> if (!moved && Math.hypot((e.rawX - downX).toDouble(), (e.rawY - downY).toDouble()) > slop) {
+                        moved = true
+                        focus(null)
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (swiping || e.actionMasked == MotionEvent.ACTION_CANCEL) focus(null)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> focus(null)
                 }
                 return super.dispatchTouchEvent(e)
             }
