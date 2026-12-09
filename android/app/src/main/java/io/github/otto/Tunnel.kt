@@ -199,6 +199,8 @@ object Tunnel {
         val w = line.split(" ", limit = 3)
         when (w[0]) {
             "ping" -> {}
+            "join?" -> Joins.ask(app, line)
+            "join-" -> Joins.done(app, w.getOrNull(1))
             "dialed" -> if (w.size == 3) dials.remove(w[1])?.complete(w[2])
             "open" -> {
                 if (w.size < 2) return

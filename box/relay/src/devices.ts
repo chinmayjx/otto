@@ -1,15 +1,26 @@
-// The user's machines (devices), as the hub sees them: the registry of names and their tokens, which are linked now,
-// and HTTP to a linked device's chats over its "sessions" pipes (tunnel.ts). A device registers itself with
-// `otto setup --hub <hub>` (a "register" first line on the tunnel), then keeps one link open (box/device).
+// The user's machines (devices), as the hub sees them: the registry of names and their keys, which are linked now,
+// and HTTP to a linked device's chats over its "sessions" pipes (tunnel.ts). A machine joins with `otto setup --hub
+// <hub>` (a "join" first line on the tunnel, with the public half of a key it made), then keeps one link open
+// (box/device), each time signing the relay's challenge with that key.
 //
-// The registry ([devices] registry, 0600): {"devices": {"<name>": {"token": "sha256:<hex>", "added": "<iso>"}}}. Only
-// the token's hash is kept. The state ([devices] state_file): each device's last link, address and info, so an
-// offline device still shows what it is.
+// Joining: with an invite code (`otto devices invite` on the hub: one use, 30 minutes) the machine is in at once.
+// Without one, the owner says: the phone shows "<name> wants to join" with six digits the machine shows too (from its
+// key), to approve or deny; or `otto devices joins` and `otto devices approve <id>` on the hub. An ask nobody answers
+// lapses in 10 minutes. A name that's taken can join again the same way: its old key goes.
+//
+// The registry ([devices] registry, 0600): {"devices": {"<name>": {"key": "<SPKI DER, base64>", "added": "<iso>"}}}.
+// A device from before keys has "token": "sha256:<hex>" (only the hash) instead, until its next link gives its key.
+// The state ([devices] state_file): each device's last link, address and info, so an offline device still shows
+// what it is.
 //
 // Routes (serve()): on the local API and to the app and devices on the box API, except DELETE (local only).
 //   GET    /devices                           {devices: [device]}
 //   GET    /devices/<name>                    one device; 404 for an unknown name
 //   DELETE /devices/<name>                    removes it and drops its link (local API only)
+//   GET    /joins                             machines asking to join: {joins: [{id, name, check, address, replaces,
+//                                             at}]} (local API only, as the next two)
+//   POST   /joins/<id>/approve|deny           settles one
+//   POST   /invites                           an invite code: {code, expires}
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
@@ -27,11 +38,17 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type net from 'node:net';
 import path from 'node:path';
+import { checkDigits } from '@otto/cli/key';
 import { ownerOnly } from '@otto/cli/peer';
 import { PipeAgent } from './device.js';
-import type { DeviceCheck, DevicePeer, Tunnel } from './tunnel.js';
+import type { DeviceCheck, DevicePeer, Join, Phone, Tunnel } from './tunnel.js';
 
-interface Entry { token: string; added: string }
+interface Entry { key?: string; token?: string; added: string; how?: string }
+interface Asking { id: string; name: string; key: string; address: string; check: string; at: number; settle: (r: string) => void }
+
+const ASK_MS = 10 * 60_000;
+const INVITE_MS = 30 * 60_000;
+const MAX_ASKING = 5;
 interface Seen { lastSeen?: number; since?: number; address?: string; info?: Record<string, any> }
 export type Caller = { kind: 'local' } | { kind: 'phone' } | { kind: 'device'; name: string };
 
@@ -44,6 +61,8 @@ export class Devices implements DeviceCheck {
   private agents = new Map<string, PipeAgent>();
   private bots = new Map<string, PipeAgent>();
   private saved = 0;
+  private asking = new Map<string, Asking>();
+  private invites = new Map<string, number>(); // the code's hash → when it lapses
 
   /** Where the app reaches the devices' components (serveWeb), told to it in GET /devices. */
   webUrl: string | null = null;
@@ -56,6 +75,13 @@ export class Devices implements DeviceCheck {
   /** Follows the tunnel's device links. */
   attach(tunnel: Tunnel) {
     this.tunnel = tunnel;
+    // The phone approves or denies; a phone that comes along is told who is still asking.
+    tunnel.on('line', (p: Phone, w: string[]) => {
+      if (w[0] !== 'join' || !w[2]) return;
+      if (w[1] === 'approve') this.settle(w[2], 'ok', `the phone (${p.info.device ?? p.app})`);
+      else if (w[1] === 'deny') this.settle(w[2], 'denied on the phone', 'the phone');
+    });
+    tunnel.on('phone', (p: Phone) => { for (const a of this.asking.values()) this.tell(a, p); });
     tunnel.on('device', (d: DevicePeer) => {
       this.agents.get(d.name)?.close();
       this.agents.set(d.name, new PipeAgent(tunnel, d, 'sessions', 1));
@@ -79,21 +105,87 @@ export class Devices implements DeviceCheck {
     }, 60_000).unref();
   }
 
-  verify(name: string, token: string): 'ok' | 'unknown device' | 'wrong token' {
+  entry(name: string) {
     const e = this.registry[name];
-    if (!e) return 'unknown device';
-    const a = Buffer.from(hash(token)), b = Buffer.from(e.token);
-    return a.length === b.length && crypto.timingSafeEqual(a, b) ? 'ok' : 'wrong token';
+    return e ? { key: e.key, token: !!e.token } : null;
   }
 
-  /** Registers a device (again, if it was): a new token, given back this once. */
-  register(name: string, address: string): string {
-    const token = crypto.randomBytes(32).toString('hex');
-    this.registry[name] = { token: hash(token), added: new Date().toISOString() };
+  verifyToken(name: string, token: string): boolean {
+    const t = this.registry[name]?.token;
+    if (!t) return false;
+    const a = Buffer.from(hash(token)), b = Buffer.from(t);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  setKey(name: string, key: string) {
+    const e = this.registry[name];
+    if (!e) return;
+    e.key = key;
+    delete e.token;
+    this.saveRegistry();
+  }
+
+  join(name: string, key: string, address: string, code: string | null): Join {
+    if (code) {
+      const h = hash(code.toUpperCase().replace(/[^A-Z0-9]/g, '')), until = this.invites.get(h);
+      if (!until || until < Date.now()) return { now: 'that invite code is not valid (they last 30 minutes, for one machine)' };
+      this.invites.delete(h);
+      this.admit(name, key, address, 'invite');
+      return { now: 'ok' };
+    }
+    for (const a of this.asking.values()) if (a.name === name) this.settle(a.id, 'asked again', 'a newer ask');
+    if (this.asking.size >= MAX_ASKING) return { now: 'too many machines are asking to join: try again later' };
+    const id = crypto.randomBytes(6).toString('hex');
+    let settle!: (r: string) => void;
+    const settled = new Promise<string>(r => { settle = r; });
+    const a: Asking = { id, name, key, address, check: checkDigits(key), at: Date.now(), settle };
+    this.asking.set(id, a);
+    this.log(`devices: ${name} asks to join from ${address} (${a.check}): approve on the phone, or otto devices approve ${id}`);
+    setTimeout(() => this.settle(id, 'nobody approved it in 10 minutes', 'time'), ASK_MS).unref();
+    for (const p of this.tunnel?.phones ?? []) this.tell(a, p);
+    return { check: a.check, settled, cancel: () => this.settle(id, 'gave up', 'the machine') };
+  }
+
+  /** Settles an ask: ok lets the machine in. False when there's no such ask. */
+  settle(id: string, result: 'ok' | string, by: string): boolean {
+    const a = this.asking.get(id);
+    if (!a) return false;
+    this.asking.delete(id);
+    if (result === 'ok') this.admit(a.name, a.key, a.address, `approved by ${by}`);
+    else this.log(`devices: ${a.name}'s ask to join: ${result} (${by})`);
+    for (const p of this.tunnel?.phones ?? []) if (p.version >= 2) this.tunnel!.send(p, `join- ${id}`);
+    a.settle(result);
+    return true;
+  }
+
+  /** The machines asking to join now. */
+  joins() {
+    return [...this.asking.values()].map(a => ({
+      id: a.id, name: a.name, check: a.check, address: a.address, replaces: !!this.registry[a.name], at: new Date(a.at).toISOString(),
+    }));
+  }
+
+  /** A one-use invite code, good for 30 minutes. */
+  invite() {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const raw = [...crypto.randomBytes(10)].map(b => abc[b % abc.length]).join('');
+    const expires = Date.now() + INVITE_MS;
+    for (const [h, t] of this.invites) if (t < Date.now()) this.invites.delete(h);
+    this.invites.set(hash(raw), expires);
+    return { code: `${raw.slice(0, 5)}-${raw.slice(5)}`, expires: new Date(expires).toISOString() };
+  }
+
+  private admit(name: string, key: string, address: string, how: string) {
+    const again = !!this.registry[name];
+    this.registry[name] = { key, added: new Date().toISOString(), how };
     this.seen[name] = { ...this.seen[name], address };
     this.saveRegistry();
     this.saveState();
-    return token;
+    this.log(`devices: ${name} ${again ? 'joined again (its old key is gone)' : 'joined'} from ${address}, ${how}`);
+  }
+
+  private tell(a: Asking, p: Phone) {
+    if (p.version >= 2) this.tunnel!.send(p, `join? ${a.id} ${a.name} ${a.check.replace(' ', '')} ${a.address}${this.registry[a.name] ? ' replaces' : ''}`);
   }
 
   remove(name: string): boolean {
@@ -171,6 +263,7 @@ export class Devices implements DeviceCheck {
   /** Answers the /devices… routes; false for any other path. */
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
+    if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
     const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send)?|\/exec)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
@@ -213,6 +306,20 @@ export class Devices implements DeviceCheck {
     } else return send(405, toChat ? 'POST only' : 'GET or POST'), true;
     send(r.status, r.body);
     return true;
+  }
+
+  private serveJoins(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller, p: string): true {
+    const send = (code: number, body: unknown) => {
+      res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
+      res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
+    };
+    if (caller.kind !== 'local') return send(403, 'joins are settled on the hub (or on the phone)'), true;
+    if (p === '/joins' && req.method === 'GET') return send(200, { joins: this.joins() }), true;
+    if (p === '/invites' && req.method === 'POST') return send(200, this.invite()), true;
+    const m = p.match(/^\/joins\/([0-9a-f]{12})\/(approve|deny)$/);
+    if (!m || req.method !== 'POST') return send(404, 'not found'), true;
+    const ok = this.settle(m[1], m[2] === 'approve' ? 'ok' : 'denied on the hub', 'the hub');
+    return ok ? send(200, `${m[2] === 'approve' ? 'approved' : 'denied'}`) : send(404, 'no such ask (it was settled, or lapsed)'), true;
   }
 
   /**

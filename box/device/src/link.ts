@@ -1,8 +1,13 @@
 // The device's one connection to the hub's relay (the tunnel, box/relay/src/tunnel.ts): dialled from here, so nothing
 // listens on the device. "Online" on the hub means this connection is up.
 //
-//   to the relay:   device <name> <token> 1, then info <json>, ping every 30 s, dial <req> box
-//   from the relay: ok | no <reason>, open <pipe> sessions, dialed <req> <pipe>|-, bye <reason>, ping
+//   to the relay:   device <name> <token|-> 2 <key>; "sig <signature>" for the relay's "challenge <nonce>"; then
+//                   info <json>, ping every 30 s, dial <req> box
+//   from the relay: challenge <nonce>, ok | no <reason>, open <pipe> sessions, dialed <req> <pipe>|-, bye <reason>, ping
+//
+// The key (cli/src/key.ts) is this machine's on the hub: the relay checks each link's signature against the public
+// half it kept when the machine joined. A device from before keys still has a token: it goes once more, with the key,
+// and the relay keeps the key in its place; then the token file is deleted here.
 //
 // A pipe is a fresh connection to the pipe port that starts with "<pipe>\n"; after that it's the service's stream
 // (HTTP/1.1 both ways). Silence from the relay for 90 s (OTTO_DEVICE_SILENCE_MS) drops the link and dials again; so
@@ -11,6 +16,8 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import { deviceKey, publicB64, signLink } from '@otto/cli/key';
 import type { DeviceConfig } from './config.js';
 
 const PING_MS = Number(process.env.OTTO_DEVICE_PING_MS) || 30_000;
@@ -79,7 +86,8 @@ export class Link extends EventEmitter {
 
   private dial() {
     if (this.stopped) return;
-    const { relay, port, name, token } = this.config;
+    const { relay, port, name, token, keyFile, tokenFile } = this.config;
+    const key = deviceKey(keyFile);
     this.set('linking', `dialling ${relay}:${port}`);
     const sock = net.connect(port, relay);
     this.sock = sock;
@@ -89,7 +97,7 @@ export class Link extends EventEmitter {
     // hang for the kernel's two minutes, and the device shows offline all that time.
     const connecting = setTimeout(() => { this.why = `no answer in ${CONNECT_MS / 1000} s`; sock.destroy(); }, CONNECT_MS);
     let buf = '', wait = 0;
-    sock.on('connect', () => { clearTimeout(connecting); sock.write(`device ${name} ${token} 1\n`); });
+    sock.on('connect', () => { clearTimeout(connecting); sock.write(`device ${name} ${token ?? '-'} 2 ${publicB64(key)}\n`); });
     sock.on('close', () => clearTimeout(connecting));
     sock.on('data', d => {
       this.heard = Date.now();
@@ -100,7 +108,12 @@ export class Link extends EventEmitter {
         buf = buf.slice(nl + 1);
         const w = line.split(' ');
         switch (w[0]) {
+          case 'challenge': this.write(`sig ${signLink(key, name, w[1] ?? '')}`); break;
           case 'ok':
+            // The hub has this machine's key now (it took it with the token, or asked for its signature): no token.
+            if (token) {
+              try { fs.unlinkSync(tokenFile); this.config.token = null; this.log(`link: the hub keeps this machine's key now: ${tokenFile} deleted`); } catch {}
+            }
             this.tries = 0;
             this.set('linked', `linked to ${relay} as ${name}`);
             this.log(`link: linked to ${relay}:${port} as ${name}`);

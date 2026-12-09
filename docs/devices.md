@@ -13,11 +13,16 @@ On the machine, on your tailnet, with Node 22 and a checkout of this repo built 
 node cli/dist/main.js setup --hub <hub's tailnet name>
 ```
 
-It registers with the hub's relay (the machine's name is its tailnet name, else its host name; `--name` to change it), writes `[device]` into
-`~/.config/otto/config.toml` and its token beside it (0600), and installs and starts the `otto-device` service
-(`sudo` without a password; otherwise it prints the commands to run). Being on your tailnet is what lets a machine
-register: the relay's tunnel listens on the hub's tailnet address only. Run it again to register again: a new token,
-and the old link is dropped. On the hub, `otto devices rm <name>` forgets a machine.
+It makes the machine a key (Ed25519, `~/.config/otto/device-key`, 0600; only its public half leaves the machine) and
+asks the hub's relay to let it join (the machine's name is its tailnet name, else its host name; `--name` to change
+it). You approve it on the phone: Otto shows "<name> wants to join your hub" with six digits, and the machine prints
+the same six; if they match, tap Approve. Or on the hub: `otto devices joins`, then `otto devices approve <id>`. An
+ask nobody answers lapses in 10 minutes. For a machine you set up without the phone at hand, `otto devices invite` on
+the hub gives a one-use code (30 minutes): `otto setup --hub <hub> --code <code>` joins at once.
+
+Then it writes `[device]` into `~/.config/otto/config.toml` and installs and starts the `otto-device` service (`sudo`
+without a password; otherwise it prints the commands to run). Run it again to join again (approved again): the hub
+forgets the old key and drops the old link. On the hub, `otto devices rm <name>` forgets a machine.
 
 Options: `--port` and `--pipe-port`, the relay's tunnel ports (9401 and 9402; the dev relay's are 9501 and 9502);
 `--local-port`, where the CLI on this machine reaches the hub (9334); `--no-service` to start `otto-device` yourself.
@@ -45,11 +50,14 @@ works as on the hub too (`otto phone`, `otto browser`, `otto send`), through its
 
 ## How it works
 
-- `otto-device` (`box/device`) dials the relay's tunnel and keeps the link up: `device <name> <token> 1`, pings every
+- `otto-device` (`box/device`) dials the relay's tunnel and keeps the link up: `device <name> - 2 <public key>`, then
+  the relay's `challenge <nonce>` signed with the machine's key (`sig …`; `cli/src/key.ts`), pings every
   30 s, and a new dial after a drop (1 s, 2, 4, 8, 15, then every 30 s). The relay drops a link it hasn't heard from in
   90 s, so a machine that sleeps shows offline within that.
 - The relay opens pipes on the link to the device's chats API (`GET /sessions`, `POST /sessions`, `POST
   /sessions/send`), served by the otto CLI's own sessions code. The CLI on a device sends every request to the relay's
   box API over pipes it dials on the same link.
-- The registry (`[devices] registry`, default `~/.config/otto/devices.json`) keeps each name with its token's hash
-  only.
+- The registry (`[devices] registry`, default `~/.config/otto/devices.json`) keeps each name with its public key. A
+  machine that joined before keys has a token (its hash) instead: at its next link, with this version, it gives the
+  token once more along with its new key, the hub keeps the key in the token's place, and the machine deletes its
+  token file. From then on only the key works.

@@ -2,6 +2,7 @@
 // the pipes the relay opens.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -18,6 +19,9 @@ let relay: ChildProcess;
 
 before(async () => {
   fs.writeFileSync(path.join(dir, 'token'), 'phone-secret\n');
+  // A device from before keys: a token (its hash) and no key.
+  const old = 'sha256:' + crypto.createHash('sha256').update('old-token').digest('hex');
+  fs.writeFileSync(path.join(dir, 'devices.json'), JSON.stringify({ devices: { old: { token: old, added: new Date().toISOString() } } }));
   fs.writeFileSync(path.join(dir, 'config.toml'), `
 [relay]
 tailnet_host = "127.0.0.1"
@@ -57,6 +61,11 @@ function ask(first: string): Promise<string> {
   });
 }
 
+type Keys = crypto.KeyPairKeyObjectResult;
+const newKeys = (): Keys => crypto.generateKeyPairSync('ed25519');
+const pub = (k: Keys) => k.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+const sign = (k: Keys, name: string, nonce: string) => crypto.sign(null, Buffer.from(`otto-link ${name} ${nonce}`), k.privateKey).toString('base64');
+
 /** A fake device: its link, its pings (unless quiet), and an HTTP handler for its sessions pipes. */
 class FakeDevice {
   sock!: net.Socket;
@@ -66,10 +75,13 @@ class FakeDevice {
 
   constructor(handler: http.RequestListener) { this.server = http.createServer(handler); }
 
-  link(name: string, token: string, quiet = false): Promise<string> {
+  /** Links with a key (signing the challenge), or a first line of its own. */
+  link(name: string, k: Keys | string, quiet = false, signAs: Keys | null = null): Promise<string> {
     return new Promise(resolve => {
-      this.sock = net.connect(ports.tunnel, '127.0.0.1', () => this.sock.write(`device ${name} ${token} 1\n`));
-      let buf = '', first = true;
+      const first = typeof k === 'string' ? k : `device ${name} - 2 ${pub(k)}`;
+      this.sock = net.connect(ports.tunnel, '127.0.0.1', () => this.sock.write(first + '\n'));
+      const linking = true;
+      let buf = '', waiting = linking;
       this.sock.on('data', d => {
         buf += d;
         let nl;
@@ -77,8 +89,13 @@ class FakeDevice {
           const line = buf.slice(0, nl).trim();
           buf = buf.slice(nl + 1);
           this.lines.push(line);
-          if (first) {
-            first = false;
+          if (waiting && line.startsWith('challenge ')) {
+            const signer = signAs ?? (typeof k === 'string' ? null : k);
+            if (signer) this.sock.write(`sig ${sign(signer, name, line.split(' ')[1])}\n`);
+            continue;
+          }
+          if (waiting) {
+            waiting = false;
             if (line === 'ok') {
               this.sock.write(`info ${JSON.stringify({ host: `${name}-host`, agents: ['claude'] })}\n`);
               if (!quiet) this.timer = setInterval(() => this.sock.write('ping\n'), 300);
@@ -92,7 +109,7 @@ class FakeDevice {
         }
       });
       this.sock.on('error', () => {});
-      this.sock.on('close', () => { if (first) resolve('closed'); });
+      this.sock.on('close', () => { if (waiting) resolve('closed'); });
     });
   }
 
@@ -103,24 +120,94 @@ const devices = async () => (await (await fetch(api + '/devices')).json()).devic
 const device = async (name: string) => (await devices()).find(d => d.name === name);
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-let token = '';
+const alpha = newKeys();
 
-test('a machine registers and gets a token; the registry keeps only its hash', async () => {
-  const line = await ask('register alpha 1');
-  assert.match(line, /^token [0-9a-f]{64}$/);
-  token = line.split(' ')[1];
+/** An invite code from the hub's local API. */
+const invite = async () => (await (await fetch(api + '/invites', { method: 'POST' })).json()).code as string;
+
+test('a machine joins with an invite code; the code works once; the registry keeps its public key', async () => {
+  const code = await invite();
+  assert.match(code, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+  assert.equal(await ask(`join alpha ${pub(alpha)} ${code} 2`), 'joined');
+  assert.match(await ask(`join alpha2 ${pub(newKeys())} ${code} 2`), /^no that invite code is not valid/);
   const file = path.join(dir, 'devices.json');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  const text = fs.readFileSync(file, 'utf8');
-  assert.ok(text.includes('sha256:'));
-  assert.ok(!text.includes(token));
+  const reg = JSON.parse(fs.readFileSync(file, 'utf8')).devices;
+  assert.equal(reg.alpha.key, pub(alpha));
+  assert.equal(reg.alpha.how, 'invite');
   assert.equal((await device('alpha')).state, 'offline');
 });
 
-test('a wrong token and an unknown name are refused', async () => {
-  assert.equal(await ask('device alpha nope 1'), 'no wrong token');
-  assert.equal(await ask(`device beta ${token} 1`), 'no unknown device');
+test('the old way in is closed: register, a bad key, an unknown name, a wrong signature', async () => {
+  assert.match(await ask('register mallory 1'), /^no this hub takes machines by key now/);
+  assert.equal(await ask('join mallory nonsense - 2'), 'no bad key');
+  const d = new FakeDevice((_q, r) => r.end());
+  assert.equal(await d.link('beta', alpha), 'no unknown device');
+  assert.equal(await d.link('alpha', alpha, false, newKeys()), 'no bad signature');
+  assert.equal(await d.link('alpha', 'device alpha - 1'), 'no this device has a key: update Otto on it');
+  d.close();
   assert.equal((await device('alpha')).state, 'offline');
+});
+
+test('without a code the owner approves: the hub lists the ask with its six digits, and lets it in', async () => {
+  const k = newKeys();
+  const s = net.connect(ports.tunnel, '127.0.0.1', () => s.write(`join delta ${pub(k)} - 2\n`));
+  const lines: string[] = [];
+  s.on('data', d => lines.push(...String(d).trim().split('\n')));
+  await wait(200);
+  assert.match(lines[0], /^wait \d{3} \d{3}$/);
+  const joins = (await (await fetch(api + '/joins')).json()).joins;
+  const ask1 = joins.find((j: any) => j.name === 'delta');
+  assert.equal(ask1.check, lines[0].slice(5));
+  assert.equal(ask1.replaces, false);
+  assert.equal((await fetch(api + `/joins/${ask1.id}/approve`, { method: 'POST' })).status, 200);
+  await wait(200);
+  assert.equal(lines[1], 'joined');
+  const d = new FakeDevice((_q, r) => r.end());
+  assert.equal(await d.link('delta', k), 'ok');
+  d.close();
+});
+
+test('the phone is told who asks, and its approval lets the machine in; a denial keeps it out', async () => {
+  const phone = net.connect(ports.tunnel, '127.0.0.1', () => phone.write('hello io.example phone-secret 2\n'));
+  const told: string[] = [];
+  phone.on('data', d => told.push(...String(d).trim().split('\n')));
+  await wait(200);
+  const k = newKeys(), m = newKeys();
+  const ask2 = ask(`join epsilon ${pub(k)} - 2`); // "wait …" first
+  assert.match(await ask2, /^wait /);
+  const j = net.connect(ports.tunnel, '127.0.0.1', () => j.write(`join epsilon ${pub(k)} - 2\n`));
+  const jl: string[] = [];
+  j.on('data', d => jl.push(...String(d).trim().split('\n')));
+  const z = net.connect(ports.tunnel, '127.0.0.1', () => z.write(`join zeta ${pub(m)} - 2\n`));
+  const zl: string[] = [];
+  z.on('data', d => zl.push(...String(d).trim().split('\n')));
+  await wait(300);
+  const asks = told.filter(l => l.startsWith('join? ')).map(l => l.split(' '));
+  const e = asks.filter(a => a[2] === 'epsilon').pop()!, zz = asks.find(a => a[2] === 'zeta')!;
+  assert.match(e[3], /^\d{6}$/);
+  phone.write(`join approve ${e[1]}\njoin deny ${zz[1]}\n`);
+  await wait(300);
+  assert.deepEqual(jl, [jl[0], 'joined']);
+  assert.equal(zl[1], 'no denied on the phone');
+  assert.ok(told.includes(`join- ${e[1]}`));
+  // the ask that gave up (its connection closed) is gone too
+  assert.equal((await (await fetch(api + '/joins')).json()).joins.length, 0);
+  phone.destroy();
+});
+
+test('a device from before keys links with its token once, gives its key, and from then on only the key works', async () => {
+  const k = newKeys();
+  const d = new FakeDevice((_q, r) => r.end());
+  assert.equal(await d.link('old', `device old old-token 2 ${pub(k)}`), 'ok');
+  d.close();
+  const reg = JSON.parse(fs.readFileSync(path.join(dir, 'devices.json'), 'utf8')).devices;
+  assert.equal(reg.old.key, pub(k));
+  assert.equal(reg.old.token, undefined);
+  const again = new FakeDevice((_q, r) => r.end());
+  assert.equal(await again.link('old', 'device old old-token 1'), 'no this device has a key: update Otto on it');
+  assert.equal(await again.link('old', k), 'ok');
+  again.close();
 });
 
 test('linked: online with its info, and its chats pass through the hub', async () => {
@@ -134,7 +221,7 @@ test('linked: online with its info, and its chats pass through the hub', async (
       res.end(req.url === '/sessions/send' ? '"no session matches \\"x\\""' : JSON.stringify({ sessions: [{ id: 's1', name: 'one' }] }));
     });
   });
-  assert.equal(await d.link('alpha', token), 'ok');
+  assert.equal(await d.link('alpha', alpha), 'ok');
   await wait(200);
   const a = await device('alpha');
   assert.equal(a.state, 'online');
@@ -167,7 +254,7 @@ test('exec: the command goes to the device, with who asked and a time limit', as
       res.end(JSON.stringify({ code: 0, signal: null, timedOut: false, stdout: 'hi\n', stderr: '', truncated: false, ms: 5, cwd: '~' }));
     });
   });
-  assert.equal(await d.link('alpha', token), 'ok');
+  assert.equal(await d.link('alpha', alpha), 'ok');
   await wait(200);
   const r = await fetch(api + '/devices/alpha/exec', { method: 'POST', body: JSON.stringify({ command: 'echo hi', timeout: 9999 }) });
   assert.equal(r.status, 200);
@@ -187,7 +274,7 @@ test("files: the app's web server passes a device's files through, Range and all
     res.writeHead(206, { 'content-type': 'video/mp4', 'content-range': 'bytes 2-5/10', 'content-length': '4' });
     res.end('2345');
   });
-  assert.equal(await d.link('alpha', token), 'ok');
+  assert.equal(await d.link('alpha', alpha), 'ok');
   await wait(200);
   const web = `http://127.0.0.1:${ports.web}`;
   const r = await fetch(web + '/devices/alpha/files/raw?path=~/v.mp4', { headers: { range: 'bytes=2-5' } });
@@ -212,7 +299,7 @@ test("terminal and desktop: a WebSocket on the app's web server reaches the devi
   });
   d.server.on('upgrade', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) =>
     wss.handleUpgrade(req, sock, head, ws => ws.on('message', (m: Buffer) => ws.send(`${req.url} ${m}`))));
-  assert.equal(await d.link('alpha', token), 'ok');
+  assert.equal(await d.link('alpha', alpha), 'ok');
   await wait(200);
   const web = `http://127.0.0.1:${ports.web}`;
   const st = await fetch(web + '/devices/alpha/status');
@@ -240,7 +327,7 @@ test("terminal and desktop: a WebSocket on the app's web server reaches the devi
 
 test('a device that goes silent is dropped', async () => {
   const d = new FakeDevice((_q, r) => r.end());
-  assert.equal(await d.link('alpha', token, true), 'ok');
+  assert.equal(await d.link('alpha', alpha, true), 'ok');
   await wait(200);
   assert.equal((await device('alpha')).state, 'online');
   await wait(3000);
@@ -250,8 +337,8 @@ test('a device that goes silent is dropped', async () => {
 
 test('a second link with the same name replaces the first', async () => {
   const one = new FakeDevice((_q, r) => r.end()), two = new FakeDevice((_q, r) => r.end());
-  await one.link('alpha', token);
-  await two.link('alpha', token);
+  await one.link('alpha', alpha);
+  await two.link('alpha', alpha);
   await wait(200);
   assert.ok(one.lines.includes('bye replaced'));
   assert.equal((await device('alpha')).state, 'online');
@@ -261,7 +348,7 @@ test('a second link with the same name replaces the first', async () => {
 
 test('a device dials the box API: the local routes, but never the DevTools endpoints or making devices', async () => {
   const d = new FakeDevice((_q, r) => r.end());
-  await d.link('alpha', token);
+  await d.link('alpha', alpha);
   const pipe = await new Promise<net.Socket>((resolve, reject) => {
     d.sock.write('dial r1 box\n');
     const check = setInterval(() => {
@@ -286,25 +373,32 @@ test('a device dials the box API: the local routes, but never the DevTools endpo
   d.close();
 });
 
-test('removing a device drops its link, and its token stops working', async () => {
+test('removing a device drops its link, and its key stops working', async () => {
   const d = new FakeDevice((_q, r) => r.end());
-  await d.link('alpha', token);
+  await d.link('alpha', alpha);
   await wait(100);
   const r = await fetch(api + '/devices/alpha', { method: 'DELETE' });
   assert.equal(r.status, 200);
   await wait(200);
   assert.ok(d.lines.includes('bye removed'));
-  assert.equal(await ask(`device alpha ${token} 1`), 'no unknown device');
+  const again = new FakeDevice((_q, r) => r.end());
+  assert.equal(await again.link('alpha', alpha), 'no unknown device');
+  again.close();
   assert.equal(await device('alpha'), undefined);
   d.close();
 });
 
-test('registering again gives a new token; the old one is refused', async () => {
-  const first = (await ask('register gamma 1')).split(' ')[1];
-  const second = (await ask('register gamma 1')).split(' ')[1];
-  assert.notEqual(first, second);
-  assert.equal(await ask(`device gamma ${first} 1`), 'no wrong token');
+test('joining again with a name that is taken replaces its key: the old key is refused, its link dropped', async () => {
+  const first = newKeys(), second = newKeys();
+  assert.equal(await ask(`join gamma ${pub(first)} ${await invite()} 2`), 'joined');
   const d = new FakeDevice((_q, r) => r.end());
-  assert.equal(await d.link('gamma', second), 'ok');
+  assert.equal(await d.link('gamma', first), 'ok');
+  assert.equal(await ask(`join gamma ${pub(second)} ${await invite()} 2`), 'joined');
+  await wait(200);
+  assert.ok(d.lines.includes('bye replaced'));
+  const again = new FakeDevice((_q, r) => r.end());
+  assert.equal(await again.link('gamma', first), 'no bad signature');
+  assert.equal(await again.link('gamma', second), 'ok');
+  again.close();
   d.close();
 });
