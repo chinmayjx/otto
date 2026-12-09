@@ -326,7 +326,7 @@ export class Devices implements DeviceCheck {
    * The web server for the app: the devices' components and nothing else. Requests go to the device as they are, and
    * its answers come back streamed (a video, a big file), Range requests included.
    */
-  serveWeb(port: number) {
+  serveWeb(port: number, host = '127.0.0.1') {
     const server = http.createServer((req, res) => {
       // The app's pages (its own origin) read these too: why a terminal can't connect, a machine's status.
       res.setHeader('access-control-allow-origin', '*');
@@ -359,10 +359,11 @@ export class Devices implements DeviceCheck {
       }, (e: Error) => fail(502, `${m[1]}: ${e.message}`));
     });
     // Taken (another relay on this machine): the rest of the relay goes on without it, and says so.
-    // tailscale serve (root) passes the tailnet's requests on; no other user on this machine gets in.
-    ownerOnly(server, "devices' web", this.log);
-    server.on('error', (e: any) => this.log(`devices' web: can't listen on 127.0.0.1:${port}: ${e.message}`));
-    server.listen(port, '127.0.0.1', () => this.log(`devices' web on 127.0.0.1:${port}${this.webUrl ? ` (${this.webUrl})` : ''}`));
+    // tailscale serve (root) passes the tailnet's requests on; no other user on this machine gets in. In a container
+    // of its own (web_host: its address), there's no other user, and its network decides who reaches it.
+    if (host === '127.0.0.1') ownerOnly(server, "devices' web", this.log);
+    server.on('error', (e: any) => this.log(`devices' web: can't listen on ${host}:${port}: ${e.message}`));
+    server.listen(port, host, () => this.log(`devices' web on ${host}:${port}${this.webUrl ? ` (${this.webUrl})` : ''}`));
     return server;
   }
 
