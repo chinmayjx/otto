@@ -1472,10 +1472,18 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         val ordered = machines.filter { it.online } + machines.filter { !it.online }
         val here = if (viewer != null) viewerSection() else tab
         val note = if (down) "Can't reach the hub${boxName?.let { " ($it)" } ?: ""}: it's off, or this phone is offline" else null
-        val s = DeviceSheet(ctx, pills, rows, ordered, ::machineHas, here to machineOf(here), note) { id, d -> pickFromSheet(id, d) }
+        val s = DeviceSheet(ctx, pills, rows, ordered, ::machineOpens, here to machineOf(here), note) { id, d -> pickFromSheet(id, d) }
         sheet = s
         return s
     }
+
+    /**
+     * Whether a section can be opened on a machine now: what it has (chats where it runs them, the components it serves,
+     * Status on the devbox: its panel's), and it's online; or, for the machine the panel starts and stops, its Status,
+     * Terminal and Desktop even while it's off: they show the panel's Stopped card, with Start.
+     */
+    private fun machineOpens(d: DeviceItem, section: Int) =
+        machineHas(d, section) && (d.online || (d.isBox && section in intArrayOf(DEVBOX, TERMINAL, DESKTOP)))
 
     /** What a machine has: chats where it runs them; the components it serves; Status on the devbox (its panel's) too. */
     private fun machineHas(d: DeviceItem, section: Int) = when (section) {
@@ -1530,8 +1538,8 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         menu?.dismiss()
         if (d == null) return openSection(id)
         when {
-            !d.online -> toast(ctx, "${d.name} is offline")
-            !machineHas(d, id) -> toast(ctx, "${d.name} has no ${NAMES[id]} yet")
+            !machineOpens(d, id) && !d.online -> toast(ctx, "${d.name} is offline")
+            !machineOpens(d, id) -> toast(ctx, "${d.name} has no ${NAMES[id]} yet")
             id == CHATS -> {
                 devicesModel.open(d.name)
                 openSection(CHATS)
