@@ -1,7 +1,8 @@
 // Desktop: a machine's VNC desktop made for a phone held upright (the second screen's Desktop section).
 //
 // The desktop is fitted to the screen's height and cropped in width. Below it, a minimap of the whole desktop
-// marks the slice in view; tap or drag on it to pan, pinch the square in it to zoom in further (and back out). While the phone's keyboard is up the zoom stays and the
+// marks the slice in view, like a crop box: drag inside the square to pan (or tap elsewhere on the minimap to bring it
+// there), and drag its corners or edges to resize it: smaller zooms in further, larger zooms back out. While the phone's keyboard is up the zoom stays and the
 // view scrolls instead: to the spot last tapped, or with the scroll pad in the corner.
 // The mode button sets the desktop's own resolution (TigerVNC resizes live): Mobile (the default) is portrait,
 // twice this screen's free area, shown whole; Desktop is 1600×900, panned with the minimap, or zoomed out to show
@@ -38,7 +39,7 @@ export async function desktop({ device = '', box = '' } = {}) {
       <canvas id="trail"></canvas>
       <div id="pad"><div id="padthumb"></div></div>
     </div>
-    <div id="mini"><canvas id="minicv"></canvas><div id="win"></div></div>
+    <div id="mini"><canvas id="minicv"></canvas><div id="win"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div></div>
     <div id="keys">
       <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button id="ctrl" data-mod="Control_L" aria-pressed="false">Ctrl</button><button id="cmd" data-mod="Super_L" aria-pressed="false" aria-label="Command">⌘</button>
       <button data-key="Left">←</button><button data-key="Up">↑</button><button data-key="Down">↓</button><button data-key="Right">→</button>
@@ -63,7 +64,7 @@ export async function desktop({ device = '', box = '' } = {}) {
   let rfb, canvas, fbW = 0, fbH = 0, scale = 1, ox = +(localStorage.getItem('desktop.ox') || 0), oy = 0;
   let x0 = 0, y0 = 0, fitH = 0, lastTapY = 0; // the view's height without the keyboard (the zoom); where the last tap was (desktop px)
   let whole = localStorage.getItem('desktop.whole') === '1'; // Desktop mode zoomed out: the whole desktop, no panning
-  // Desktop mode zoomed in past fitting the height: pinch the minimap's square smaller (1: fit the height).
+  // Desktop mode zoomed in past fitting the height: the minimap's square resized smaller (1: fit the height).
   const MAX_ZOOM = 4;
   let zoom = Math.min(MAX_ZOOM, Math.max(1, +(localStorage.getItem('desktop.zoom') || 1)));
   let follow = true; // keep the last tap in view while typing; off once the scroll pad has moved the view, on again at the next tap
@@ -117,7 +118,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     // Zoomed out (Desktop mode): show it all whatever its shape.
     const out = whole && root.classList.contains('desk');
     scale = out || fbW * fitH / fbH <= vw * 1.15 ? Math.min(fitH / fbH, vw / fbW) : fitH / fbH;
-    if (root.classList.contains('desk') && !out) scale *= zoom; // pinched in on the minimap
+    if (root.classList.contains('desk') && !out) scale *= zoom; // zoomed in on the minimap
     const maxOx = Math.max(0, fbW * scale - vw), maxOy = Math.max(0, fbH * scale - vh);
     if (typing() && maxOy && follow) { // keep the spot last tapped (the field being typed into) above the keyboard
       const y = lastTapY * scale;
@@ -211,41 +212,58 @@ export async function desktop({ device = '', box = '' } = {}) {
     minicv.getContext('2d').drawImage(canvas, 0, 0, w, h);
     miniWindow();
   }, 400);
-  // One finger on the minimap: bring the square there (pan). Two: pinch the square, smaller to zoom in, wider to zoom
-  // out (back to fitting the height at most), the square kept between the fingers.
-  const mini = $('mini'), fingers = new Map();
-  let pinch = null;
+  // The minimap's square as a crop box. Grabbed by a corner or an edge: resized, the opposite corner or edge staying
+  // put (an edge: centred on the other axis), its shape always the view's; smaller zooms in, up to MAX_ZOOM, larger
+  // back out to fitting the height. Grabbed inside: moved. Anywhere else on the minimap: brought there, then moved.
+  const mini = $('mini');
   const onMini = (x, y) => { const r = minicv.getBoundingClientRect(), k = r.width / fbW; return [(x - r.left) / k, (y - r.top) / k]; }; // desktop px
-  const panTo = (cx, cy) => { ox = cx * scale - view.clientWidth / 2; oy = cy * scale - view.clientHeight / 2; layout(); };
-  const apart = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const square = () => ({ l: ox / scale, t: oy / scale, w: Math.min(fbW, view.clientWidth / scale), h: Math.min(fbH, view.clientHeight / scale) }); // desktop px
+  const place = (l, t) => { ox = l * scale; oy = t * scale; layout(); };
+  let grab = null;
   mini.addEventListener('pointerdown', e => {
+    if (grab || !fbW) return; // one finger
     mini.setPointerCapture(e.pointerId);
-    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (fingers.size === 2) pinch = { d: Math.max(20, apart()), zoom };
-    else if (fingers.size === 1) pan(e);
+    const w = win.getBoundingClientRect(), x = e.clientX, y = e.clientY;
+    const inside = x >= w.left && x <= w.right && y >= w.top && y <= w.bottom;
+    // How near a side counts: a finger's width outside the square; inside it, less when the square is small, so its
+    // middle can still be grabbed to move it.
+    const near = (d, size) => d < 22 && (!inside || d < Math.max(8, size * 0.28));
+    const nl = near(Math.abs(x - w.left), w.width), nr = !nl && near(Math.abs(x - w.right), w.width);
+    const nt = near(Math.abs(y - w.top), w.height), nb = !nt && near(Math.abs(y - w.bottom), w.height);
+    const spanX = x > w.left - 22 && x < w.right + 22, spanY = y > w.top - 22 && y < w.bottom + 22;
+    const b0 = square();
+    const sx = nl && spanY ? -1 : nr && spanY ? 1 : 0, sy = nt && spanX ? -1 : nb && spanX ? 1 : 0;
+    if (sx || sy) {
+      // The side (or corner) that stays: in desktop px.
+      grab = { id: e.pointerId, resize: true, sx, sy, ax: sx < 0 ? b0.l + b0.w : b0.l, ay: sy < 0 ? b0.t + b0.h : b0.t, cx: b0.l + b0.w / 2, cy: b0.t + b0.h / 2, base: scale / zoom };
+    } else {
+      if (!inside) { const [cx, cy] = onMini(x, y); place(cx - b0.w / 2, cy - b0.h / 2); } // bring it under the finger
+      const b1 = square(), [fx, fy] = onMini(x, y);
+      grab = { id: e.pointerId, resize: false, dx: fx - b1.l, dy: fy - b1.t };
+    }
   });
   mini.addEventListener('pointermove', e => {
-    if (!fingers.has(e.pointerId)) return;
-    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pinch && fingers.size === 2) {
-      // The square follows the fingers: twice as far apart, twice as big, half the zoom.
-      zoom = Math.min(MAX_ZOOM, Math.max(1, pinch.zoom * pinch.d / Math.max(20, apart())));
-      layout(); // the new scale
-      const [a, b] = [...fingers.values()];
-      panTo(...onMini((a.x + b.x) / 2, (a.y + b.y) / 2));
-    } else if (!pinch) pan(e);
+    if (!grab || e.pointerId !== grab.id) return;
+    const [fx, fy] = onMini(e.clientX, e.clientY);
+    if (!grab.resize) return place(fx - grab.dx, fy - grab.dy);
+    const g = grab, aspect = view.clientWidth / view.clientHeight;
+    // The width the finger asks for (a corner: whichever side asks for more), as a zoom.
+    const wantW = Math.max(g.sx ? Math.abs(fx - g.ax) : 0, g.sy ? Math.abs(fy - g.ay) * aspect : 0, 1);
+    zoom = Math.min(MAX_ZOOM, Math.max(1, view.clientWidth / (g.base * wantW)));
+    layout(); // the new scale
+    const b = square();
+    const l = g.sx < 0 ? g.ax - b.w : g.sx > 0 ? g.ax : g.cx - b.w / 2;
+    const t = g.sy < 0 ? g.ay - b.h : g.sy > 0 ? g.ay : g.cy - b.h / 2;
+    place(l, t);
   });
   const lift = e => {
-    if (!fingers.delete(e.pointerId)) return;
-    if (pinch && fingers.size < 2) {
-      localStorage.setItem('desktop.zoom', String(zoom));
-      if (!fingers.size) pinch = null; // a finger left from a pinch doesn't pan: the square stays where it was pinched
-    }
+    if (!grab || e.pointerId !== grab.id) return;
+    grab = null;
+    localStorage.setItem('desktop.zoom', String(zoom));
     localStorage.setItem('desktop.ox', String(Math.round(ox)));
   };
   mini.addEventListener('pointerup', lift);
   mini.addEventListener('pointercancel', lift);
-  const pan = ev => panTo(...onMini(ev.clientX, ev.clientY)); // the square's middle under the finger
 
   // Mode. Mobile: portrait, twice the free area here (the view with the keyboard down), so it fits whole.
   // Desktop: 1600×900, panned with the minimap.
