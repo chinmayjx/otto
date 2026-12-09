@@ -61,6 +61,8 @@ data class DeviceItem(
     val agents: List<String>, val hub: Boolean, val serves: List<String>?,
     /** Whether the control panel starts and stops this machine (its host is the panel's box): DevicesModel.mark. */
     val panelBox: Boolean? = null,
+    /** When the hub last heard from it (seconds), for "offline · 3h ago". */
+    val lastSeen: Double? = null,
 ) {
     /** It has chats (the assistant's container has none: it serves otto-bots only). */
     val hasChats get() = serves?.contains("sessions") ?: true
@@ -78,6 +80,7 @@ data class DeviceItem(
             return DeviceItem(
                 o.getString("name"), o.optString("state") == "online", info.str("host") ?: "", info.str("arch") ?: "",
                 info.str("cwd") ?: "~", info.optJSONArray("agents").strings(), info.optBoolean("hub"), info.optJSONArray("serves")?.strings(),
+                lastSeen = o.str("lastSeen")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() / 1000.0 }.getOrNull() },
             )
         }
     }
