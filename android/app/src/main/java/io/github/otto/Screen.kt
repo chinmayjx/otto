@@ -691,6 +691,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
                         item?.let { at(it, e.rawX, e.rawY) }
                     }
                     MotionEvent.ACTION_UP -> {
+                        val atEdge = sheet?.edgeAt(e.rawX, e.rawY)?.let { it != 0 } == true
                         sheet?.release()
                         view.isPressed = false
                         hot?.isPressed = false
@@ -700,6 +701,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
                         when {
                             tapOnly() -> if (!moved) open() // opens as the finger lifts: a pull down on it reloads
                             item != null -> item.performClick()
+                            atEdge -> {} // lifted where the machines scroll: the sheet stays, to go on
                             entered || moved -> menu?.dismiss() // dragged off, onto nothing
                             else -> {} // a tap: the menu stays, to tap an item
                         }

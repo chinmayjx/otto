@@ -24,8 +24,11 @@ import kotlin.math.roundToInt
  * lights up its cell, and the cell's row and column, so it's clear where letting go will land. Pills and cells are
  * the clickable views the screen's press-drag-lift finds (Screen.menuItemAt); a tap works as well.
  *
- * More machines than fit scroll sideways under the pinned section names; while dragging, holding near an edge
- * scrolls. It opens scrolled where it was left, with the machine in use in view.
+ * A finger moves through it one way only, whether it came from the title (press-drag-lift) or touched the open
+ * sheet: what's under it lights up, and lifting it there picks it. Swiping doesn't scroll. More machines than fit
+ * scroll sideways under the pinned section names: hold a finger near the right or left edge and they scroll that way,
+ * or tap there for one column. Near an edge that can scroll, nothing is picked. It opens scrolled where it was left,
+ * with the machine in use in view.
  */
 class DeviceSheet(
     private val ctx: Context,
@@ -54,12 +57,15 @@ class DeviceSheet(
         override fun run() {
             if (edgeDir == 0) return
             scroll.scrollBy(edgeDir * dp(7), 0)
+            edgeScrolled = true
             lastX?.let { x -> lastY?.let { y -> focus(itemAt(x, y)) } }
             scroll.postOnAnimation(this)
         }
     }
     /** The sideways scroll, kept: the sheet opens where it was left. */
     private val prefs = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE)
+    private var edgeScrolled = false
+    private var colW = 0
     private var lastX: Float? = null
     private var lastY: Float? = null
 
@@ -67,24 +73,33 @@ class DeviceSheet(
 
     private fun build(): View {
         val root = object : LinearLayout(ctx) {
-            // A finger inside the sheet, once the one that opened it has lifted, works as in any list that scrolls:
-            // a tap picks what's under it (lit while pressed), a swipe scrolls. Moving never carries the light to
-            // another cell: only press-drag-lift from the title (dragAt) does that.
-            private var downX = 0f
-            private var downY = 0f
-            private var moved = false
-            private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+            // A finger on the open sheet does what one dragged from the title does (dragAt): the sheet takes all of
+            // it, so nothing scrolls by swiping and nothing is clicked but what the finger lifts over.
+            private var downAt = 0L
 
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; moved = false; focus(itemAt(e.rawX, e.rawY)) }
-                    MotionEvent.ACTION_MOVE -> if (!moved && Math.hypot((e.rawX - downX).toDouble(), (e.rawY - downY).toDouble()) > slop) {
-                        moved = true
-                        focus(null)
+                    MotionEvent.ACTION_DOWN -> {
+                        downAt = e.eventTime
+                        edgeScrolled = false
+                        focus(itemAt(e.rawX, e.rawY))
+                        dragAt(e.rawX, e.rawY)
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> focus(null)
+                    MotionEvent.ACTION_MOVE -> {
+                        focus(itemAt(e.rawX, e.rawY))
+                        dragAt(e.rawX, e.rawY)
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val item = itemAt(e.rawX, e.rawY)
+                        val dir = edgeAt(e.rawX, e.rawY)
+                        val tap = e.eventTime - downAt < EDGE_HOLD_MS && !edgeScrolled
+                        release()
+                        if (item != null) item.performClick()
+                        else if (dir != 0 && tap) scroll.smoothScrollBy(dir * colW, 0) // a tap on an edge: a column
+                    }
+                    MotionEvent.ACTION_CANCEL -> release()
                 }
-                return super.dispatchTouchEvent(e)
+                return true
             }
         }
         root.orientation = LinearLayout.VERTICAL
@@ -141,7 +156,7 @@ class DeviceSheet(
         scroll.isFillViewport = true
         val cols = LinearLayout(ctx)
         val width = ctx.resources.displayMetrics.widthPixels - dp(16 + 20 + NAMES_DP) - 1
-        val colW = maxOf(dp(COL_MIN_DP), if (devices.isEmpty()) 0 else width / devices.size)
+        colW = maxOf(dp(COL_MIN_DP), if (devices.isEmpty()) 0 else width / devices.size)
         for ((j, d) in devices.withIndex()) {
             val col = LinearLayout(ctx)
             col.orientation = LinearLayout.VERTICAL
@@ -205,7 +220,7 @@ class DeviceSheet(
     /** The pill or cell under a point on the screen. */
     fun itemAt(x: Float, y: Float): View? {
         pillViews.firstOrNull { inside(it, x, y) }?.let { return it }
-        if (!inside(scroll, x, y)) return null
+        if (!inside(scroll, x, y) || edgeAt(x, y) != 0) return null
         return cells.keys.firstOrNull { inside(it, x, y) }
     }
 
@@ -216,28 +231,35 @@ class DeviceSheet(
         return x >= loc[0] && y >= loc[1] && x < loc[0] + v.width && y < loc[1] + v.height
     }
 
-    /** The finger's place while dragging from the bar: lights it up, and scrolls when it's held near an edge. */
+    /** Which way the machines scroll for a finger here: near the right edge (1) or the left (-1), if they can. */
+    fun edgeAt(x: Float, y: Float): Int {
+        val loc = IntArray(2)
+        scroll.getLocationOnScreen(loc)
+        if (y < loc[1] || y >= loc[1] + scroll.height || x < loc[0] || x >= loc[0] + scroll.width) return 0
+        return when {
+            x > loc[0] + scroll.width - dp(EDGE_DP) && scroll.canScrollHorizontally(1) -> 1
+            x < loc[0] + dp(EDGE_DP) && scroll.canScrollHorizontally(-1) -> -1
+            else -> 0
+        }
+    }
+
+    /** The finger's place while it's down (from the title, or on the sheet): held near an edge, it scrolls. */
     fun dragAt(x: Float, y: Float) {
         lastX = x
         lastY = y
-        val loc = IntArray(2)
-        scroll.getLocationOnScreen(loc)
-        val inRows = y >= loc[1] && y < loc[1] + scroll.height
-        val dir = when {
-            !inRows -> 0
-            x > loc[0] + scroll.width - dp(28) && scroll.canScrollHorizontally(1) -> 1
-            x < loc[0] + dp(20) && scroll.canScrollHorizontally(-1) -> -1
-            else -> 0
-        }
+        val dir = edgeAt(x, y)
         if (dir != edgeDir) {
             edgeDir = dir
-            if (dir != 0) scroll.postOnAnimation(edgeTick)
+            scroll.removeCallbacks(edgeTick)
+            // After a moment: a tap on the edge scrolls a column instead (and a finger passing by, nothing).
+            if (dir != 0) scroll.postDelayed(edgeTick, EDGE_HOLD_MS)
         }
     }
 
     /** The drag ended (or the sheet went). */
     fun release() {
         edgeDir = 0
+        scroll.removeCallbacks(edgeTick)
         focus(null)
     }
 
@@ -316,6 +338,8 @@ class DeviceSheet(
         private const val HEAD_DP = 46
         private const val CELL_DP = 46
         private const val COL_MIN_DP = 78
+        private const val EDGE_DP = 32
+        private const val EDGE_HOLD_MS = 250L
         private val CARD = Color.parseColor("#19191d")
         private val ACCENT_BG = Color.parseColor("#2a2540")
         private val BAND = Color.argb(26, 171, 156, 242)
