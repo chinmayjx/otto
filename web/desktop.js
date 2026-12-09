@@ -58,6 +58,7 @@ export async function desktop({ device = '', box = '' } = {}) {
       <button id="info" aria-label="Connection"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.01"/></svg></button>
       <div id="spacer" style="flex:1"></div>
       <button id="zoom" aria-label="Zoom out: show the whole desktop" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3 20.5 20.5M7.5 10.5h6"/><path class="plus" d="M10.5 7.5v6"/></svg></button>
+      <button id="dock" aria-label="Dock: the pointer to the middle of the bottom edge, where a hidden dock shows"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M7 16.5h10"/><path d="M12 8v4.5M10 10.5l2 2 2-2"/></svg></button>
       <button id="hover" aria-label="Hover: a tap only moves the pointer; long-press clicks" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5.5 3.5v15l4-3.8 2.7 5.8 2.6-1.2-2.7-5.7h5.4Z"/></svg></button>
       <button id="mode" aria-label="Switch between mobile and desktop"><svg class="phone" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M11 18.5h2"/></svg><svg class="monitor" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="12.5" rx="1.8"/><path d="M9 20.5h6M12 16.5v4"/></svg><span id="modelabel">Mobile</span></button>
     </div>
@@ -401,6 +402,22 @@ export async function desktop({ device = '', box = '' } = {}) {
   };
 
   const trail = new Trail($('trail'), view);
+
+  // Dock: a dock or panel that hides until the pointer reaches the bottom edge (macOS, a hidden taskbar). The pointer
+  // glides down onto the edge's middle (macOS wants movement into the edge, not a jump), and the view pans there.
+  $('dock').addEventListener('click', () => {
+    if (!fbW) return;
+    const x = Math.round(fbW / 2), vw = view.clientWidth, vh = view.clientHeight;
+    const maxOx = Math.max(0, fbW * scale - vw);
+    if (maxOx && (x * scale < ox + 40 || x * scale > ox + vw - 40)) { ox = x * scale - vw / 2; localStorage.setItem('desktop.ox', String(Math.round(ox))); }
+    oy = Math.max(0, fbH * scale - vh); follow = false;
+    layout();
+    const r = view.getBoundingClientRect();
+    ring(r.left + x0 + x * scale, r.top + y0 + (fbH - 1) * scale);
+    const from = fbH - 80, steps = 8;
+    for (let i = 0; i <= steps; i++) setTimeout(() => send(x, Math.round(from + (fbH - 1 - from) * i / steps), 0), i * 25);
+    setTimeout(() => send(x, fbH - 1, 0), 400); // once more at rest, for docks that wait for the pointer to stop
+  });
 
   // Gestures.
   let g = null, fling = 0;
