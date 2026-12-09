@@ -1,0 +1,18 @@
+<svg class="neon" viewBox="0 0 360 214" role="img" aria-label="ALT">
+<defs><linearGradient id="gt" gradientUnits="userSpaceOnUse" x1="98" y1="0" x2="262" y2="0"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient></defs>
+<text class="t mid" x="53" y="20">A machine</text><text class="t mid" x="307" y="20">Hub</text>
+<rect class="ic dev" x="8" y="32" width="90" height="150" rx="14" /><rect class="ic hubc" x="262" y="32" width="90" height="150" rx="14" />
+<text class="c mid" x="53" y="104">otto-device</text><text class="d mid" x="53" y="120">dials out</text>
+<text class="c mid" x="307" y="104">relay</text><text class="d mid" x="307" y="120">never dials</text>
+<g stroke="url(#gt)">
+<path class="wire" d="M98 62.01H262" style="opacity:.8" />
+<path class="wire" d="M98 100.01H262" /><path class="flow" d="M98 100.01H262" />
+<path class="wire" d="M98 132.01H262" /><path class="flow" d="M98 132.01H262" />
+<path class="wire" d="M98 164.01H262" /><path class="flow" d="M98 164.01H262" />
+</g>
+<text class="la mid" x="180" y="54">control link · always open</text>
+<text class="c mid" x="180" y="92">pipe · HTTP · files</text>
+<text class="c mid" x="180" y="124">pipe · WebSocket · terminal</text>
+<text class="c mid" x="180" y="156">pipe · VNC · desktop</text>
+<text class="d mid" x="180" y="204">The tunnel carries bytes. The protocols inside are standard.</text>
+</svg>

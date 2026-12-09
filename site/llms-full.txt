@@ -1,0 +1,467 @@
+# Otto: the full documentation
+
+> Otto is the control centre for the AI coding agents on your machines, on your phone. Open source (MIT), no agent of its own, running on machines you own. Site: https://chinmayjain.me/otto/ · Source: https://github.com/chinmayjx/otto
+
+
+---
+
+# Otto documentation
+
+Otto is the control centre for the AI coding agents running on your machines, on your phone. It is open source (MIT), has no agent of its own, and runs entirely on machines you own.
+
+## Otto in one minute
+
+- **The problem.** Coding agents are good enough to hand real work to, but they assume you are at a desk. At a desk an agent has your browser, your screen, your files and a second monitor. On a phone it has a text box, and the work stops at the edge of the chat.
+- **The bet.** The agents that matter are the ones people already use and pay for (Claude Code, Codex, Antigravity), and they improve faster than any wrapper around them. So Otto is not another agent. It is the place you steer all of yours from, and it gives them the hands and eyes they lack on a phone.
+- **The shape.** Your machines (a laptop, a Mac, a cloud box) and your phone each open one connection out to a small hub you run. Nothing on any of them listens on the internet, and nobody needs a VPN.
+- **The interface.** Agents, people and scripts all use one command, `otto`. Any agent with a shell can use it, so Otto works with agents it has never heard of.
+- **The trust model.** Each machine has its own Ed25519 key. A new machine joins only when you approve it on your phone, after matching six digits. Otto never holds, proxies or reads a provider's credentials.
+
+## What it gives you
+
+| | |
+|---|---|
+| **A second screen** | What an agent makes (a report, a deck, a page, a PDF) opens over your chat with one tap, the way it would on a second monitor. An artifact hub keeps every version. |
+| **Your machines, in your pocket** | Each machine's chats, files, terminal, desktop and status, in one grid. Linux and macOS, lid shut. |
+| **A browser the agent drives** | It runs on your phone, signed in as you. You watch, and take over for a login or a payment. |
+| **The phone itself** | An agent can see the screen, tap and type. It can install the app it just built, tap through it, and read its logs. |
+| **A voice** | You call Otto and talk a task through. It sends the task to the right chat on the right machine, and answers by voice. |
+| **Bots and schedules** | A long-running agent you text on Telegram, and prompts that run at a set time on a machine you choose. |
+
+## Read next
+
+- [Design decisions](https://chinmayjain.me/otto/docs/design/): the eight choices that shape Otto, each made against an easier alternative, with the reasoning.
+- [Architecture](https://chinmayjain.me/otto/docs/architecture/): the hub, the machines, the phone, the tunnel between them, and what happens when an agent runs a command.
+- [Security model](https://chinmayjain.me/otto/docs/security/): what it protects against, how machines and the phone prove who they are, who may do what, and what isn't solved yet.
+- [Set it up](https://chinmayjain.me/otto/docs/setup/): the hub, each machine, the phone.
+- [The `otto` command](https://chinmayjain.me/otto/docs/cli/): every command an agent or a person can run.
+
+## Status
+
+Early, and used every day: it runs the author's own phone, laptops and cloud boxes. Some setup is still done by hand, and the app is Android only, because letting agents use the phone relies on Android's accessibility service. The source is at [github.com/chinmayjx/otto](https://github.com/chinmayjx/otto).
+
+Otto is built by [Chinmay Jain](https://chinmayjain.me), to do real work from a phone.
+
+
+---
+
+# Design decisions
+
+Each choice below was made against an easier alternative. The reasoning matters more than the choice, so it is written down here.
+
+## 1. Not another agent
+
+**The easier alternative:** ship your own agent, with your own model, your own subscription and your own idea of what the user meant. Most phone-AI products do this.
+
+**What Otto does:** it has no agent. It never holds a provider's credentials, never calls a provider's API, and never sits between you and the agent. You talk to Claude in Claude's own app.
+
+**Why:**
+
+- The agents that matter are the coding agents people already use and pay for.
+- They get better faster than any wrapper around them could. A wrapper is always one release behind.
+- What those agents lack on a phone is not intelligence. It is hands, eyes and a second screen. That is the part worth building.
+
+## 2. One command as the interface
+
+**The easier alternative:** a tool protocol, or an SDK per agent.
+
+**What Otto does:** agents, people and scripts all use the same CLI: `otto browser open`, `otto phone screenshot`, `otto exec --device mac`.
+
+**Why:**
+
+- Any agent with a shell can run a command, so Otto works with agents that don't exist yet.
+- The command's help text is its documentation. There is nothing else to keep in sync.
+- A person can run exactly what the agent ran, which makes every failure reproducible.
+
+Otto has one small MCP server, for the one thing a CLI does badly: handing a screenshot back to the model inline.
+
+## 3. An agent-neutral core, with adapters at the edge
+
+**The easier alternative:** build for one agent and read its files directly.
+
+**What Otto does:** nothing in the core reads `~/.claude` or an agent's session variables. Everything specific to Claude Code or Codex lives in `adapters/`: where the instructions go, how a session is named, what is allowed without asking.
+
+**Why:** if a provider changes its format, only its adapter changes. Adding an agent means writing an adapter, not touching the core.
+
+## 4. Machines dial out; nothing listens
+
+**The easier alternative:** open a port on each machine, or put everything on a VPN and trust the network.
+
+**What Otto does:** every machine, and the phone, opens a connection to the hub. The hub never dials them.
+
+**Why:** these all work the same way, with nothing exposed on any of them:
+
+- a laptop on hotel Wi-Fi;
+- a cloud box with no public port;
+- a phone on mobile data.
+
+**The cost:** one hub that is always on.
+
+## 5. A small hub that's always on; the machines may sleep
+
+**The easier alternative:** make one big machine do everything, and keep it running.
+
+**What Otto does:** artifacts, schedules, the list of machines and the voice assistant's dispatch live on the hub, which never sleeps. The real work (builds, agents, code) stays on the machines, which may sleep and are woken when work arrives.
+
+**Why:** the part that must be always on is tiny (the author's relay uses about 77 MB of memory), so it is cheap to run. The expensive machines only cost money while they work.
+
+## 6. Standard protocols through dumb pipes
+
+**The easier alternative:** design one custom protocol that carries everything.
+
+**What Otto does:** setting up the tunnel between the phone, the machines and the hub takes a few lines of text. After that it carries raw byte pipes, and inside them travel protocols that already exist:
+
+- Chrome DevTools for the phone's browser;
+- plain HTTP for the device API;
+- VNC for desktops.
+
+**Why:** existing clients and servers work unchanged, and the tunnel can change without touching them. This was tested for real: when the tunnel moved from a private network to the internet, it became WebSockets, one WebSocket per connection, and not one line of the protocols inside had to change.
+
+## 7. Native where the phone matters, the web where it doesn't
+
+**The easier alternative:** one web view for everything, or everything native.
+
+**What Otto does:** the second screen, the artifact viewer, the file browser and the machine grid are native Android. The terminal and the desktop are web views.
+
+**Why:** the native parts must open instantly, over any app. Good web versions of a terminal and a VNC client already exist, so rewriting them would add nothing.
+
+## 8. Links work without the app
+
+**The easier alternative:** a custom link scheme that only the app understands.
+
+**What Otto does:** anything an agent writes into a chat is an https URL that opens in any browser. The app only opens it better, in the second screen over your chat.
+
+**Why:** a chat transcript stays useful on a laptop, in an email, or to someone who doesn't have Otto.
+
+
+---
+
+# Architecture
+
+Otto has three kinds of thing: one **hub**, your **machines**, and your **phone**. The machines and the phone each open one connection out to the hub. Everything else travels inside those connections.
+
+*Diagram: A laptop, a cloud box and a Mac, each running the otto CLI and its agents, connect to the Otto Hub in the centre. The hub holds artifacts, the relay, the list of sessions and schedules, and is always on. The hub connects to the phone, where the Otto app provides the second screen, a browser for agents and device control.*
+
+## The parts
+
+| Part | Where it runs | What it does |
+|---|---|---|
+| **The relay** | the hub | Holds one connection from each machine and one from the phone. Keeps the machines' public keys. Answers the hub's API: the machines and their chats, the phone's browser and device API, clips, schedules. |
+| **The door** | the hub | The tunnel carried over WebSockets, so the hub can sit behind an ordinary HTTPS edge such as a Cloudflare Tunnel. The same tunnel also runs as plain TCP on a private network. |
+| **`otto-device`** | each machine | The one service a machine keeps running: a systemd unit on Linux, a launchd agent on macOS. It holds the machine's link to the hub, and serves the machine's chats, files, terminal, status, desktop and `otto exec` over it. |
+| **The `otto` CLI** | each machine | What agents, people and scripts run. It reaches the hub through the machine's own link. |
+| **Adapters** | each machine | Per-agent setup for Claude Code and Codex: where the instructions go, how a session is named, what is allowed without asking. |
+| **The Otto app** | the phone | Holds the phone's link. Shows the second screen over any app, runs the browser that agents drive, and serves the device API (screen, taps, typing, installs, logs). |
+| **The artifact hub** | the hub | Keeps every version of what agents publish, and renders previews. |
+| **Bots and schedules** | a machine you choose | A long-running agent on Telegram, the voice assistant, and prompts that run at a set time. The relay reaches them over that machine's link. |
+
+## The tunnel
+
+*Diagram: A machine and the hub. The machine keeps one control link open to the hub, and opens separate pipes for files over HTTP, the terminal over a WebSocket and the desktop over VNC. The machine dials out; the hub never dials.*
+
+- **Every connection is outbound.** A machine or the phone dials the hub; the hub never dials back. Nothing listens on a machine or on the phone.
+- **One control link, many pipes.** Each peer keeps one control link open. When the hub needs to reach something on a peer, it asks over the control link, and the peer opens a fresh pipe back to the hub. The pipe is a raw byte stream.
+- **Standard protocols ride inside.** Chrome DevTools for the phone's browser, plain HTTP for the device API and files, WebSockets for the terminal, VNC for desktops. The tunnel doesn't parse any of them.
+- **Two carriers, one tunnel.** Over the internet each connection is one WebSocket (`/link` for a control link, `/pipe` for a pipe) with TLS from the HTTPS edge. On a private network the same connections are plain TCP. Moving from one to the other changed nothing inside the pipes.
+- **Every link is authenticated before it carries anything.** A machine signs a fresh challenge with its key; the phone presents its token. See the [security model](https://chinmayjain.me/otto/docs/security/).
+
+## What happens when…
+
+### …an agent on your laptop takes a screenshot of your phone
+
+*Diagram: On the laptop, the agent runs the otto CLI, which talks to otto-device. The laptop's link carries the request to the relay on the hub, which checks the key and passes bytes on. A pipe carries it to the Otto app on the phone. Both connections were dialled towards the hub; the phone listens on nothing.*
+
+1. The agent runs `otto phone screenshot`.
+2. The CLI talks to `otto-device` on a local port, which answers only the user Otto runs as.
+3. `otto-device` passes the request to the hub over the laptop's link.
+4. The relay asks the phone, over the phone's link, to open a pipe.
+5. The request goes down that pipe to the app's device API as plain HTTP.
+6. The image comes back the same way, and the CLI prints the path of the saved file.
+
+The agent never learns where the phone is, and the phone never accepts a connection.
+
+### …an agent opens a page in your phone's browser
+
+1. The agent runs `otto browser open <url> --name "Flight check"`.
+2. The relay drives the browser in the Otto app with the Chrome DevTools protocol, through a pipe to the phone.
+3. Each agent session gets its own named tab group, so you can tell at a glance which tabs are whose.
+4. The agent works from `otto browser snapshot`, a text tree of the page with a reference for each element, and acts with `otto browser click` and `otto browser type`.
+5. You can watch, and take over the same tab for a login or a payment.
+
+### …you open a machine's terminal from the phone
+
+1. You pick the machine's row and the Terminal column in the app's machine grid.
+2. The app asks the hub for `/devices/<name>/terminal`.
+3. The relay has that machine open a pipe, and the WebSocket rides it untouched.
+4. On the machine, `otto-device` attaches the pipe to a tmux session, so the terminal survives a dropped connection.
+
+Files, status and the desktop work the same way, each with its own protocol in the pipe.
+
+### …you call Otto and ask for something
+
+1. The app opens a voice call to the assistant, a long-running agent.
+2. The assistant lists your machines and their chats with `otto devices` and `otto sessions list --device all`.
+3. It sends the task into the right chat with `otto sessions send --device <name>`, or starts a new one with `otto sessions start`.
+4. The chat's answer comes back to the assistant, which speaks it.
+
+### …a schedule fires at 02:00
+
+1. The hub is awake, so it holds the schedule.
+2. If the schedule names a machine that is asleep, the hub wakes it if it can.
+3. The prompt runs there as a fresh chat, or as a message into an existing one.
+4. The run reports back with `otto send`, for example on Telegram.
+
+## A machine's components
+
+Every machine offers the same components, one interface each, with a per-platform implementation only where the platform matters. A machine says which it offers, each can be turned off, and the app shows exactly those.
+
+| Component | Interface | How it's built |
+|---|---|---|
+| **chats** | list, send, start | Reads the agents' own sessions through their adapters. |
+| **exec** | `otto exec --device <name> -- '<command>'` | Runs a command there; its output comes back, and its exit code becomes `otto`'s. Logged on the machine, time-limited, output capped. |
+| **files** | HTTP: list, info, raw (with Range requests) | One implementation in Node, the same everywhere. The user's home folder, read-only. |
+| **terminal** | a WebSocket | tmux on a pty, so nothing native has to be built. |
+| **desktop** | a WebSocket carrying VNC | Linux: a virtual display with its own session, independent of the machine's screen. macOS: the system's own Screen Sharing, which works with the lid shut. |
+| **status** | HTTP, one JSON shape | Uptime, load, CPU, memory, disks, temperatures, battery: `/proc` and `/sys` on Linux; `vm_stat`, `sysctl` and `pmset` on macOS. |
+
+## The repository
+
+| Directory | What |
+|---|---|
+| `box/relay` | the hub: the tunnel and its door, the machines and their keys, the phone's browser and device API |
+| `box/device` | `otto-device`: a machine's link, and its chats, files, terminal, desktop, status and `otto exec` |
+| `box/bots` | bots (Telegram), schedules and the voice assistant |
+| `cli` | the `otto` command, and shared code (keys, the local-port check) |
+| `mcp` | the eyes MCP server (screenshots, inline) |
+| `android` | the Otto app: second screen, browser, device API, machine grid, voice |
+| `web` | the web pages the app shows (terminal, desktop), and the UI for desktop browsers |
+| `adapters` | per-agent setup: Claude Code, Codex |
+| `install` | service units, desktop providers (Linux and macOS), an example config |
+
+The relay, the device service and the CLI are TypeScript on Node 22. The app is Kotlin with Jetpack Compose.
+
+
+---
+
+# Security model
+
+Otto lets software on your machines tap your phone's screen, use your logged-in browser and run commands on your other machines. That is as dangerous as it sounds, so security is the core of the design, not a layer on top.
+
+## In short
+
+- **Nothing listens.** Machines and the phone dial out to the hub. The hub itself opens no connections.
+- **Keys, not passwords.** Each machine has its own Ed25519 key. The private half never leaves the machine.
+- **You approve every machine**, on your phone, after matching six digits.
+- **The phone can look, but not run.** The app can open a machine's files, terminal and desktop. It can't run commands on a machine, remove machines or mint invites.
+- **No provider credentials, ever.** Otto never holds, proxies or reads them.
+- **The gaps are listed**, at the end of this page.
+
+## What it protects against
+
+| Threat | What stops it |
+|---|---|
+| **Someone on the internet who reaches the hub** | Without a machine's private key or the phone's token they can't link or use anything. All they can do is ask to join, which puts a prompt on your phone that you deny. |
+| **Another user on the same machine, or a compromised web app running there** | Otto's local ports refuse every user but Otto's own. |
+| **A machine you didn't add** | Being on the same network doesn't get a machine onto your hub. You approve every new machine. |
+| **The app turned against your machines** | From the phone you can open a machine's files, terminal or desktop, where you see what's happening. The app can't run commands on a machine, remove machines or let new ones in silently. |
+
+**What it doesn't try to stop:** someone who already controls your hub or your phone. Those are the keys; whoever holds them holds everything.
+
+## Machines: keys, not passwords
+
+*Diagram: A new machine runs otto setup and shows six digits, 482 913. It sends only its public key to the hub. The hub asks the owner's phone, which shows "laptop wants to join your hub" with the same six digits and Approve and Deny buttons.*
+
+- **Each machine makes its own Ed25519 key** at `otto setup`. The private half sits in a file only the machine's user can read. The hub keeps only the public half.
+- **Every link starts with a challenge.** The hub sends a fresh random nonce, the machine signs it, and the hub checks the signature against the key it kept. No secret crosses the wire, so a recorded session is useless to anyone who replays it.
+- **Joining needs you.**
+    - A new machine sends its public key and asks to join.
+    - Your phone shows "*laptop* wants to join your hub", with six digits derived from that key.
+    - The machine prints the same six digits, so you can tell it's the machine in front of you and not someone else who asked at the same moment.
+    - You approve or deny on the phone, or with `otto devices approve` on the hub.
+    - An unanswered ask lapses after 10 minutes, and at most five can wait at once, so nobody can flood your phone.
+- **Without your phone at hand,** a machine can join with an invite code. `otto devices invite` on the hub gives a one-use code that expires in 30 minutes. The hub keeps only the code's hash.
+- **Taking over a name needs approval too.** The phone's prompt says the machine replaces an existing one. Once you approve, the old key stops working and its link is dropped at once.
+- **Removing a machine** (`otto devices rm`, on the hub only) forgets its key and drops its link.
+
+## The phone
+
+- The phone pairs with a link the hub prints (`otto pair`, or a QR code). The link carries a random token, which the phone presents on its link to the hub.
+- Everything the app asks of the hub goes through pipes opened on that authenticated link. The hub's API isn't reachable any other way.
+- Agents reach the phone's browser and screen only through the hub. The phone listens on nothing.
+
+## The wire
+
+- **The door uses TLS**, as WebSockets behind the hub's HTTPS edge.
+- **It has no login page in front of it, on purpose.** Phones and machines aren't browsers, and each proves who it is with its key or the phone's token.
+- **The hub sees each peer's real address**, so its log says who connected from where.
+- **The hub opens no connections.** Everything dials in, so the hub's own outbound traffic can be blocked outright. The reference deployment does block it.
+
+## Who may do what
+
+| | the phone (app) | a machine (its CLI) | the hub itself |
+|---|---|---|---|
+| see machines and their chats; start or message a chat | yes | yes | yes |
+| a machine's files, terminal, desktop and status | yes | | |
+| `otto exec` on a machine | **no** | yes | yes |
+| the phone's browser and screen | | yes | yes |
+| approve or deny a joining machine | yes | | yes |
+| invite codes; remove a machine | | | yes |
+
+## On each machine
+
+- **Local ports answer only Otto's own user.** For each connection, Otto asks the kernel which user opened it (`/proc/net/tcp` on Linux, `lsof` on macOS). Anyone else gets a 403, including a web app running as another user on the same box. There is no token to leak, because the kernel itself is the check.
+- **Each component can be turned off** per machine: `exec`, `files`, `terminal`, `status` and the desktop.
+- **Files are read-only**, and limited to the user's home folder.
+- **`otto exec` is logged on the machine that runs it**: who asked, the command, the folder and the exit code. It has a time limit, and its output is capped.
+- **A desktop's password never leaves its machine.** The device logs in to its own VNC server and hands the app a session that needs no password.
+
+## The agents
+
+- Otto never holds, proxies or reads a provider's credentials. Each agent runs on its own subscription, signed in its own way.
+- Adapters allow as little as possible without a prompt. For Claude Code that is `otto send` alone, so a chat nobody is watching can still reply. Every other `otto` command goes through the agent's own permission checks.
+
+## The hub, as the author runs it
+
+The hub is a small cloud machine. Each piece on it runs in its own gVisor sandbox:
+
+- **The relay** has a read-only root, no Linux capabilities, a memory cap, its own network, and no outbound connections at all.
+- **The HTTPS edge** (Caddy and a Cloudflare Tunnel) can reach only the services it fronts.
+- **No sandbox** can reach the host or the cloud's instance-metadata endpoint.
+- **Secrets** are passed in as environment variables, never written into an app's folder.
+
+## What isn't solved yet
+
+A security model is only as good as its list of gaps, so here they are.
+
+| Gap | Next step |
+|---|---|
+| **The machines' files, terminal and desktop pages** still reach the app over a private network, with no login of their own. | Serve them through the door, authorized by the phone's link. |
+| **The phone's token is a bearer secret.** Anyone who copies it can pose as your phone. | A key in the Android Keystore, which can't be copied off the phone, signing a challenge the way the machines' keys do. |
+| **The door does no rate limiting of its own**, beyond what the edge in front of it does. | Limits in the relay. |
+| **No end-to-end encryption past the hub.** Traffic is encrypted on the wire, but the hub can read it. | It's your hub, but it is one more place to protect. |
+| **The app's access to the phone is all or nothing.** | Permission levels: the phone's browser without its screen, or its screen without installs. |
+
+
+---
+
+# Set it up
+
+Three places: the hub, each machine, the phone. Otto is early, and parts of this are still done by hand.
+
+## 1. The hub
+
+Any small machine that stays on. It needs Node 22 or newer.
+
+```sh
+git clone https://github.com/chinmayjx/otto && cd otto
+npm ci && npm run build
+```
+
+- Set `[relay] door_port` in `~/.config/otto/config.toml` (see `install/config.example.toml`).
+- Run the relay as a service (`install/otto-relay.service`) behind your HTTPS edge, for example Caddy or a Cloudflare Tunnel.
+
+The hub needs no inbound port other than the door, and no outbound access at all.
+
+## 2. Each machine
+
+Linux or macOS, with a checkout built the same way.
+
+```sh
+otto setup --hub wss://door.example.com
+```
+
+- The machine makes its key and asks to join.
+- Your phone shows "*name* wants to join your hub" with six digits. The machine prints the same six. If they match, tap Approve.
+- Setup then installs `otto-device` as a service: systemd on Linux, launchd on macOS.
+
+Without the phone at hand, make a one-use code on the hub and join with it:
+
+```sh
+otto devices invite                                          # on the hub
+otto setup --hub wss://door.example.com --code ABCDE-FGHJK   # on the machine
+```
+
+## 3. The phone
+
+Install the Otto app on Android, then open the link that `otto pair` prints on the hub. `otto pair --qr` shows it as a QR code.
+
+## Using it
+
+```sh
+otto devices                                     # each machine: online or not, since when, its agents
+otto sessions list --device all                  # every online machine's chats
+otto sessions send --device lenovo <chat> "…"     # a message into one
+otto sessions start --device lenovo --cwd ~/code/app "…"   # a new chat there, in the background
+otto exec --device lenovo -- 'ls ~/code'          # a command there: its output here
+```
+
+Then see [the `otto` command](https://chinmayjain.me/otto/docs/cli/) for everything else.
+
+
+---
+
+# The `otto` command
+
+One command is Otto's whole interface for agents, people and scripts. An agent learns it from `otto help`. This page groups the commands by what they reach.
+
+## The phone's browser
+
+A real browser on your phone, signed in as you. Each agent session works in its own named tab group.
+
+| Command | What it does |
+|---|---|
+| `otto browser open <url> [--new] [--name N]` | Open a page. `--name` names the session's tab group, so you can find it. |
+| `otto browser snapshot` | The page as an accessibility tree, with a reference such as `e12` for each element. |
+| `otto browser click <ref>` · `type <ref> <text>` · `press <key>` | Act on an element. |
+| `otto browser wait` · `back` · `eval <js>` | Wait for text, go back, run JavaScript. |
+| `otto browser screenshot [--full]` | Save a PNG and print its path. |
+| `otto browser tabs [select N]` | Every tab, by group. An agent can work in any tab, including one of yours. |
+
+## The phone itself
+
+| Command | What it does |
+|---|---|
+| `otto phone screenshot` · `ui` | The screen as an image, or as one line per element with its bounds. |
+| `otto phone tap` · `longpress` · `swipe` · `type` · `paste` · `key` | Touch and type. Targets can be coordinates, text, an id or a description. |
+| `otto phone launch <package>` · `current` · `packages` · `appinfo` | Open and inspect apps. |
+| `otto phone install <file.apk>` · `uninstall` · `forcestop` | Install the app the agent just built. |
+| `otto phone logcat [--package P]` | Read its logs. |
+| `otto phone wait --text T` | Wait for something to appear or go. |
+
+`otto phone key back` is refused on a web page unless asked for explicitly, because it would leave the page and can end a session such as a checkout.
+
+## The second screen and artifacts
+
+| Command | What it does |
+|---|---|
+| `otto show <url>` | Open a page in the second screen, over whatever app you're in. |
+| `otto artifact publish <file> --title "…"` | Publish a report, a deck, a PDF or a page, and print its link. Every version is kept. |
+| `otto clip <id>` | Read a clip: parts of the screen or of an artifact that you collected on the phone, with your notes. |
+
+## Your machines
+
+| Command | What it does |
+|---|---|
+| `otto devices` | Each machine: online or offline, since when, its agents. |
+| `otto sessions list --device <name\|all>` | That machine's chats. |
+| `otto sessions send --device <name> <chat> "…"` | A message into a chat, live. |
+| `otto sessions start --device <name> --cwd <dir> "…"` | A new chat there, in the background. |
+| `otto exec --device <name> -- '<command>'` | Run a command there. Its output comes back, and its exit code becomes `otto`'s. |
+| `otto setup --hub <hub> [--code C]` | Make this machine a device on the hub. |
+| `otto devices invite` · `joins` · `approve` · `deny` · `rm` | On the hub: let machines in, or remove them. |
+
+## Messages and schedules
+
+| Command | What it does |
+|---|---|
+| `otto send telegram "…"` | Message you on Telegram. `--file` sends a file. |
+| `otto send otto_voice "…"` | Spoken if you're on a call, otherwise a notification. |
+| `otto schedule add <name> --at HH:MM --prompt "…"` | Run a prompt at a time, as a fresh chat. Also `--cron` and `--once`. |
+| `otto schedule add … --device <name>` | Run it on that machine. A machine that's asleep is woken if it can be. |
+| `otto schedule list` · `runs` · `pause` · `rm` | Manage schedules and read what each run did. |
+| `otto bot add <name> --channel telegram` | A long-running agent you text on Telegram. |
+
+## Why a CLI
+
+Any agent with a shell can run a command, the help text is the documentation, and a person can run exactly what the agent ran. See [design decisions](https://chinmayjain.me/otto/docs/design/).
+

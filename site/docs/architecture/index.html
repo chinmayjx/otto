@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Architecture · Otto docs</title>
+    <meta name="description" content="The hub, the machines, the phone, the tunnel between them, and what happens when an agent runs a command." />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:title" content="Architecture · Otto docs" />
+    <meta property="og:description" content="The hub, the machines, the phone, the tunnel between them, and what happens when an agent runs a command." />
+    <link rel="canonical" href="https://chinmayjain.me/otto/docs/architecture/" />
+    <link rel="alternate" type="text/markdown" href="https://chinmayjain.me/otto/docs/architecture.md" title="This page as Markdown" />
+    <link rel="alternate" type="text/plain" href="https://chinmayjain.me/otto/llms-full.txt" title="All of Otto's documentation as one text file" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../style.css?v=9" />
+  </head>
+  <body>
+    <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
+    <header class="bar">
+      <a class="mark" href="../../"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
+      <nav>
+        <a href="../../docs/">Docs</a>
+        <a href="../../#install">Set it up</a>
+        <a href="https://github.com/chinmayjx/otto">GitHub</a>
+      </nav>
+    </header>
+    <div class="docs">
+      <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/" aria-current="page">Architecture</a><a href="../../docs/security/">Security model</a><a href="../../docs/setup/">Set it up</a><a href="../../docs/cli/">The otto command</a></nav>
+      <main class="doc">
+<h1>Architecture</h1>
+<p>Otto has three kinds of thing: one <strong>hub</strong>, your <strong>machines</strong>, and your <strong>phone</strong>. The machines and the phone each open one connection out to the hub. Everything else travels inside those connections.</p>
+<figure class="fig arch"><svg class="neon arch" viewBox="0 0 360 670" role="img" aria-label="A laptop, a cloud box and a Mac at the top, each with the otto CLI, connect to the Otto Hub in the centre, which holds artifacts, the relay, sessions, schedules and sandboxed bots. The hub connects to the phone at the bottom."><defs><linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="132" x2="0" y2="236"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient><linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="408" x2="0" y2="458"><stop offset="0" stop-color="var(--hub)" /><stop offset="1" stop-color="var(--phone)" /></linearGradient></defs><!-- wires: devices → hub → phone --><g stroke="url(#g1)"><path class="wire" d="M62 132C62 190 140 180 140 236" /><path class="flow" d="M62 132C62 190 140 180 140 236" /><path class="wire" d="M180 132V236" /><path class="flow" d="M180.01 132V236" /><path class="wire" d="M298 132C298 190 220 180 220 236" /><path class="flow" d="M298 132C298 190 220 180 220 236" /></g><g stroke="url(#g2)"><path class="wire" d="M180 408V458" /><path class="flow" d="M180.01 408V458" /></g><!-- Laptop --><g class="ic dev"><rect x="40" y="22" width="44" height="29" rx="3.5" /><path d="M32 58H92M54 58v-1.5h16V58" /></g><text class="t mid" x="62" y="84">Laptop</text><!-- Cloud box: a server --><g class="ic dev"><rect x="158" y="18" width="44" height="17" rx="3.5" /><rect x="158" y="41" width="44" height="17" rx="3.5" /><path d="M166 26.5h.01M166 49.500h.01M176 26.500h14M176 49.500h14" /></g><text class="t mid" x="180" y="84">Cloud box</text><!-- Container: a cube --><g class="ic dev"><path d="M298 16l20 10.500v23L298 60l-20-10.500v-23zM278 26.500L298 37l20-10.500M298 37v23" /></g><text class="t mid" x="298" y="84">Mac</text><g><rect class="tag" x="12" y="94" width="100" height="24" rx="12" /><text class="c mid" x="62" y="110">otto CLI · agents</text><rect class="tag" x="130" y="94" width="100" height="24" rx="12" /><text class="c mid" x="180" y="110">otto CLI · agents</text><rect class="tag" x="248" y="94" width="100" height="24" rx="12" /><text class="c mid" x="298" y="110">otto CLI · agents</text></g><!-- Hub --><rect class="panel" x="30" y="238" width="300" height="170" rx="18" /><rect class="ic hubc" x="30" y="238" width="300" height="170" rx="18" /><text class="t" x="48" y="264" style="font-size:15px">Otto Hub</text><text class="d" x="118" y="264">always on</text><g class="ic hubc" style="stroke-width:1.5"><path d="M50 280h9l4 4v12H50zM54 288h5M54 292h5" /><path d="M192 284h14m-4-4l4 4-4 4M206 293h-14m4-4l-4 4 4 4" /><path d="M50 314h.01M50 320h.01M50 326h.01M55 314h9M55 320h9M55 326h9" /><circle cx="199" cy="320" r="7.500" /><path d="M199 316v4.500l3 2" /></g><text class="c" x="74" y="292">Artifacts</text><text class="c" x="216" y="292">Relay</text><text class="c" x="74" y="324">Sessions</text><text class="c" x="216" y="324">Schedules</text><rect x="46" y="346" width="268" height="46" rx="12" fill="none" stroke="var(--quiet)" stroke-dasharray="4 3" /><g class="ic hubc" style="stroke-width:1.5"><rect x="58" y="361" width="16" height="13" rx="3.500" /><path d="M63 367h.01M69 367h.01M66 361v-3.500" /></g><text class="c" x="84" y="366">Bots: assistant, Telegram</text><text class="d" x="84" y="381">each in a sandbox</text><!-- Phone --><rect class="panel" x="114" y="460" width="132" height="202" rx="26" /><rect class="ic ph" x="114" y="460" width="132" height="202" rx="26" /><path class="ic ph" d="M168 474h24" /><rect class="fill-hub" x="241" y="520" width="5" height="36" rx="2.500" style="filter:var(--glow)" /><text class="t mid" x="180" y="510">Phone</text><text class="d mid" x="180" y="525">Otto app</text><text class="c mid" x="180" y="556">Second screen</text><text class="c mid" x="180" y="578">Browser for agents</text><text class="c mid" x="180" y="600">Device control</text><text class="c mid" x="180" y="622">Voice</text></svg></figure>
+
+<h2>The parts</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Where it runs</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>The relay</strong></td>
+<td>the hub</td>
+<td>Holds one connection from each machine and one from the phone. Keeps the machines' public keys. Answers the hub's API: the machines and their chats, the phone's browser and device API, clips, schedules.</td>
+</tr>
+<tr>
+<td><strong>The door</strong></td>
+<td>the hub</td>
+<td>The tunnel carried over WebSockets, so the hub can sit behind an ordinary HTTPS edge such as a Cloudflare Tunnel. The same tunnel also runs as plain TCP on a private network.</td>
+</tr>
+<tr>
+<td><strong><code>otto-device</code></strong></td>
+<td>each machine</td>
+<td>The one service a machine keeps running: a systemd unit on Linux, a launchd agent on macOS. It holds the machine's link to the hub, and serves the machine's chats, files, terminal, status, desktop and <code>otto exec</code> over it.</td>
+</tr>
+<tr>
+<td><strong>The <code>otto</code> CLI</strong></td>
+<td>each machine</td>
+<td>What agents, people and scripts run. It reaches the hub through the machine's own link.</td>
+</tr>
+<tr>
+<td><strong>Adapters</strong></td>
+<td>each machine</td>
+<td>Per-agent setup for Claude Code and Codex: where the instructions go, how a session is named, what is allowed without asking.</td>
+</tr>
+<tr>
+<td><strong>The Otto app</strong></td>
+<td>the phone</td>
+<td>Holds the phone's link. Shows the second screen over any app, runs the browser that agents drive, and serves the device API (screen, taps, typing, installs, logs).</td>
+</tr>
+<tr>
+<td><strong>The artifact hub</strong></td>
+<td>the hub</td>
+<td>Keeps every version of what agents publish, and renders previews.</td>
+</tr>
+<tr>
+<td><strong>Bots and schedules</strong></td>
+<td>a machine you choose</td>
+<td>A long-running agent on Telegram, the voice assistant, and prompts that run at a set time. The relay reaches them over that machine's link.</td>
+</tr>
+</tbody>
+</table></div>
+<h2>The tunnel</h2>
+<figure class="fig tunnel"><svg class="neon" viewBox="0 0 360 214" role="img" aria-label="A machine and the hub. The machine keeps one control link open to the hub, and opens separate pipes for files over HTTP, the terminal over a WebSocket and the desktop over VNC. The machine dials out; the hub never dials."><defs><linearGradient id="gt" gradientUnits="userSpaceOnUse" x1="98" y1="0" x2="262" y2="0"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient></defs><text class="t mid" x="53" y="20">A machine</text><text class="t mid" x="307" y="20">Hub</text><rect class="ic dev" x="8" y="32" width="90" height="150" rx="14" /><rect class="ic hubc" x="262" y="32" width="90" height="150" rx="14" /><text class="c mid" x="53" y="104">otto-device</text><text class="d mid" x="53" y="120">dials out</text><text class="c mid" x="307" y="104">relay</text><text class="d mid" x="307" y="120">never dials</text><g stroke="url(#gt)"><path class="wire" d="M98 62.01H262" style="opacity:.8" /><path class="wire" d="M98 100.01H262" /><path class="flow" d="M98 100.01H262" /><path class="wire" d="M98 132.01H262" /><path class="flow" d="M98 132.01H262" /><path class="wire" d="M98 164.01H262" /><path class="flow" d="M98 164.01H262" /></g><text class="la mid" x="180" y="54">control link · always open</text><text class="c mid" x="180" y="92">pipe · HTTP · files</text><text class="c mid" x="180" y="124">pipe · WebSocket · terminal</text><text class="c mid" x="180" y="156">pipe · VNC · desktop</text><text class="d mid" x="180" y="204">The tunnel carries bytes. The protocols inside are standard.</text></svg></figure>
+
+<ul>
+<li><strong>Every connection is outbound.</strong> A machine or the phone dials the hub; the hub never dials back. Nothing listens on a machine or on the phone.</li>
+<li><strong>One control link, many pipes.</strong> Each peer keeps one control link open. When the hub needs to reach something on a peer, it asks over the control link, and the peer opens a fresh pipe back to the hub. The pipe is a raw byte stream.</li>
+<li><strong>Standard protocols ride inside.</strong> Chrome DevTools for the phone's browser, plain HTTP for the device API and files, WebSockets for the terminal, VNC for desktops. The tunnel doesn't parse any of them.</li>
+<li><strong>Two carriers, one tunnel.</strong> Over the internet each connection is one WebSocket (<code>/link</code> for a control link, <code>/pipe</code> for a pipe) with TLS from the HTTPS edge. On a private network the same connections are plain TCP. Moving from one to the other changed nothing inside the pipes.</li>
+<li><strong>Every link is authenticated before it carries anything.</strong> A machine signs a fresh challenge with its key; the phone presents its token. See the <a href="../security/">security model</a>.</li>
+</ul>
+<h2>What happens when…</h2>
+<h3>…an agent on your laptop takes a screenshot of your phone</h3>
+<figure class="fig flow"><svg class="neon" viewBox="0 0 360 250" role="img" aria-label="On the laptop, the agent runs the otto CLI, which talks to otto-device. The laptop&#x27;s link carries the request to the relay on the hub, which checks the key and passes bytes on. A pipe carries it to the Otto app on the phone. Both connections were dialled towards the hub; the phone listens on nothing."><defs><linearGradient id="gf1" gradientUnits="userSpaceOnUse" x1="106" y1="0" x2="136" y2="0"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient><linearGradient id="gf2" gradientUnits="userSpaceOnUse" x1="224" y1="0" x2="254" y2="0"><stop offset="0" stop-color="var(--hub)" /><stop offset="1" stop-color="var(--phone)" /></linearGradient></defs><text class="t mid" x="62" y="20">Your laptop</text><text class="t mid" x="180" y="20">Hub</text><text class="t mid" x="298" y="20">Phone</text><rect class="ic dev" x="8" y="32" width="108" height="170" rx="14" /><rect class="ic hubc" x="126" y="32" width="108" height="170" rx="14" /><rect class="ic ph" x="244" y="32" width="108" height="170" rx="14" /><g stroke="var(--dev)"><path class="wire" d="M62 76V98" /><path class="flow" d="M62 76V98" /><path class="wire" d="M62 122V150" /><path class="flow" d="M62 122V150" /></g><g stroke="url(#gf1)"><path class="wire" d="M106 162.01H136" /><path class="flow" d="M106 162.01H136" /></g><g stroke="url(#gf2)"><path class="wire" d="M224 162.01H254" /><path class="flow" d="M224 162.01H254" /></g><rect class="tag" x="18" y="52" width="88" height="24" rx="12" /><text class="c mid" x="62" y="68">your agent</text><rect class="tag" x="18" y="98" width="88" height="24" rx="12" /><text class="c mid" x="62" y="114">otto CLI</text><rect class="tag" x="18" y="150" width="88" height="24" rx="12" /><text class="c mid" x="62" y="166">otto-device</text><text class="d mid" x="62" y="190">its user only</text><rect class="tag" x="136" y="150" width="88" height="24" rx="12" /><text class="c mid" x="180" y="166">relay</text><text class="d mid" x="180" y="68">checks the key,</text><text class="d mid" x="180" y="82">passes bytes on</text><text class="d mid" x="180" y="190">never dials out</text><rect class="tag" x="254" y="150" width="88" height="24" rx="12" /><text class="c mid" x="298" y="166">Otto app</text><text class="d mid" x="298" y="68">screen · taps</text><text class="d mid" x="298" y="82">browser · installs</text><text class="d mid" x="298" y="190">listens on nothing</text><text class="lc mid" x="121" y="220">link</text><text class="la mid" x="239" y="220">pipe</text><text class="d mid" x="180" y="242">Both dialled from the outside in, towards the hub.</text></svg></figure>
+
+<ol>
+<li>The agent runs <code>otto phone screenshot</code>.</li>
+<li>The CLI talks to <code>otto-device</code> on a local port, which answers only the user Otto runs as.</li>
+<li><code>otto-device</code> passes the request to the hub over the laptop's link.</li>
+<li>The relay asks the phone, over the phone's link, to open a pipe.</li>
+<li>The request goes down that pipe to the app's device API as plain HTTP.</li>
+<li>The image comes back the same way, and the CLI prints the path of the saved file.</li>
+</ol>
+<p>The agent never learns where the phone is, and the phone never accepts a connection.</p>
+<h3>…an agent opens a page in your phone's browser</h3>
+<ol>
+<li>The agent runs <code>otto browser open &lt;url&gt; --name "Flight check"</code>.</li>
+<li>The relay drives the browser in the Otto app with the Chrome DevTools protocol, through a pipe to the phone.</li>
+<li>Each agent session gets its own named tab group, so you can tell at a glance which tabs are whose.</li>
+<li>The agent works from <code>otto browser snapshot</code>, a text tree of the page with a reference for each element, and acts with <code>otto browser click</code> and <code>otto browser type</code>.</li>
+<li>You can watch, and take over the same tab for a login or a payment.</li>
+</ol>
+<h3>…you open a machine's terminal from the phone</h3>
+<ol>
+<li>You pick the machine's row and the Terminal column in the app's machine grid.</li>
+<li>The app asks the hub for <code>/devices/&lt;name&gt;/terminal</code>.</li>
+<li>The relay has that machine open a pipe, and the WebSocket rides it untouched.</li>
+<li>On the machine, <code>otto-device</code> attaches the pipe to a tmux session, so the terminal survives a dropped connection.</li>
+</ol>
+<p>Files, status and the desktop work the same way, each with its own protocol in the pipe.</p>
+<h3>…you call Otto and ask for something</h3>
+<ol>
+<li>The app opens a voice call to the assistant, a long-running agent.</li>
+<li>The assistant lists your machines and their chats with <code>otto devices</code> and <code>otto sessions list --device all</code>.</li>
+<li>It sends the task into the right chat with <code>otto sessions send --device &lt;name&gt;</code>, or starts a new one with <code>otto sessions start</code>.</li>
+<li>The chat's answer comes back to the assistant, which speaks it.</li>
+</ol>
+<h3>…a schedule fires at 02:00</h3>
+<ol>
+<li>The hub is awake, so it holds the schedule.</li>
+<li>If the schedule names a machine that is asleep, the hub wakes it if it can.</li>
+<li>The prompt runs there as a fresh chat, or as a message into an existing one.</li>
+<li>The run reports back with <code>otto send</code>, for example on Telegram.</li>
+</ol>
+<h2>A machine's components</h2>
+<p>Every machine offers the same components, one interface each, with a per-platform implementation only where the platform matters. A machine says which it offers, each can be turned off, and the app shows exactly those.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Interface</th>
+<th>How it's built</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>chats</strong></td>
+<td>list, send, start</td>
+<td>Reads the agents' own sessions through their adapters.</td>
+</tr>
+<tr>
+<td><strong>exec</strong></td>
+<td><code>otto exec --device &lt;name&gt; -- '&lt;command&gt;'</code></td>
+<td>Runs a command there; its output comes back, and its exit code becomes <code>otto</code>'s. Logged on the machine, time-limited, output capped.</td>
+</tr>
+<tr>
+<td><strong>files</strong></td>
+<td>HTTP: list, info, raw (with Range requests)</td>
+<td>One implementation in Node, the same everywhere. The user's home folder, read-only.</td>
+</tr>
+<tr>
+<td><strong>terminal</strong></td>
+<td>a WebSocket</td>
+<td>tmux on a pty, so nothing native has to be built.</td>
+</tr>
+<tr>
+<td><strong>desktop</strong></td>
+<td>a WebSocket carrying VNC</td>
+<td>Linux: a virtual display with its own session, independent of the machine's screen. macOS: the system's own Screen Sharing, which works with the lid shut.</td>
+</tr>
+<tr>
+<td><strong>status</strong></td>
+<td>HTTP, one JSON shape</td>
+<td>Uptime, load, CPU, memory, disks, temperatures, battery: <code>/proc</code> and <code>/sys</code> on Linux; <code>vm_stat</code>, <code>sysctl</code> and <code>pmset</code> on macOS.</td>
+</tr>
+</tbody>
+</table></div>
+<h2>The repository</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>box/relay</code></td>
+<td>the hub: the tunnel and its door, the machines and their keys, the phone's browser and device API</td>
+</tr>
+<tr>
+<td><code>box/device</code></td>
+<td><code>otto-device</code>: a machine's link, and its chats, files, terminal, desktop, status and <code>otto exec</code></td>
+</tr>
+<tr>
+<td><code>box/bots</code></td>
+<td>bots (Telegram), schedules and the voice assistant</td>
+</tr>
+<tr>
+<td><code>cli</code></td>
+<td>the <code>otto</code> command, and shared code (keys, the local-port check)</td>
+</tr>
+<tr>
+<td><code>mcp</code></td>
+<td>the eyes MCP server (screenshots, inline)</td>
+</tr>
+<tr>
+<td><code>android</code></td>
+<td>the Otto app: second screen, browser, device API, machine grid, voice</td>
+</tr>
+<tr>
+<td><code>web</code></td>
+<td>the web pages the app shows (terminal, desktop), and the UI for desktop browsers</td>
+</tr>
+<tr>
+<td><code>adapters</code></td>
+<td>per-agent setup: Claude Code, Codex</td>
+</tr>
+<tr>
+<td><code>install</code></td>
+<td>service units, desktop providers (Linux and macOS), an example config</td>
+</tr>
+</tbody>
+</table></div>
+<p>The relay, the device service and the CLI are TypeScript on Node 22. The app is Kotlin with Jetpack Compose.</p>
+        <p class="next">Next: <a href="../../docs/security/">Security model</a></p>
+        <p class="fine">This page as <a href="../../docs/architecture.md">Markdown</a> · all the docs as <a href="../../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>
+      </main>
+    </div>
+    <footer>
+      <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
+    </footer>
+  </body>
+</html>

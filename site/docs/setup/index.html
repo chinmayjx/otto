@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Set it up · Otto docs</title>
+    <meta name="description" content="Setting up the hub, each machine and the phone." />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:title" content="Set it up · Otto docs" />
+    <meta property="og:description" content="Setting up the hub, each machine and the phone." />
+    <link rel="canonical" href="https://chinmayjain.me/otto/docs/setup/" />
+    <link rel="alternate" type="text/markdown" href="https://chinmayjain.me/otto/docs/setup.md" title="This page as Markdown" />
+    <link rel="alternate" type="text/plain" href="https://chinmayjain.me/otto/llms-full.txt" title="All of Otto's documentation as one text file" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../style.css?v=9" />
+  </head>
+  <body>
+    <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
+    <header class="bar">
+      <a class="mark" href="../../"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
+      <nav>
+        <a href="../../docs/">Docs</a>
+        <a href="../../#install">Set it up</a>
+        <a href="https://github.com/chinmayjx/otto">GitHub</a>
+      </nav>
+    </header>
+    <div class="docs">
+      <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/">Security model</a><a href="../../docs/setup/" aria-current="page">Set it up</a><a href="../../docs/cli/">The otto command</a></nav>
+      <main class="doc">
+<h1>Set it up</h1>
+<p>Three places: the hub, each machine, the phone. Otto is early, and parts of this are still done by hand.</p>
+<h2>1. The hub</h2>
+<p>Any small machine that stays on. It needs Node 22 or newer.</p>
+<pre><code class="language-sh">git clone https://github.com/chinmayjx/otto &amp;&amp; cd otto
+npm ci &amp;&amp; npm run build
+</code></pre>
+<ul>
+<li>Set <code>[relay] door_port</code> in <code>~/.config/otto/config.toml</code> (see <code>install/config.example.toml</code>).</li>
+<li>Run the relay as a service (<code>install/otto-relay.service</code>) behind your HTTPS edge, for example Caddy or a Cloudflare Tunnel.</li>
+</ul>
+<p>The hub needs no inbound port other than the door, and no outbound access at all.</p>
+<h2>2. Each machine</h2>
+<p>Linux or macOS, with a checkout built the same way.</p>
+<pre><code class="language-sh">otto setup --hub wss://door.example.com
+</code></pre>
+<ul>
+<li>The machine makes its key and asks to join.</li>
+<li>Your phone shows "<em>name</em> wants to join your hub" with six digits. The machine prints the same six. If they match, tap Approve.</li>
+<li>Setup then installs <code>otto-device</code> as a service: systemd on Linux, launchd on macOS.</li>
+</ul>
+<p>Without the phone at hand, make a one-use code on the hub and join with it:</p>
+<pre><code class="language-sh">otto devices invite                                          # on the hub
+otto setup --hub wss://door.example.com --code ABCDE-FGHJK   # on the machine
+</code></pre>
+<h2>3. The phone</h2>
+<p>Install the Otto app on Android, then open the link that <code>otto pair</code> prints on the hub. <code>otto pair --qr</code> shows it as a QR code.</p>
+<h2>Using it</h2>
+<pre><code class="language-sh">otto devices                                     # each machine: online or not, since when, its agents
+otto sessions list --device all                  # every online machine's chats
+otto sessions send --device lenovo &lt;chat&gt; &quot;…&quot;     # a message into one
+otto sessions start --device lenovo --cwd ~/code/app &quot;…&quot;   # a new chat there, in the background
+otto exec --device lenovo -- 'ls ~/code'          # a command there: its output here
+</code></pre>
+<p>Then see <a href="../cli/">the <code>otto</code> command</a> for everything else.</p>
+        <p class="next">Next: <a href="../../docs/cli/">The otto command</a></p>
+        <p class="fine">This page as <a href="../../docs/setup.md">Markdown</a> · all the docs as <a href="../../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>
+      </main>
+    </div>
+    <footer>
+      <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
+    </footer>
+  </body>
+</html>

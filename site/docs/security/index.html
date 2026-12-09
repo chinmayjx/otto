@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Security model · Otto docs</title>
+    <meta name="description" content="What Otto protects against, how machines and the phone prove who they are, who may do what, and what is not solved yet." />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:title" content="Security model · Otto docs" />
+    <meta property="og:description" content="What Otto protects against, how machines and the phone prove who they are, who may do what, and what is not solved yet." />
+    <link rel="canonical" href="https://chinmayjain.me/otto/docs/security/" />
+    <link rel="alternate" type="text/markdown" href="https://chinmayjain.me/otto/docs/security.md" title="This page as Markdown" />
+    <link rel="alternate" type="text/plain" href="https://chinmayjain.me/otto/llms-full.txt" title="All of Otto's documentation as one text file" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../style.css?v=9" />
+  </head>
+  <body>
+    <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
+    <header class="bar">
+      <a class="mark" href="../../"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
+      <nav>
+        <a href="../../docs/">Docs</a>
+        <a href="../../#install">Set it up</a>
+        <a href="https://github.com/chinmayjx/otto">GitHub</a>
+      </nav>
+    </header>
+    <div class="docs">
+      <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/" aria-current="page">Security model</a><a href="../../docs/setup/">Set it up</a><a href="../../docs/cli/">The otto command</a></nav>
+      <main class="doc">
+<h1>Security model</h1>
+<p>Otto lets software on your machines tap your phone's screen, use your logged-in browser and run commands on your other machines. That is as dangerous as it sounds, so security is the core of the design, not a layer on top.</p>
+<h2>In short</h2>
+<ul>
+<li><strong>Nothing listens.</strong> Machines and the phone dial out to the hub. The hub itself opens no connections.</li>
+<li><strong>Keys, not passwords.</strong> Each machine has its own Ed25519 key. The private half never leaves the machine.</li>
+<li><strong>You approve every machine</strong>, on your phone, after matching six digits.</li>
+<li><strong>The phone can look, but not run.</strong> The app can open a machine's files, terminal and desktop. It can't run commands on a machine, remove machines or mint invites.</li>
+<li><strong>No provider credentials, ever.</strong> Otto never holds, proxies or reads them.</li>
+<li><strong>The gaps are listed</strong>, at the end of this page.</li>
+</ul>
+<h2>What it protects against</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Threat</th>
+<th>What stops it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Someone on the internet who reaches the hub</strong></td>
+<td>Without a machine's private key or the phone's token they can't link or use anything. All they can do is ask to join, which puts a prompt on your phone that you deny.</td>
+</tr>
+<tr>
+<td><strong>Another user on the same machine, or a compromised web app running there</strong></td>
+<td>Otto's local ports refuse every user but Otto's own.</td>
+</tr>
+<tr>
+<td><strong>A machine you didn't add</strong></td>
+<td>Being on the same network doesn't get a machine onto your hub. You approve every new machine.</td>
+</tr>
+<tr>
+<td><strong>The app turned against your machines</strong></td>
+<td>From the phone you can open a machine's files, terminal or desktop, where you see what's happening. The app can't run commands on a machine, remove machines or let new ones in silently.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>What it doesn't try to stop:</strong> someone who already controls your hub or your phone. Those are the keys; whoever holds them holds everything.</p>
+<h2>Machines: keys, not passwords</h2>
+<figure class="fig join"><svg class="neon" viewBox="0 0 360 290" role="img" aria-label="A new machine runs otto setup and shows six digits, 482 913. It sends only its public key to the hub. The hub asks the owner&#x27;s phone, which shows &quot;laptop wants to join your hub&quot; with the same six digits and Approve and Deny buttons."><text class="t" x="10" y="20">New machine</text><text class="t mid" x="283" y="20">Your phone</text><rect class="ic dev" x="8" y="32" width="170" height="92" rx="14" /><text class="d" x="22" y="56" style="font-family:var(--mono);font-size:9.5px">$ otto setup --hub wss://…</text><text class="d" x="22" y="78">asked to join. Check:</text><text class="lc" x="22" y="106" style="font:600 20px var(--mono)">482 913</text><rect class="panel" x="228" y="32" width="110" height="206" rx="22" /><rect class="ic ph" x="228" y="32" width="110" height="206" rx="22" /><path class="ic ph" d="M271 45h24" /><text class="c mid" x="283" y="82" style="font-weight:600">laptop</text><text class="d mid" x="283" y="97">wants to join</text><text class="d mid" x="283" y="111">your hub</text><text class="t mid" x="283" y="146" style="font:600 20px var(--mono);fill:var(--phone)">482 913</text><rect x="244" y="166" width="78" height="24" rx="12" style="fill:var(--art);filter:var(--glow)" /><text class="mid" x="283" y="182" style="font-size:11px;font-weight:600;fill:var(--accent-ink)">Approve</text><rect class="tag" x="244" y="198" width="78" height="24" rx="12" /><text class="c mid" x="283" y="214">Deny</text><rect class="ic hubc" x="8" y="176" width="150" height="62" rx="14" /><text class="t" x="22" y="202">Hub</text><text class="d" x="22" y="222">keeps the public half only</text><g stroke="var(--dev)"><path class="wire" d="M93 124V176" /><path class="flow" d="M93 124V176" /></g><g stroke="var(--art)"><path class="wire" d="M158 207.01H228" /><path class="flow" d="M158 207.01H228" /></g><text class="lc" x="101" y="154">public key</text><text class="la mid" x="193" y="198">asks you</text><text class="d mid" x="180" y="266">The same six digits on both screens:</text><text class="d mid" x="180" y="281">it is the machine in front of you.</text></svg></figure>
+
+<ul>
+<li><strong>Each machine makes its own Ed25519 key</strong> at <code>otto setup</code>. The private half sits in a file only the machine's user can read. The hub keeps only the public half.</li>
+<li><strong>Every link starts with a challenge.</strong> The hub sends a fresh random nonce, the machine signs it, and the hub checks the signature against the key it kept. No secret crosses the wire, so a recorded session is useless to anyone who replays it.</li>
+<li><strong>Joining needs you.</strong><ul>
+<li>A new machine sends its public key and asks to join.</li>
+<li>Your phone shows "<em>laptop</em> wants to join your hub", with six digits derived from that key.</li>
+<li>The machine prints the same six digits, so you can tell it's the machine in front of you and not someone else who asked at the same moment.</li>
+<li>You approve or deny on the phone, or with <code>otto devices approve</code> on the hub.</li>
+<li>An unanswered ask lapses after 10 minutes, and at most five can wait at once, so nobody can flood your phone.</li>
+</ul>
+</li>
+<li><strong>Without your phone at hand,</strong> a machine can join with an invite code. <code>otto devices invite</code> on the hub gives a one-use code that expires in 30 minutes. The hub keeps only the code's hash.</li>
+<li><strong>Taking over a name needs approval too.</strong> The phone's prompt says the machine replaces an existing one. Once you approve, the old key stops working and its link is dropped at once.</li>
+<li><strong>Removing a machine</strong> (<code>otto devices rm</code>, on the hub only) forgets its key and drops its link.</li>
+</ul>
+<h2>The phone</h2>
+<ul>
+<li>The phone pairs with a link the hub prints (<code>otto pair</code>, or a QR code). The link carries a random token, which the phone presents on its link to the hub.</li>
+<li>Everything the app asks of the hub goes through pipes opened on that authenticated link. The hub's API isn't reachable any other way.</li>
+<li>Agents reach the phone's browser and screen only through the hub. The phone listens on nothing.</li>
+</ul>
+<h2>The wire</h2>
+<ul>
+<li><strong>The door uses TLS</strong>, as WebSockets behind the hub's HTTPS edge.</li>
+<li><strong>It has no login page in front of it, on purpose.</strong> Phones and machines aren't browsers, and each proves who it is with its key or the phone's token.</li>
+<li><strong>The hub sees each peer's real address</strong>, so its log says who connected from where.</li>
+<li><strong>The hub opens no connections.</strong> Everything dials in, so the hub's own outbound traffic can be blocked outright. The reference deployment does block it.</li>
+</ul>
+<h2>Who may do what</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th></th>
+<th>the phone (app)</th>
+<th>a machine (its CLI)</th>
+<th>the hub itself</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>see machines and their chats; start or message a chat</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>a machine's files, terminal, desktop and status</td>
+<td>yes</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>otto exec</code> on a machine</td>
+<td><strong>no</strong></td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>the phone's browser and screen</td>
+<td></td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>approve or deny a joining machine</td>
+<td>yes</td>
+<td></td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invite codes; remove a machine</td>
+<td></td>
+<td></td>
+<td>yes</td>
+</tr>
+</tbody>
+</table></div>
+<h2>On each machine</h2>
+<ul>
+<li><strong>Local ports answer only Otto's own user.</strong> For each connection, Otto asks the kernel which user opened it (<code>/proc/net/tcp</code> on Linux, <code>lsof</code> on macOS). Anyone else gets a 403, including a web app running as another user on the same box. There is no token to leak, because the kernel itself is the check.</li>
+<li><strong>Each component can be turned off</strong> per machine: <code>exec</code>, <code>files</code>, <code>terminal</code>, <code>status</code> and the desktop.</li>
+<li><strong>Files are read-only</strong>, and limited to the user's home folder.</li>
+<li><strong><code>otto exec</code> is logged on the machine that runs it</strong>: who asked, the command, the folder and the exit code. It has a time limit, and its output is capped.</li>
+<li><strong>A desktop's password never leaves its machine.</strong> The device logs in to its own VNC server and hands the app a session that needs no password.</li>
+</ul>
+<h2>The agents</h2>
+<ul>
+<li>Otto never holds, proxies or reads a provider's credentials. Each agent runs on its own subscription, signed in its own way.</li>
+<li>Adapters allow as little as possible without a prompt. For Claude Code that is <code>otto send</code> alone, so a chat nobody is watching can still reply. Every other <code>otto</code> command goes through the agent's own permission checks.</li>
+</ul>
+<h2>The hub, as the author runs it</h2>
+<p>The hub is a small cloud machine. Each piece on it runs in its own gVisor sandbox:</p>
+<ul>
+<li><strong>The relay</strong> has a read-only root, no Linux capabilities, a memory cap, its own network, and no outbound connections at all.</li>
+<li><strong>The HTTPS edge</strong> (Caddy and a Cloudflare Tunnel) can reach only the services it fronts.</li>
+<li><strong>No sandbox</strong> can reach the host or the cloud's instance-metadata endpoint.</li>
+<li><strong>Secrets</strong> are passed in as environment variables, never written into an app's folder.</li>
+</ul>
+<h2>What isn't solved yet</h2>
+<p>A security model is only as good as its list of gaps, so here they are.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Gap</th>
+<th>Next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>The machines' files, terminal and desktop pages</strong> still reach the app over a private network, with no login of their own.</td>
+<td>Serve them through the door, authorized by the phone's link.</td>
+</tr>
+<tr>
+<td><strong>The phone's token is a bearer secret.</strong> Anyone who copies it can pose as your phone.</td>
+<td>A key in the Android Keystore, which can't be copied off the phone, signing a challenge the way the machines' keys do.</td>
+</tr>
+<tr>
+<td><strong>The door does no rate limiting of its own</strong>, beyond what the edge in front of it does.</td>
+<td>Limits in the relay.</td>
+</tr>
+<tr>
+<td><strong>No end-to-end encryption past the hub.</strong> Traffic is encrypted on the wire, but the hub can read it.</td>
+<td>It's your hub, but it is one more place to protect.</td>
+</tr>
+<tr>
+<td><strong>The app's access to the phone is all or nothing.</strong></td>
+<td>Permission levels: the phone's browser without its screen, or its screen without installs.</td>
+</tr>
+</tbody>
+</table></div>
+        <p class="next">Next: <a href="../../docs/setup/">Set it up</a></p>
+        <p class="fine">This page as <a href="../../docs/security.md">Markdown</a> · all the docs as <a href="../../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>
+      </main>
+    </div>
+    <footer>
+      <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
+    </footer>
+  </body>
+</html>

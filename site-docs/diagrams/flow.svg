@@ -1,0 +1,25 @@
+<svg class="neon" viewBox="0 0 360 250" role="img" aria-label="ALT">
+<defs>
+<linearGradient id="gf1" gradientUnits="userSpaceOnUse" x1="106" y1="0" x2="136" y2="0"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient>
+<linearGradient id="gf2" gradientUnits="userSpaceOnUse" x1="224" y1="0" x2="254" y2="0"><stop offset="0" stop-color="var(--hub)" /><stop offset="1" stop-color="var(--phone)" /></linearGradient>
+</defs>
+<text class="t mid" x="62" y="20">Your laptop</text><text class="t mid" x="180" y="20">Hub</text><text class="t mid" x="298" y="20">Phone</text>
+<rect class="ic dev" x="8" y="32" width="108" height="170" rx="14" />
+<rect class="ic hubc" x="126" y="32" width="108" height="170" rx="14" />
+<rect class="ic ph" x="244" y="32" width="108" height="170" rx="14" />
+<g stroke="var(--dev)"><path class="wire" d="M62 76V98" /><path class="flow" d="M62 76V98" /><path class="wire" d="M62 122V150" /><path class="flow" d="M62 122V150" /></g>
+<g stroke="url(#gf1)"><path class="wire" d="M106 162.01H136" /><path class="flow" d="M106 162.01H136" /></g>
+<g stroke="url(#gf2)"><path class="wire" d="M224 162.01H254" /><path class="flow" d="M224 162.01H254" /></g>
+<rect class="tag" x="18" y="52" width="88" height="24" rx="12" /><text class="c mid" x="62" y="68">your agent</text>
+<rect class="tag" x="18" y="98" width="88" height="24" rx="12" /><text class="c mid" x="62" y="114">otto CLI</text>
+<rect class="tag" x="18" y="150" width="88" height="24" rx="12" /><text class="c mid" x="62" y="166">otto-device</text>
+<text class="d mid" x="62" y="190">its user only</text>
+<rect class="tag" x="136" y="150" width="88" height="24" rx="12" /><text class="c mid" x="180" y="166">relay</text>
+<text class="d mid" x="180" y="68">checks the key,</text><text class="d mid" x="180" y="82">passes bytes on</text>
+<text class="d mid" x="180" y="190">never dials out</text>
+<rect class="tag" x="254" y="150" width="88" height="24" rx="12" /><text class="c mid" x="298" y="166">Otto app</text>
+<text class="d mid" x="298" y="68">screen · taps</text><text class="d mid" x="298" y="82">browser · installs</text>
+<text class="d mid" x="298" y="190">listens on nothing</text>
+<text class="lc mid" x="121" y="220">link</text><text class="la mid" x="239" y="220">pipe</text>
+<text class="d mid" x="180" y="242">Both dialled from the outside in, towards the hub.</text>
+</svg>

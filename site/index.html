@@ -8,16 +8,20 @@
     <meta name="color-scheme" content="dark light" />
     <meta property="og:title" content="Otto: all your agents, all your machines, one phone" />
     <meta property="og:description" content="The control centre for the AI agents on your laptops and cloud boxes, on your phone." />
+    <link rel="canonical" href="https://chinmayjain.me/otto/" />
+    <link rel="alternate" type="text/plain" href="https://chinmayjain.me/otto/llms-full.txt" title="All of Otto's documentation as one text file" />
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Otto","description":"The control centre for the AI coding agents on your machines, on your phone. No agent of its own; machines and the phone dial out to a hub you run.","url":"https://chinmayjain.me/otto/","codeRepository":"https://github.com/chinmayjx/otto","license":"https://opensource.org/licenses/MIT","programmingLanguage":["TypeScript","Kotlin"],"author":{"@type":"Person","name":"Chinmay Jain","url":"https://chinmayjain.me"},"hasPart":[{"@type":"TechArticle","name":"Design decisions","url":"https://chinmayjain.me/otto/docs/design/"},{"@type":"TechArticle","name":"Architecture","url":"https://chinmayjain.me/otto/docs/architecture/"},{"@type":"TechArticle","name":"Security model","url":"https://chinmayjain.me/otto/docs/security/"}]}</script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="style.css?v=6" />
+    <link rel="stylesheet" href="style.css?v=9" />
   </head>
   <body>
     <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
     <header class="bar">
       <a class="mark" href="./"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
       <nav>
+        <a href="docs/">Docs</a>
         <a href="#machines">Machines</a>
         <a href="#install">Set it up</a>
         <a href="https://github.com/chinmayjx/otto">GitHub</a>
@@ -33,6 +37,7 @@
           <div class="actions">
             <a class="button primary" href="https://github.com/chinmayjx/otto">View on GitHub</a>
             <a class="button" href="#install">Set it up</a>
+            <a class="button" href="docs/">Read the docs</a>
           </div>
           <p class="works"><span>Works with</span><b>Claude Code</b><b>Codex</b><b>Antigravity</b><span>and any agent that can run a command</span></p>
         </div>
@@ -260,7 +265,18 @@
           <li><b>Add each machine.</b><span>One command on a laptop, a Mac or a cloud box. Your phone asks you to approve it: match six digits and tap.</span><code>otto setup --hub my-hub --name laptop</code></li>
           <li><b>Pair your phone.</b><span>Install the Otto app on Android and scan the code.</span><code>otto pair --qr</code></li>
         </ol>
-        <p class="fine">Early access: parts of the setup are still by hand. The <a href="https://github.com/chinmayjx/otto#readme">README</a> has the details.</p>
+        <p class="fine">Early access: parts of the setup are still by hand. The <a href="docs/setup/">setup guide</a> has the details.</p>
+      </section>
+
+      <section class="under" id="docs">
+        <h2>How it’s built</h2>
+        <p class="lede">The design, the architecture and the security model are written down in full.</p>
+        <ul class="deeper">
+          <li><a href="docs/design/"><svg class="neon ci" viewBox="0 0 44 44" aria-hidden="true"><g class="ic dev"><path d="M22 38V24M22 24C22 15 9 17 9 7M22 24C22 15 35 17 35 7" /><path d="M5 10l4-4 4 4M31 10l4-4 4 4" /></g></svg><b>Design decisions</b><span>Eight choices, each made against an easier alternative: no agent of its own, one command as the interface, machines that dial out.</span></a></li>
+          <li><a href="docs/architecture/"><svg class="neon ci" viewBox="0 0 44 44" aria-hidden="true"><g class="ic hubc"><rect x="14" y="16" width="16" height="12" rx="3.5" /><rect x="3" y="3" width="10" height="7" rx="2" /><rect x="31" y="3" width="10" height="7" rx="2" /><rect x="18" y="33" width="8" height="9" rx="2.5" /><path d="M8 10v3c0 3 8 0 9 3M36 10v3c0 3-8 0-9 3M22 28v5" /></g></svg><b>Architecture</b><span>The hub, the machines, the phone and the tunnel between them, and what happens when an agent runs a command.</span></a></li>
+          <li><a href="docs/security/"><svg class="neon ci" viewBox="0 0 44 44" aria-hidden="true"><g class="ic ph"><circle cx="13" cy="22" r="8" /><path d="M21 22h19M33 22v7M39 22v5M11 22h.01" /></g></svg><b>Security model</b><span>A key per machine, approval on your phone, who may do what, and the list of what isn’t solved yet.</span></a></li>
+        </ul>
+        <p class="fine"><a href="docs/">All the documentation</a> · <a href="docs/setup/">Set it up</a> · <a href="docs/cli/">The <code>otto</code> command</a></p>
       </section>
 
       <section class="faq">

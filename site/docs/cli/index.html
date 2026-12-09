@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The otto command · Otto docs</title>
+    <meta name="description" content="Every command an agent or a person can run." />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:title" content="The otto command · Otto docs" />
+    <meta property="og:description" content="Every command an agent or a person can run." />
+    <link rel="canonical" href="https://chinmayjain.me/otto/docs/cli/" />
+    <link rel="alternate" type="text/markdown" href="https://chinmayjain.me/otto/docs/cli.md" title="This page as Markdown" />
+    <link rel="alternate" type="text/plain" href="https://chinmayjain.me/otto/llms-full.txt" title="All of Otto's documentation as one text file" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../../style.css?v=9" />
+  </head>
+  <body>
+    <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
+    <header class="bar">
+      <a class="mark" href="../../"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
+      <nav>
+        <a href="../../docs/">Docs</a>
+        <a href="../../#install">Set it up</a>
+        <a href="https://github.com/chinmayjx/otto">GitHub</a>
+      </nav>
+    </header>
+    <div class="docs">
+      <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/">Security model</a><a href="../../docs/setup/">Set it up</a><a href="../../docs/cli/" aria-current="page">The otto command</a></nav>
+      <main class="doc">
+<h1>The <code>otto</code> command</h1>
+<p>One command is Otto's whole interface for agents, people and scripts. An agent learns it from <code>otto help</code>. This page groups the commands by what they reach.</p>
+<h2>The phone's browser</h2>
+<p>A real browser on your phone, signed in as you. Each agent session works in its own named tab group.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otto browser open &lt;url&gt; [--new] [--name N]</code></td>
+<td>Open a page. <code>--name</code> names the session's tab group, so you can find it.</td>
+</tr>
+<tr>
+<td><code>otto browser snapshot</code></td>
+<td>The page as an accessibility tree, with a reference such as <code>e12</code> for each element.</td>
+</tr>
+<tr>
+<td><code>otto browser click &lt;ref&gt;</code> · <code>type &lt;ref&gt; &lt;text&gt;</code> · <code>press &lt;key&gt;</code></td>
+<td>Act on an element.</td>
+</tr>
+<tr>
+<td><code>otto browser wait</code> · <code>back</code> · <code>eval &lt;js&gt;</code></td>
+<td>Wait for text, go back, run JavaScript.</td>
+</tr>
+<tr>
+<td><code>otto browser screenshot [--full]</code></td>
+<td>Save a PNG and print its path.</td>
+</tr>
+<tr>
+<td><code>otto browser tabs [select N]</code></td>
+<td>Every tab, by group. An agent can work in any tab, including one of yours.</td>
+</tr>
+</tbody>
+</table></div>
+<h2>The phone itself</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otto phone screenshot</code> · <code>ui</code></td>
+<td>The screen as an image, or as one line per element with its bounds.</td>
+</tr>
+<tr>
+<td><code>otto phone tap</code> · <code>longpress</code> · <code>swipe</code> · <code>type</code> · <code>paste</code> · <code>key</code></td>
+<td>Touch and type. Targets can be coordinates, text, an id or a description.</td>
+</tr>
+<tr>
+<td><code>otto phone launch &lt;package&gt;</code> · <code>current</code> · <code>packages</code> · <code>appinfo</code></td>
+<td>Open and inspect apps.</td>
+</tr>
+<tr>
+<td><code>otto phone install &lt;file.apk&gt;</code> · <code>uninstall</code> · <code>forcestop</code></td>
+<td>Install the app the agent just built.</td>
+</tr>
+<tr>
+<td><code>otto phone logcat [--package P]</code></td>
+<td>Read its logs.</td>
+</tr>
+<tr>
+<td><code>otto phone wait --text T</code></td>
+<td>Wait for something to appear or go.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>otto phone key back</code> is refused on a web page unless asked for explicitly, because it would leave the page and can end a session such as a checkout.</p>
+<h2>The second screen and artifacts</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otto show &lt;url&gt;</code></td>
+<td>Open a page in the second screen, over whatever app you're in.</td>
+</tr>
+<tr>
+<td><code>otto artifact publish &lt;file&gt; --title "…"</code></td>
+<td>Publish a report, a deck, a PDF or a page, and print its link. Every version is kept.</td>
+</tr>
+<tr>
+<td><code>otto clip &lt;id&gt;</code></td>
+<td>Read a clip: parts of the screen or of an artifact that you collected on the phone, with your notes.</td>
+</tr>
+</tbody>
+</table></div>
+<h2>Your machines</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otto devices</code></td>
+<td>Each machine: online or offline, since when, its agents.</td>
+</tr>
+<tr>
+<td><code>otto sessions list --device &lt;name\|all&gt;</code></td>
+<td>That machine's chats.</td>
+</tr>
+<tr>
+<td><code>otto sessions send --device &lt;name&gt; &lt;chat&gt; "…"</code></td>
+<td>A message into a chat, live.</td>
+</tr>
+<tr>
+<td><code>otto sessions start --device &lt;name&gt; --cwd &lt;dir&gt; "…"</code></td>
+<td>A new chat there, in the background.</td>
+</tr>
+<tr>
+<td><code>otto exec --device &lt;name&gt; -- '&lt;command&gt;'</code></td>
+<td>Run a command there. Its output comes back, and its exit code becomes <code>otto</code>'s.</td>
+</tr>
+<tr>
+<td><code>otto setup --hub &lt;hub&gt; [--code C]</code></td>
+<td>Make this machine a device on the hub.</td>
+</tr>
+<tr>
+<td><code>otto devices invite</code> · <code>joins</code> · <code>approve</code> · <code>deny</code> · <code>rm</code></td>
+<td>On the hub: let machines in, or remove them.</td>
+</tr>
+</tbody>
+</table></div>
+<h2>Messages and schedules</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otto send telegram "…"</code></td>
+<td>Message you on Telegram. <code>--file</code> sends a file.</td>
+</tr>
+<tr>
+<td><code>otto send otto_voice "…"</code></td>
+<td>Spoken if you're on a call, otherwise a notification.</td>
+</tr>
+<tr>
+<td><code>otto schedule add &lt;name&gt; --at HH:MM --prompt "…"</code></td>
+<td>Run a prompt at a time, as a fresh chat. Also <code>--cron</code> and <code>--once</code>.</td>
+</tr>
+<tr>
+<td><code>otto schedule add … --device &lt;name&gt;</code></td>
+<td>Run it on that machine. A machine that's asleep is woken if it can be.</td>
+</tr>
+<tr>
+<td><code>otto schedule list</code> · <code>runs</code> · <code>pause</code> · <code>rm</code></td>
+<td>Manage schedules and read what each run did.</td>
+</tr>
+<tr>
+<td><code>otto bot add &lt;name&gt; --channel telegram</code></td>
+<td>A long-running agent you text on Telegram.</td>
+</tr>
+</tbody>
+</table></div>
+<h2>Why a CLI</h2>
+<p>Any agent with a shell can run a command, the help text is the documentation, and a person can run exactly what the agent ran. See <a href="../design/">design decisions</a>.</p>
+        
+        <p class="fine">This page as <a href="../../docs/cli.md">Markdown</a> · all the docs as <a href="../../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>
+      </main>
+    </div>
+    <footer>
+      <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
+    </footer>
+  </body>
+</html>

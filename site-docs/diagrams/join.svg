@@ -1,0 +1,18 @@
+<svg class="neon" viewBox="0 0 360 290" role="img" aria-label="ALT">
+<text class="t" x="10" y="20">New machine</text><text class="t mid" x="283" y="20">Your phone</text>
+<rect class="ic dev" x="8" y="32" width="170" height="92" rx="14" />
+<text class="d" x="22" y="56" style="font-family:var(--mono);font-size:9.5px">$ otto setup --hub wss://…</text>
+<text class="d" x="22" y="78">asked to join. Check:</text>
+<text class="lc" x="22" y="106" style="font:600 20px var(--mono)">482 913</text>
+<rect class="panel" x="228" y="32" width="110" height="206" rx="22" /><rect class="ic ph" x="228" y="32" width="110" height="206" rx="22" /><path class="ic ph" d="M271 45h24" />
+<text class="c mid" x="283" y="82" style="font-weight:600">laptop</text><text class="d mid" x="283" y="97">wants to join</text><text class="d mid" x="283" y="111">your hub</text>
+<text class="t mid" x="283" y="146" style="font:600 20px var(--mono);fill:var(--phone)">482 913</text>
+<rect x="244" y="166" width="78" height="24" rx="12" style="fill:var(--art);filter:var(--glow)" /><text class="mid" x="283" y="182" style="font-size:11px;font-weight:600;fill:var(--accent-ink)">Approve</text>
+<rect class="tag" x="244" y="198" width="78" height="24" rx="12" /><text class="c mid" x="283" y="214">Deny</text>
+<rect class="ic hubc" x="8" y="176" width="150" height="62" rx="14" />
+<text class="t" x="22" y="202">Hub</text><text class="d" x="22" y="222">keeps the public half only</text>
+<g stroke="var(--dev)"><path class="wire" d="M93 124V176" /><path class="flow" d="M93 124V176" /></g>
+<g stroke="var(--art)"><path class="wire" d="M158 207.01H228" /><path class="flow" d="M158 207.01H228" /></g>
+<text class="lc" x="101" y="154">public key</text><text class="la mid" x="193" y="198">asks you</text>
+<text class="d mid" x="180" y="266">The same six digits on both screens:</text><text class="d mid" x="180" y="281">it is the machine in front of you.</text>
+</svg>
