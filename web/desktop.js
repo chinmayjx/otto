@@ -73,6 +73,10 @@ export async function desktop({ device = '', box = '' } = {}) {
   // A scroll that starts within SNAP degrees of straight up/down (or across) stays on that axis, as a page scrolls;
   // its direction is read once the finger has gone LOCK px, steadier than at SLOP.
   const SNAP = 25, LOCK = 16;
+  // A second tap this soon (ms) and this near (px on the phone) clicks exactly where the first did, so the desktop
+  // takes the two as a double-click: a finger never lands on the same pixel twice, and macOS wants nearly that.
+  const TWICE_MS = 450, TWICE_PX = 28;
+  let lastTap = null;
 
   let rfb, canvas, fbW = 0, fbH = 0, scale = 1, ox = +(localStorage.getItem('desktop.ox') || 0), oy = 0;
   let x0 = 0, y0 = 0, fitH = 0, lastTapY = 0; // the view's height without the keyboard (the zoom); where the last tap was (desktop px)
@@ -461,7 +465,12 @@ export async function desktop({ device = '', box = '' } = {}) {
     clearTimeout(g.timer);
     const [x, y] = fb(g.x, g.y);
     if (g.mode === 'pending' && hovering) { send(...fb(g.x0, g.y0), 0); ring(g.x0, g.y0); }
-    else if (g.mode === 'pending') { const p = fb(g.x0, g.y0); lastTapY = p[1]; follow = true; click(...p, BTN.left); }
+    else if (g.mode === 'pending') {
+      const near = lastTap && e.timeStamp - lastTap.t < TWICE_MS && Math.hypot(g.x0 - lastTap.cx, g.y0 - lastTap.cy) < TWICE_PX;
+      const p = near ? lastTap.p : fb(g.x0, g.y0);
+      lastTap = near ? null : { t: e.timeStamp, cx: g.x0, cy: g.y0, p }; // a third tap starts afresh
+      lastTapY = p[1]; follow = true; click(...p, BTN.left);
+    }
     else if (g.mode === 'armed' && hovering) { const p = fb(g.x0, g.y0); lastTapY = p[1]; follow = true; click(...p, BTN.left); setHover(false); }
     else if (g.mode === 'armed') click(...fb(g.x0, g.y0), BTN.right);
     else if (g.mode === 'drag') send(x, y, 0);
