@@ -235,7 +235,8 @@ class DeviceSheet(
     fun edgeAt(x: Float, y: Float): Int {
         val loc = IntArray(2)
         scroll.getLocationOnScreen(loc)
-        if (y < loc[1] || y >= loc[1] + scroll.height || x < loc[0] || x >= loc[0] + scroll.width) return 0
+        // Past the right edge (the sheet's margin) counts too: a thumb reaching for the edge lands there.
+        if (y < loc[1] || y >= loc[1] + scroll.height || x < loc[0]) return 0
         return when {
             x > loc[0] + scroll.width - dp(EDGE_DP) && scroll.canScrollHorizontally(1) -> 1
             x < loc[0] + dp(EDGE_DP) && scroll.canScrollHorizontally(-1) -> -1
