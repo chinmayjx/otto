@@ -323,14 +323,20 @@ export class Devices implements DeviceCheck {
   }
 
   /**
-   * A machine's files and status, for the app: GET /devices/<name>/files/<list|info|raw>?path=… and /status. Requests
+   * A machine's files and status, for the app: GET /devices/<name>/files/<list|info|raw>?path=… and /status, and
+   * POST /devices/<name>/rtc (the desktop page's WebRTC offer, answered by the machine). Requests
    * go to the device as they are, and its answers come back streamed (a video, a big file), Range requests included.
    * On the box API (the pipes the app dials on its link: what authenticates it), and on serveWeb for older apps.
    */
   serveComponent(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const u = new URL(req.url ?? '/', 'http://x');
-    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status)$/);
+    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc)$/);
     if (!m) return false;
+    if (m[2] === '/rtc') { // the page's WebRTC offer, for a direct path to the machine's desktop (box/device/src/rtc.ts)
+      if (req.method !== 'POST') { res.writeHead(405, { 'content-type': 'text/plain' }); return res.end('POST only\n'), true; }
+      this.proxy(m[1], req, res, m[2]);
+      return true;
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { 'content-type': 'text/plain' });
       return res.end('GET only\n'), true;
@@ -398,7 +404,7 @@ export class Devices implements DeviceCheck {
       return void res.end(this.offline(name) + '\n');
     }
     const headers: Record<string, string> = {};
-    for (const h of ['range', 'if-range', 'accept']) if (req.headers[h]) headers[h] = String(req.headers[h]);
+    for (const h of ['range', 'if-range', 'accept', 'content-type', 'content-length']) if (req.headers[h]) headers[h] = String(req.headers[h]);
     const up = http.request({ agent, host: name, method: req.method, path: p, headers }, r => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
@@ -408,7 +414,7 @@ export class Devices implements DeviceCheck {
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`${name}: ${e.message}\n`); } else res.destroy();
     });
     res.on('close', () => { if (!res.writableFinished) up.destroy(); }); // the app went away mid-answer
-    up.end();
+    if (req.method === 'POST') req.pipe(up); else up.end();
   }
 
   private saveRegistry() { write(this.registryFile, { devices: this.registry }); }

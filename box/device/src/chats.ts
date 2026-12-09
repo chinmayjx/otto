@@ -9,11 +9,13 @@
 //   GET  /files/…                     this machine's files (files.ts)
 //   GET  /status                      how it's doing (status.ts)
 //   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
+//   POST /rtc                         {sdp, what: "desktop"}: the desktop on a direct WebRTC path instead (rtc.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
 import { deliver, listSessions, startSession } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
+import { answer } from './rtc.js';
 import { run } from './exec.js';
 import { serveFiles } from './files.js';
 import { status } from './status.js';
@@ -46,6 +48,16 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       }
       if (req.method !== 'POST') return send(404, 'not found');
       const body = JSON.parse((await read(req)).toString('utf8') || '{}');
+      if (u.pathname === '/rtc') {
+        if (body.what !== 'desktop' || !config.desktopVnc) return send(404, `${config.name} has no desktop`);
+        if (typeof body.sdp !== 'string' || !body.sdp.startsWith('v=')) return send(400, 'sdp, please');
+        const sdp = await answer(body.sdp, ch => {
+          log('desktop: attached (direct)');
+          ch.on('close', () => log('desktop: detached (direct)'));
+          attachDesktop(ch as any, config.desktopVnc!, config.desktopPasswordFile, config.desktopUser, config.desktopDisplay, log);
+        }, log);
+        return sdp ? send(200, { sdp }) : send(501, `${config.name} can't make direct connections (node-datachannel isn't installed)`);
+      }
       if (u.pathname === '/exec') {
         if (!config.exec) return send(403, `${config.name} doesn't take commands from the hub ([device] exec = false)`);
         if (typeof body.command !== 'string' || !body.command.trim()) return send(400, 'command, please');

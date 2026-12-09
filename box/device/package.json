@@ -20,5 +20,8 @@
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",
     "typescript": "^5.7.2"
+  },
+  "optionalDependencies": {
+    "node-datachannel": "^0.33.7"
   }
 }

@@ -20,12 +20,16 @@
 // ⌨ opens the phone's keyboard, with Esc, Tab, Ctrl, ⌘ and arrows above it. Ctrl and ⌘ hold for the next key (both for
 // Ctrl+⌘+F); ⌘ is Super, which a Mac takes as Command (⌘ Space: Spotlight).
 //
+// The stream goes straight between this phone and the machine when a direct (WebRTC) path can be made, and through the
+// hub when it can't (ui.js deviceRtc). The info button says which: plain when direct, amber when through the hub; it
+// opens a sheet with the path, its round trip, the frames per second, and why there's no direct path and what to try.
+//
 // noVNC (vendor/novnc: Ubuntu's novnc 1.3.0, core/ and vendor/ as installed, MPL-2.0) only connects and draws;
 // input is ours, on a layer over its canvas. Its websocket is the machine's otto-device bridging to its VNC server
 // (box/device/src/desktop.ts), through the hub.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, deviceSocket, whyNot } from './ui.js';
+import { app, deviceRtc, deviceSocket, esc, hubRoundTrip, rtcPath, whyNot } from './ui.js';
 
 const NOVNC = './vendor/novnc';
 
@@ -42,6 +46,7 @@ export async function desktop({ device = '', box = '' } = {}) {
       <canvas id="trail"></canvas>
       <div id="pad"><div id="padthumb"></div></div>
     </div>
+    <div id="infosheet" hidden></div>
     <div id="mini"><canvas id="minicv"></canvas><div id="win"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div></div>
     <div id="keys">
       <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button id="ctrl" data-mod="Control_L" aria-pressed="false">Ctrl</button><button id="cmd" data-mod="Super_L" aria-pressed="false" aria-label="Command">⌘</button>
@@ -50,6 +55,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     </div>
     <div id="bar">
       <button id="kb" aria-label="Keyboard"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7.5 14h9"/></svg></button>
+      <button id="info" aria-label="Connection"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.01"/></svg></button>
       <div id="spacer" style="flex:1"></div>
       <button id="zoom" aria-label="Zoom out: show the whole desktop" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3 20.5 20.5M7.5 10.5h6"/><path class="plus" d="M10.5 7.5v6"/></svg></button>
       <button id="hover" aria-label="Hover: a tap only moves the pointer; long-press clicks" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5.5 3.5v15l4-3.8 2.7 5.8 2.6-1.2-2.7-5.7h5.4Z"/></svg></button>
@@ -76,12 +82,23 @@ export async function desktop({ device = '', box = '' } = {}) {
 
   // Connection (reconnects by itself). An offline machine: the hub says so at once. For the devbox the panel's status
   // goes out with each attempt too: while it's stopped, the stopped card instead of a spinner.
-  function connect() {
+  // The path the stream takes now: direct (WebRTC: its connection, for the round trip) or through the hub (why not
+  // direct). Frames drawn are counted for the info sheet.
+  let path = null, attempt = 0, frames = 0;
+  async function connect() {
     if (rfb && rfb._rfbConnectionState !== 'disconnected') { rfb.dropped = true; rfb.disconnect(); }
     $('target').replaceChildren(); // one canvas only: a leftover one would show unscaled over the live one
     $('status').textContent = 'Connecting…';
     $('status').hidden = false;
-    const r = rfb = new RFB($('target'), deviceSocket(device, 'desktop'), { shared: true });
+    const mine = ++attempt;
+    const direct = await deviceRtc(device, 'desktop');
+    if (mine !== attempt) { direct.pc?.close(); return; } // another attempt started meanwhile
+    path = direct.channel ? { via: 'direct', pc: direct.pc } : { via: 'hub', why: direct.why };
+    showPath();
+    const r = rfb = new RFB($('target'), direct.channel ?? deviceSocket(device, 'desktop'), { shared: true });
+    if (direct.pc) r.addEventListener('disconnect', () => direct.pc.close());
+    const flip = r._display.flip.bind(r._display); // one call per frame drawn
+    r._display.flip = (...a) => { frames++; return flip(...a); };
     r.scaleViewport = false;
     r.clipViewport = false;
     r.resizeSession = false;
@@ -108,6 +125,43 @@ export async function desktop({ device = '', box = '' } = {}) {
     }, () => {});
   }
   connect();
+
+  // The info button (plain: direct; amber: through the hub) and its sheet, refreshed each second while it's open.
+  const info = $('info'), sheet = $('infosheet');
+  let sheetTimer = 0, lastFrames = 0, lastAt = 0;
+  function showPath() {
+    info.classList.toggle('relayed', path?.via === 'hub');
+    info.setAttribute('aria-label', path?.via === 'direct' ? 'Connection: direct' : 'Connection: through the hub, slower');
+    if (!sheet.hidden) fillSheet();
+  }
+  async function fillSheet() {
+    const now = performance.now();
+    const fps = lastAt ? Math.round((frames - lastFrames) * 1000 / (now - lastAt)) : null;
+    lastFrames = frames; lastAt = now;
+    const direct = path?.via === 'direct';
+    const p = direct ? await rtcPath(path.pc).catch(() => null) : null;
+    const rtt = direct ? p?.rtt ?? null : await hubRoundTrip(device);
+    if (sheet.hidden) return;
+    const kind = !path ? 'Connecting…' : direct ? (p?.lan ? 'Direct, on this network' : 'Direct, over the internet') : 'Through the hub';
+    sheet.innerHTML = `
+      <div class="row"><span>Path</span><b class="${path && !direct ? 'warn' : ''}">${kind}</b></div>
+      <div class="row"><span>Round trip</span><b>${rtt == null ? '…' : `${rtt} ms`}</b></div>
+      <div class="row"><span>Frames</span><b>${fps == null ? '…' : `${fps} per second`}</b></div>
+      ${!path || direct ? '' : `<p class="why">${esc(path.why || 'No direct path')}: the desktop comes through the hub, which adds delay.</p>
+      <p class="tips">For a direct path: on mobile data, try Wi‑Fi; guest, office and public Wi‑Fi often keep devices from
+      reaching each other, so try another network; a VPN on this phone can get in the way too.</p>
+      <button id="retry">Try a direct path again</button>`}`;
+    sheet.querySelector('#retry')?.addEventListener('click', () => { closeSheet(); connect(); });
+  }
+  const closeSheet = () => { sheet.hidden = true; clearInterval(sheetTimer); };
+  info.addEventListener('click', () => {
+    if (!sheet.hidden) return closeSheet();
+    sheet.hidden = false;
+    lastAt = 0;
+    fillSheet();
+    sheetTimer = setInterval(fillSheet, 1000);
+  });
+  touch.addEventListener('pointerdown', closeSheet, true); // a touch on the desktop puts it away
 
   // Fit the height, crop the width; ox = how far the view is panned, in screen pixels.
   function layout() {

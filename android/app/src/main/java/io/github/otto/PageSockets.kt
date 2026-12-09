@@ -9,7 +9,9 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -28,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap
  * messages both ways. Nothing about a machine is on a URL anyone else can reach.
  *
  * Page to app: JSON {op: open, id, path} | {op: text, id, data} | {op: bin, id, b64} | {op: close, id} |
- * {op: get, id, path} | {op: reset}; binary messages as array buffers, the socket's id (4 bytes, big-endian) first.
+ * {op: get, id, path} | {op: post, id, path, body} | {op: reset}; binary messages as array buffers, the socket's id (4 bytes, big-endian) first.
  * App to page: JSON {op: open | close (code, reason) | text (data) | bin (b64) | got (status, text), id}, and
  * binary messages the same way as the page's. Base64 in JSON only on a WebView without array buffers.
  */
@@ -50,6 +52,7 @@ class PageSockets {
             "bin" -> sockets[id]?.send(Base64.decode(o.optString("b64"), Base64.NO_WRAP).toByteString())
             "close" -> sockets.remove(id)?.close(1000, null)
             "get" -> get(id, o.optString("path"), reply)
+            "post" -> post(id, o.optString("path"), o.optString("body"), reply)
             "reset" -> close() // the page (re)loaded: what the last one opened is no one's
         }
     }
@@ -109,6 +112,21 @@ class PageSockets {
         })
     }
 
+    /** A POST for the page (its WebRTC offer for a machine's desktop): its status and text. */
+    private fun post(id: Int, path: String, body: String, reply: JavaScriptReplyProxy) {
+        if (!POST.matches(path)) return post(reply, JSONObject().put("op", "got").put("id", id).put("status", 404).put("text", "not found"))
+        val req = Request.Builder().url("http://otto-relay$path").post(body.toRequestBody(JSON_TYPE)).build()
+        Clips.client().newCall(req).enqueue(object : Callback {
+            override fun onResponse(call: Call, response: Response) {
+                val text = response.use { it.body?.string() ?: "" }
+                post(reply, JSONObject().put("op", "got").put("id", id).put("status", response.code).put("text", text))
+            }
+
+            override fun onFailure(call: Call, e: IOException) =
+                post(reply, JSONObject().put("op", "got").put("id", id).put("status", 0).put("text", e.message ?: ""))
+        })
+    }
+
     private fun post(reply: JavaScriptReplyProxy, o: JSONObject) {
         val s = o.toString()
         main.post { try { reply.postMessage(s) } catch (_: Exception) {} } // the page may be gone
@@ -118,6 +136,8 @@ class PageSockets {
         private const val TAG = "PageSockets"
         private val SOCKET = Regex("^/devices/[\\w.%-]{1,200}/(terminal|desktop)$")
         private val GET = Regex("^/devices/[\\w.%-]{1,200}/status$")
+        private val POST = Regex("^/devices/[\\w.%-]{1,200}/rtc$")
+        private val JSON_TYPE = "application/json".toMediaType()
 
         /** Whether messages can carry array buffers (else base64 in JSON): the page is told in its config. */
         val BINARY by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER) }
