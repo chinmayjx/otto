@@ -83,6 +83,73 @@ const appGet = path => new Promise(resolve => {
   pipe.postMessage(JSON.stringify({ op: 'get', id, path }));
 });
 
+/** A POST the app makes for the page on its pipes: {status, text}. */
+const appPost = (path, body) => new Promise(resolve => {
+  const id = nextId++;
+  live.set(id, resolve);
+  pipe.postMessage(JSON.stringify({ op: 'post', id, path, body }));
+});
+
+// STUN: each end's address as the internet sees it, for a direct path. No relay of our own: without a direct path the
+// stream goes through the hub, as before.
+const STUN = ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'];
+
+/**
+ * A direct (WebRTC) path to a machine's component (the desktop): {channel, pc} once its data channel is open, or
+ * {why} when none could be made in time (the caller then goes through the hub). The offer goes to the machine
+ * through the hub (POST /devices/<name>/rtc), which answers with its own candidates; the stream itself then goes
+ * straight between this phone and the machine, encrypted end to end.
+ */
+export async function deviceRtc(device, what, timeoutMs = 5000) {
+  if (typeof RTCPeerConnection === 'undefined') return { why: "this browser can't make direct connections" };
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: STUN }] });
+  const fail = why => { try { pc.close(); } catch {} return { why }; };
+  try {
+    const channel = pc.createDataChannel(what, { ordered: true });
+    channel.binaryType = 'arraybuffer';
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise(resolve => { // the candidates in the offer (no trickle): STUN answers in well under a second
+      if (pc.iceGatheringState === 'complete') return resolve();
+      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') resolve(); });
+      setTimeout(resolve, 2000);
+    });
+    const path = `/devices/${encodeURIComponent(device)}/rtc`, body = JSON.stringify({ sdp: pc.localDescription.sdp, what });
+    const r = pipe ? await appPost(path, body)
+      : await fetch(deviceUrl(device, 'rtc'), { method: 'POST', body, headers: { 'content-type': 'text/plain' } }) // a simple request: no CORS preflight
+        .then(async x => ({ status: x.status, text: await x.text() }), e => ({ status: 0, text: e.message }));
+    if (r.status !== 200) return fail(r.status === 501 ? `${device} can't make direct connections yet (update its otto-device)` : String(r.text).trim() || `the hub said ${r.status}`);
+    await pc.setRemoteDescription({ type: 'answer', sdp: JSON.parse(r.text).sdp });
+    const opened = await new Promise(resolve => {
+      if (channel.readyState === 'open') return resolve(true);
+      channel.addEventListener('open', () => resolve(true));
+      pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'failed') resolve(false); });
+      setTimeout(() => resolve(false), timeoutMs);
+    });
+    return opened ? { channel, pc } : fail('no direct path between this phone and ' + device);
+  } catch (e) {
+    return fail(e.message || String(e));
+  }
+}
+
+/** The round trip on a direct path, in ms (WebRTC's own measure of the path in use), and the kind of path. */
+export async function rtcPath(pc) {
+  const stats = await pc.getStats();
+  let pair = null;
+  stats.forEach(s => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+  if (!pair) return null;
+  const local = stats.get(pair.localCandidateId), remote = stats.get(pair.remoteCandidateId);
+  const lan = local?.candidateType === 'host' && remote?.candidateType === 'host';
+  return { rtt: pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null, lan };
+}
+
+/** The round trip through the hub to a machine (its status, asked for and answered), in ms; null when it fails. */
+export async function hubRoundTrip(device) {
+  const t = performance.now();
+  const r = pipe ? await appGet(`/devices/${encodeURIComponent(device)}/status`)
+    : await fetch(deviceUrl(device, 'status'), { cache: 'no-store' }).then(x => ({ status: x.status }), () => ({ status: 0 }));
+  return r.status === 200 ? Math.round(performance.now() - t) : null;
+}
+
 /** A machine's terminal or desktop: a WebSocket, through the app's pipes when it has them. */
 export const deviceSocket = (device, what) => pipe
   ? new AppSocket(`/devices/${encodeURIComponent(device)}/${what}`)

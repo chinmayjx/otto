@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chatsServer } from './chats.js';
 import { loadConfig } from './config.js';
+import { rtcLib } from './rtc.js';
 import { Link } from './link.js';
 import { proxy } from './proxy.js';
 import { startSampling } from './status.js';
@@ -28,6 +29,10 @@ function has(cmd: string): boolean {
 const terminal = config.terminal && has('tmux') && has('python3');
 if (config.status) startSampling();
 
+// Direct (WebRTC) desktops, when node-datachannel is installed here: said in the info, so the app only tries them then.
+let rtc = false;
+await rtcLib().then(m => { rtc = !!m; });
+
 const info = () => ({
   host: os.hostname(),
   os: process.platform,
@@ -39,7 +44,7 @@ const info = () => ({
   serves: [
     ...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.files ? ['files'] : []),
     ...(terminal ? ['terminal'] : []), ...(config.desktopVnc ? ['desktop'] : []), ...(config.status ? ['status'] : []),
-    ...(config.botsPort ? ['bots'] : []),
+    ...(config.botsPort ? ['bots'] : []), ...(config.desktopVnc && rtc ? ['rtc'] : []),
   ],
 });
 
