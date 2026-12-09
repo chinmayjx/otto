@@ -593,7 +593,8 @@ private fun FileViewer(target: Target.File, sheets: Sheets) {
                         sheets.dismiss()
                         openWith(ctx, scope, ops, raw, name)
                     }
-                    SheetRow(Ic.open, "Open in Browser", "The file itself") {
+                    // A file on the app's pipes is the app's only: no browser reaches it.
+                    if (!DeviceWeb.isPipe(raw)) SheetRow(Ic.open, "Open in Browser", "The file itself") {
                         sheets.dismiss()
                         ops.closeViewer()
                         ops.openInBrowser(raw)
@@ -739,12 +740,21 @@ private fun NoPreview(name: String, downloadUrl: String, size: Long, why: String
 @Composable
 fun HtmlBody(url: String, sandbox: Boolean) {
     val home by rememberUpdatedState(url)
-    val frame = remember(url, sandbox) {
+    val ctx = LocalContext.current
+    // A machine's file on the app's pipes: a WebView can't fetch it, so the app does, and the frame gets it as srcdoc.
+    var doc by remember(url) { mutableStateOf<String?>(null) }
+    if (DeviceWeb.isPipe(url)) LaunchedEffect(url) {
+        doc = try { Net.text(ctx, url) } catch (e: Exception) { "<p style=\"color:#ccc;font:16px sans-serif\">Couldn't load it: ${android.text.Html.escapeHtml(e.message ?: "")}</p>" }
+    }
+    if (DeviceWeb.isPipe(url) && doc == null) return
+    val frame = remember(url, sandbox, doc) {
         val attrs = if (sandbox) "sandbox=\"allow-scripts allow-popups allow-forms allow-modals\""
         else "allow=\"midi; microphone; autoplay; fullscreen\""
+        val src = doc?.let { "srcdoc=\"${it.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")}\"" }
+            ?: "src=\"${android.text.Html.escapeHtml(url)}\""
         "<!doctype html><meta name=viewport content=\"width=device-width,initial-scale=1\"><style>html,body{margin:0;height:100%;" +
             "background:#000}iframe{display:block;border:0;width:100%;height:100%}</style>" +
-            "<iframe $attrs src=\"${android.text.Html.escapeHtml(url)}\"></iframe>"
+            "<iframe $attrs $src></iframe>"
     }
     AndroidView(
         factory = { c -> AppWeb.frame(c) { home } },

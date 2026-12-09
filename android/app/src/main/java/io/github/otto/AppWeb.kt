@@ -24,6 +24,7 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.otto.ui.DeviceWeb
+import io.github.otto.ui.Net
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -65,6 +66,8 @@ object AppWeb {
     private fun config(ctx: Context): WebResourceResponse {
         val conf = Pairing.load(ctx)?.webConfig() ?: JSONObject()
         conf.put("web", DeviceWeb.root(ctx)) // the hub's devices address, from the relay (GET /devices)
+        // The machines' terminals and desktops through the app's own pipes (PageSockets), when the hub serves them there.
+        if (DeviceWeb.pipes(ctx)) conf.put("pipes", true).put("pipeBinary", PageSockets.BINARY)
         val js = "window.OTTO_CONFIG = Object.assign(window.OTTO_CONFIG || {}, $conf);\n"
         return WebResourceResponse("text/javascript", "utf-8", ByteArrayInputStream(js.toByteArray()))
             .apply { responseHeaders = mapOf("Cache-Control" to "no-store") }
@@ -111,8 +114,21 @@ object AppWeb {
                     Log.w(TAG, "bad message: $e")
                 }
             }
+            val sockets = PageSockets()
+            pageSockets[web] = sockets
+            WebViewCompat.addWebMessageListener(web, "ottoPipe", setOf(ORIGIN)) { _, message, _, isMainFrame, reply ->
+                if (isMainFrame) sockets.handle(message, reply)
+            }
         }
         return web
+    }
+
+    /** Each app page's connections to the machines (PageSockets), by its WebView. */
+    private val pageSockets = java.util.WeakHashMap<WebView, PageSockets>()
+
+    /** Before a page's WebView is destroyed: its terminal or desktop connection closes with it. */
+    fun release(web: WebView) {
+        pageSockets.remove(web)?.close()
     }
 
     /**
@@ -218,7 +234,7 @@ object AppWeb {
      */
     fun download(ctx: Context, url: String, name: String?) {
         val u = Uri.parse(url)
-        if (!Links.isArtifactHost(ctx, u) && !Links.isHub(ctx, u)) return
+        if (!Links.isArtifactHost(ctx, u) && !Links.isHub(ctx, u) && u.host != "otto-relay") return
         val file = name?.takeIf { it.isNotEmpty() } ?: u.lastPathSegment ?: "download"
         thread {
             val msg = try {
@@ -233,22 +249,27 @@ object AppWeb {
     }
 
     private fun saveToDownloads(ctx: Context, url: String, name: String) {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 30_000
-        if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
-        val cr = ctx.contentResolver
-        val v = ContentValues()
-        v.put(MediaStore.Downloads.DISPLAY_NAME, name)
-        c.contentType?.let { v.put(MediaStore.Downloads.MIME_TYPE, it.split(";")[0].trim()) }
-        v.put(MediaStore.Downloads.IS_PENDING, 1)
-        val item = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw IOException("MediaStore refused $name")
-        try {
-            c.inputStream.use { input -> cr.openOutputStream(item)!!.use { out -> input.copyTo(out, 64 * 1024) } }
-        } catch (e: Exception) {
-            cr.delete(item, null, null) // no half-written file left in Downloads
-            throw e
+        // OkHttp (Net): the same way as the rest of the app, the hub's pipes included (a machine's files).
+        Net.client(ctx).newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+            if (r.code != 200) throw IOException("HTTP ${r.code}")
+            val body = r.body ?: throw IOException("empty")
+            val cr = ctx.contentResolver
+            val v = ContentValues()
+            v.put(MediaStore.Downloads.DISPLAY_NAME, name)
+            r.header("content-type")?.let { v.put(MediaStore.Downloads.MIME_TYPE, it.split(";")[0].trim()) }
+            v.put(MediaStore.Downloads.IS_PENDING, 1)
+            val item = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw IOException("MediaStore refused $name")
+            try {
+                body.byteStream().use { input -> cr.openOutputStream(item)!!.use { out -> input.copyTo(out, 64 * 1024) } }
+            } catch (e: Exception) {
+                cr.delete(item, null, null) // no half-written file left in Downloads
+                throw e
+            }
+            saved(cr, item, v)
         }
+    }
+
+    private fun saved(cr: android.content.ContentResolver, item: android.net.Uri, v: ContentValues) {
         v.clear()
         v.put(MediaStore.Downloads.IS_PENDING, 0)
         cr.update(item, v, null, null)

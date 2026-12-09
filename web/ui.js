@@ -15,6 +15,79 @@ export const config = {
   web: trim(C.web),
 };
 
+// In the Android app, with a hub that serves them there: a machine's terminal, desktop and status through the app's
+// own pipes (PageSockets.kt), never a URL. The app carries the messages; the page sees a WebSocket all the same.
+const pipe = C.pipes && window.ottoPipe;
+const live = new Map(); // id → AppSocket, or a pending get's resolve
+let nextId = 1;
+const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; };
+if (pipe) {
+  pipe.postMessage(JSON.stringify({ op: 'reset' }));
+  pipe.onmessage = e => {
+    if (e.data instanceof ArrayBuffer) return void live.get(new DataView(e.data).getUint32(0))?._message(e.data.slice(4));
+    let m;
+    try { m = JSON.parse(e.data); } catch { return; }
+    const s = live.get(m.id);
+    if (!s) return;
+    if (m.op === 'got') { live.delete(m.id); return s(m); }
+    if (m.op === 'open') s._open();
+    else if (m.op === 'text') s._message(m.data);
+    else if (m.op === 'bin') s._message(unb64(m.b64));
+    else if (m.op === 'close') s._closed(m.code, m.reason);
+  };
+}
+
+/** A WebSocket the app carries (what noVNC and the terminal need of one: send, close, the events and readyState). */
+class AppSocket extends EventTarget {
+  constructor(path) {
+    super();
+    this.id = nextId++;
+    this.readyState = WebSocket.CONNECTING;
+    this.binaryType = 'arraybuffer';
+    this.protocol = '';
+    this.onopen = this.onmessage = this.onclose = this.onerror = null;
+    live.set(this.id, this);
+    pipe.postMessage(JSON.stringify({ op: 'open', id: this.id, path }));
+  }
+  send(data) {
+    if (this.readyState !== WebSocket.OPEN) return;
+    if (typeof data === 'string') return void pipe.postMessage(JSON.stringify({ op: 'text', id: this.id, data }));
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    if (!C.pipeBinary) return void pipe.postMessage(JSON.stringify({ op: 'bin', id: this.id, b64: b64(bytes) }));
+    const out = new Uint8Array(4 + bytes.length);
+    new DataView(out.buffer).setUint32(0, this.id);
+    out.set(bytes, 4);
+    pipe.postMessage(out.buffer);
+  }
+  close() {
+    if (this.readyState >= WebSocket.CLOSING) return;
+    pipe.postMessage(JSON.stringify({ op: 'close', id: this.id }));
+    this._closed(1000, '');
+  }
+  _emit(ev) { this['on' + ev.type]?.call(this, ev); this.dispatchEvent(ev); }
+  _open() { this.readyState = WebSocket.OPEN; this._emit(new Event('open')); }
+  _message(data) { if (this.readyState === WebSocket.OPEN) this._emit(new MessageEvent('message', { data })); }
+  _closed(code, reason) {
+    if (this.readyState === WebSocket.CLOSED) return;
+    this.readyState = WebSocket.CLOSED;
+    live.delete(this.id);
+    this._emit(new CloseEvent('close', { code, reason, wasClean: code === 1000 }));
+  }
+}
+
+/** A GET the app makes for the page on its pipes: {status, text}. */
+const appGet = path => new Promise(resolve => {
+  const id = nextId++;
+  live.set(id, resolve);
+  pipe.postMessage(JSON.stringify({ op: 'get', id, path }));
+});
+
+/** A machine's terminal or desktop: a WebSocket, through the app's pipes when it has them. */
+export const deviceSocket = (device, what) => pipe
+  ? new AppSocket(`/devices/${encodeURIComponent(device)}/${what}`)
+  : new WebSocket(deviceUrl(device, what, true));
+
 /** A machine's component on the hub's devices web address: ('lenovo', 'terminal') → wss://<hub>/devices/lenovo/terminal. */
 export const deviceUrl = (device, what, ws = false) =>
   `${ws ? config.web.replace(/^http/, 'ws') : config.web}/devices/${encodeURIComponent(device)}/${what}`;
@@ -22,6 +95,10 @@ export const deviceUrl = (device, what, ws = false) =>
 /** Why a machine's component can't be reached, from the hub ("lenovo is offline (last seen 2h ago)"), or null. */
 export async function whyNot(device) {
   try {
+    if (pipe) {
+      const r = await appGet(`/devices/${encodeURIComponent(device)}/status`);
+      return r.status === 200 || r.status === 0 ? null : String(r.text).trim();
+    }
     const r = await fetch(deviceUrl(device, 'status'), { cache: 'no-store' });
     return r.ok ? null : (await r.text()).trim();
   } catch { return null; }

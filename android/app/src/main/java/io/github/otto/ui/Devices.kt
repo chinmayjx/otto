@@ -171,7 +171,11 @@ class DevicesModel(private val ctx: Context) {
                 val text = withContext(Dispatchers.IO) { DevicesApi.list() }
                 val ds = DevicesApi.parseDevices(text)
                 // Where the app reaches the machines' files (and their other components): FilesApi.
-                JSONObject(text).str("web")?.let { ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).edit().putString("web", it).apply() }
+                val o = JSONObject(text)
+                ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).edit().apply {
+                    o.str("web")?.let { putString("web", it) }
+                    putBoolean("pipes", o.optBoolean("pipes"))
+                }.apply()
                 Store.write(ctx, "devices", text)
                 if (ds != devices || hubDown) { devices = ds; hubDown = false; then(ds) }
             } catch (_: Exception) {

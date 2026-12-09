@@ -74,7 +74,9 @@ import org.commonmark.node.Node
 fun MediaPlayer(url: String, audio: Boolean, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val player = remember(url) {
-        ExoPlayer.Builder(ctx).build().apply {
+        // Over OkHttp (Net): a machine's files come on the app's pipes, which only that client reaches.
+        val data = androidx.media3.datasource.DefaultDataSource.Factory(ctx, androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(Net.client(ctx)))
+        ExoPlayer.Builder(ctx).setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(data)).build().apply {
             setMediaItem(MediaItem.fromUri(url))
             prepare()
             playWhenReady = true

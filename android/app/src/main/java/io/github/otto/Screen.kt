@@ -514,7 +514,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             ctx.unbindService(this)
         }
         (viewer as? WebView)?.destroy()
-        for (w in listOf(desktop, terminal)) w.destroy()
+        for (w in listOf(desktop, terminal)) { AppWeb.release(w); w.destroy() }
         filesModel.destroy()
         artifactsModel.destroy()
         devboxModel.destroy()
