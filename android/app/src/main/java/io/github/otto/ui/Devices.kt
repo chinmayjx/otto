@@ -59,12 +59,18 @@ import java.util.concurrent.TimeUnit
 data class DeviceItem(
     val name: String, val online: Boolean, val host: String, val arch: String, val cwd: String,
     val agents: List<String>, val hub: Boolean, val serves: List<String>?,
+    /** Whether the control panel starts and stops this machine (its host is the panel's box): DevicesModel.mark. */
+    val panelBox: Boolean? = null,
 ) {
     /** It has chats (the assistant's container has none: it serves otto-bots only). */
     val hasChats get() = serves?.contains("sessions") ?: true
 
-    /** The relay's own machine: where Files, Terminal, Desktop and Status are today. */
-    val isBox get() = hub && serves?.contains("bots") != true
+    /**
+     * The machine the control panel starts and stops: its Status shows the panel (Stopped, Start), and its other
+     * sections a stopped card. Known from the panel's own name for its box; before that's known, a guess: the hub's
+     * machine (which fails once the hub has moved off it and it runs the bots).
+     */
+    val isBox get() = panelBox ?: (hub && serves?.contains("bots") != true)
 
     companion object {
         fun parse(o: JSONObject): DeviceItem {
@@ -158,18 +164,38 @@ class DevicesModel(private val ctx: Context) {
     private var loop: Job? = null
 
     init {
-        Store.read(ctx, "devices")?.let { runCatching { devices = DevicesApi.parseDevices(it) } }
+        Store.read(ctx, "devices")?.let { runCatching { devices = mark(DevicesApi.parseDevices(it)) } }
         device = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).getString("chats", null)
     }
 
     val current get() = devices.firstOrNull { it.name == device }
+
+    private val prefs get() = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE)
+    @Volatile
+    private var boxAsked = false
+
+    /** The panel's name for its box (its host name, e.g. claude-devbox): asked once a run, kept for the next. */
+    private suspend fun learnBox() {
+        if (boxAsked || !PanelApi.configured(ctx)) return
+        try {
+            PanelApi.status(ctx).name.takeIf { it.isNotEmpty() }?.let { prefs.edit().putString("panel-box", it).apply() }
+            boxAsked = true
+        } catch (_: Exception) {} // the panel is unreachable now: the last name known stands; ask again next time
+    }
+
+    /** The machines with which one the panel starts and stops marked, once the panel's name for it is known. */
+    private fun mark(ds: List<DeviceItem>): List<DeviceItem> {
+        val box = prefs.getString("panel-box", null) ?: return ds
+        return ds.map { it.copy(panelBox = it.host.equals(box, true) || it.name.equals(box, true)) }
+    }
 
     /** The machines from the box; then() with them when they (or whether the hub answers) changed, on the main thread. */
     fun refreshDevices(then: (List<DeviceItem>) -> Unit = {}) {
         scope.launch {
             try {
                 val text = withContext(Dispatchers.IO) { DevicesApi.list() }
-                val ds = DevicesApi.parseDevices(text)
+                learnBox()
+                val ds = mark(DevicesApi.parseDevices(text))
                 // Where the app reaches the machines' files (and their other components): FilesApi.
                 val o = JSONObject(text)
                 ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).edit().apply {
