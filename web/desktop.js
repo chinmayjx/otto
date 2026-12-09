@@ -9,7 +9,9 @@
 // it whole with the zoom button.
 // Gestures, as on a phone:
 //   tap                      left click
-//   one-finger drag          scroll (mouse wheel, both directions), with momentum after a flick
+//   one-finger drag          move the view first, while there's more of the desktop that way (Desktop mode, or
+//                            zoomed in on the minimap); then scroll (mouse wheel, both directions). Momentum after
+//                            a flick, the same way
 //   long-press, then drag    hold the left button (select text, drag windows)
 //   long-press, release      right click
 // Each gesture leaves a trail that fades (Trail, below): a dot and a ring where a click landed (a right click in its
@@ -372,7 +374,8 @@ export async function desktop({ device = '', box = '' } = {}) {
     else if (g.mode === 'armed' && hovering) { const p = fb(g.x0, g.y0); lastTapY = p[1]; follow = true; click(...p, BTN.left); setHover(false); }
     else if (g.mode === 'armed') click(...fb(g.x0, g.y0), BTN.right);
     else if (g.mode === 'drag') send(x, y, 0);
-    else if (g.mode === 'scroll' && e.type === 'pointerup') momentum(g);
+    else if (g.mode === 'scroll' && e.type === 'pointerup') momentum(g, e.timeStamp);
+    if (g.mode === 'scroll') localStorage.setItem('desktop.ox', String(Math.round(ox)));
     // What the gesture did, for its trail: a click (left, right, or the pointer moved in hover mode), a drag, a scroll.
     const kind = g.mode === 'pending' ? (hovering ? 'hover' : 'click') : g.mode === 'armed' ? (hovering ? 'click' : 'right') : g.mode;
     trail.end(g.mark, e.type === 'pointercancel' && g.mode === 'pending' ? null : kind);
@@ -381,17 +384,28 @@ export async function desktop({ device = '', box = '' } = {}) {
   touch.addEventListener('pointerup', end);
   touch.addEventListener('pointercancel', end);
 
-  // Finger down = content down = wheel up; finger right = wheel left. One notch per STEP px of finger.
+  // Finger down = content down: first the view moves (as on a map) while there's more of the desktop that way, then
+  // what's left is the wheel (up); finger right = view left, then wheel left. One notch per STEP px of finger.
   function scrollBy(st, dx, dy, cx, cy) {
+    const maxOx = Math.max(0, fbW * scale - view.clientWidth), maxOy = Math.max(0, fbH * scale - view.clientHeight);
+    if (!root.classList.contains('fits') && (maxOx || maxOy)) {
+      const nx = Math.min(maxOx, Math.max(0, ox - dx)), ny = Math.min(maxOy, Math.max(0, oy - dy));
+      if (nx !== ox || ny !== oy) {
+        dx -= ox - nx; dy -= oy - ny; // what the view took
+        ox = nx; oy = ny; follow = false;
+        layout();
+      }
+    }
     st.ax += dx; st.ay += dy;
     const [x, y] = fb(cx, cy);
     const ny = Math.trunc(st.ay / STEP), nx = Math.trunc(st.ax / STEP);
     if (ny) { notch(x, y, ny > 0 ? BTN.wheelUp : BTN.wheelDown, Math.abs(ny)); st.ay -= ny * STEP; }
     if (nx) { notch(x, y, nx > 0 ? BTN.wheelLeft : BTN.wheelRight, Math.abs(nx)); st.ax -= nx * STEP; }
   }
-  function momentum(s) {
+  function momentum(s, upAt) {
     const a = s.samples[0], b = s.samples.at(-1);
     if (!a || b.t - a.t < 10 || s.samples.length < 3) return;
+    if (upAt - b.t > 80) return; // the finger had stopped before it lifted: no fling
     let vx = (b.x - a.x) / (b.t - a.t) * 16, vy = (b.y - a.y) / (b.t - a.t) * 16; // px per frame
     if (Math.hypot(vx, vy) < 6) return;
     const st = { ax: 0, ay: 0 }, at = [b.x, b.y];
