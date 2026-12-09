@@ -164,21 +164,12 @@ object Clips {
 
     /** Sockets that are tunnel pipes to the relay's box API: connect() dials one, wherever it's asked to go. */
     private object Pipes : SocketFactory() {
-        override fun createSocket(): Socket = Pipe()
+        override fun createSocket(): Socket = Tunnel.pipeSocket()
         override fun createSocket(host: String?, port: Int): Socket = unsupported()
         override fun createSocket(host: String?, port: Int, local: InetAddress?, localPort: Int): Socket = unsupported()
         override fun createSocket(host: InetAddress?, port: Int): Socket = unsupported()
         override fun createSocket(host: InetAddress?, port: Int, local: InetAddress?, localPort: Int): Socket = unsupported()
         private fun unsupported(): Nothing = throw UnsupportedOperationException("tunnel pipes connect through connect()")
-    }
-
-    private class Pipe : Socket() {
-        override fun connect(endpoint: SocketAddress?, timeout: Int) {
-            val (at, line) = Tunnel.ask("box", if (timeout > 0) timeout else 10_000)
-            super.connect(at, timeout)
-            tcpNoDelay = true
-            getOutputStream().write("$line\n".toByteArray())
-        }
     }
 }
 

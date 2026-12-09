@@ -58,6 +58,8 @@ export interface Pairing {
   panel?: string;
   /** otto, or otto-dev for the dev app ([box] pair_scheme). */
   scheme?: string;
+  /** The hub's door ([phone] door_url: wss://door.<domain>): the app's tunnel goes there, over the internet. */
+  door?: string;
 }
 
 export function pairing(box?: string): Pairing {
@@ -87,6 +89,7 @@ export function pairing(box?: string): Pairing {
     publicArtifacts: phone.public_artifacts_url || undefined,
     panel: phone.panel_url || undefined,
     scheme: t.box?.pair_scheme || 'otto',
+    door: phone.door_url ? String(phone.door_url).replace(/\/+$/, '') : undefined,
   };
 }
 
@@ -102,6 +105,7 @@ export function pairingLink(p: Pairing): string {
   });
   if (p.publicArtifacts) q.set('public_artifacts', p.publicArtifacts);
   if (p.panel) q.set('panel', p.panel);
+  if (p.door) q.set('door', p.door);
   return `${p.scheme ?? 'otto'}://pair?${q}`;
 }
 

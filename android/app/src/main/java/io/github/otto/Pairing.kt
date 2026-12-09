@@ -30,11 +30,14 @@ data class Pairing(
     val publicArtifactsUrl: String = "",
     /** The box's control panel: status, start, stop (optional). */
     val panelUrl: String = "",
+    /** The hub's door (wss://door.<domain>): the tunnel over WebSockets, over the internet. Set, the tunnel goes
+     *  there instead of to box's ports (Door.kt). */
+    val door: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("box", box).put("port", port).put("pipePort", pipePort).put("token", token)
         .put("hubUrl", hubUrl).put("artifactsUrl", artifactsUrl)
-        .put("publicArtifactsUrl", publicArtifactsUrl).put("panelUrl", panelUrl)
+        .put("publicArtifactsUrl", publicArtifactsUrl).put("panelUrl", panelUrl).put("door", door)
 
     /** What the web UI is told (no tokens): see otto/web/config.js. */
     fun webConfig(): JSONObject = JSONObject()
@@ -67,12 +70,13 @@ data class Pairing(
         private fun fromJson(o: JSONObject) = Pairing(
             box = o.getString("box"),
             port = o.optInt("port", o.optInt("browserPort")),
-            pipePort = o.getInt("pipePort"),
+            pipePort = o.optInt("pipePort"),
             token = o.optString("token").ifEmpty { o.getString("browserToken") },
             hubUrl = o.optString("hubUrl"),
             artifactsUrl = o.optString("artifactsUrl"),
             publicArtifactsUrl = o.optString("publicArtifactsUrl"),
             panelUrl = o.optString("panelUrl"),
+            door = o.optString("door"),
         )
 
         /** A pairing link, or why it isn't one. */
@@ -88,15 +92,18 @@ data class Pairing(
                 if (v.isNotEmpty()) require(Uri.parse(v).let { it.scheme == "https" || it.scheme == "http" } ) { "$k isn't a URL" }
                 return v.trimEnd('/')
             }
+            val door = uri.getQueryParameter("door")?.trim().orEmpty().trimEnd('/')
+            if (door.isNotEmpty()) require(Uri.parse(door).scheme in setOf("wss", "https", "ws")) { "door isn't a wss:// URL" }
             Pairing(
-                box = need("box"),
-                port = port("port", "browser_port"),
-                pipePort = port("pipe_port"),
+                box = if (door.isEmpty()) need("box") else opt("box") ?: "",
+                port = if (door.isEmpty()) port("port", "browser_port") else opt("port")?.toIntOrNull() ?: 0,
+                pipePort = if (door.isEmpty()) port("pipe_port") else opt("pipe_port")?.toIntOrNull() ?: 0,
                 token = need("token", "browser_token"),
                 hubUrl = url("hub", true),
                 artifactsUrl = url("artifacts", true),
                 publicArtifactsUrl = url("public_artifacts", false),
                 panelUrl = url("panel", false),
+                door = door,
             )
         }
     }
