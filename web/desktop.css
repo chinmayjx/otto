@@ -23,12 +23,12 @@
 #app.mini:not(.typing) #mini { display:block; }
 #mini canvas { display:block; width:100%; border-radius:6px; background:#111; }
 #win { position:absolute; border:2px solid var(--accent); border-radius:3px; box-shadow:0 0 0 999px #0005; pointer-events:none; }
-/* The square's corners, as on a crop box: it's resized from there (or its edges). */
-#win i { position:absolute; width:9px; height:9px; border:0 solid var(--accent); }
-#win .tl { left:-5px; top:-5px; border-width:4px 0 0 4px; }
-#win .tr { right:-5px; top:-5px; border-width:4px 4px 0 0; }
-#win .bl { left:-5px; bottom:-5px; border-width:0 0 4px 4px; }
-#win .br { right:-5px; bottom:-5px; border-width:0 4px 4px 0; }
+/* The square's corners: round handles, as for resizing anything (it's resized from there, or its edges). */
+#win i { position:absolute; width:11px; height:11px; margin:-6.5px 0 0 -6.5px; border-radius:50%; background:var(--accent); border:2px solid var(--dbar); }
+#win .tl { left:0; top:0; }
+#win .tr { left:100%; top:0; }
+#win .bl { left:0; top:100%; }
+#win .br { left:100%; top:100%; }
 #mini { overflow:hidden; }
 /* Keyboard up: a 2D scroll pad, shaped like the desktop; the thumb is the part in view. */
 #pad { position:absolute; z-index:3; right:12px; bottom:12px; border-radius:12px; background:#00000073; border:1px solid #edeef040; touch-action:none; display:none; }
