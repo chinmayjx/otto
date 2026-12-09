@@ -11,7 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -20,21 +20,22 @@ import kotlin.math.roundToInt
 
 /**
  * The second screen's section menu as a sheet: the sections that are the phone's and the hub's as pills on top, then
- * the user's machines across and what each one has down (Chats, Terminal, Files, Desktop, Status). The finger's place
- * lights up its cell, and the cell's row and column, so it's clear where letting go will land. Pills and cells are
- * the clickable views the screen's press-drag-lift finds (Screen.menuItemAt); a tap works as well.
+ * a grid: what a machine can have across (Chats, Terminal, Files, Desktop, Status), the user's machines down. A phone
+ * is tall: the machines get the rows, and the five sections fit across without scrolling. The finger's place lights
+ * up its cell, and the cell's row and column, so it's clear where letting go will land. Pills and cells are the
+ * clickable views the screen's press-drag-lift finds (Screen.menuItemAt); a tap works as well.
  *
  * A finger moves through it one way only, whether it came from the title (press-drag-lift) or touched the open
  * sheet: what's under it lights up, and lifting it there picks it. Swiping doesn't scroll. More machines than fit
- * scroll sideways under the pinned section names: hold a finger near the right or left edge and they scroll that way,
- * or tap there for one column; past those lines anywhere (off the sheet too), it keeps scrolling until the finger
- * lifts. Near an edge that can scroll, nothing is picked. It opens scrolled where it was left,
- * with the machine in use in view.
+ * (MAX_ROWS) scroll under the pinned section names: hold a finger near the bottom or the top and they scroll that way,
+ * or tap there for one row; past those lines (off the sheet too), it keeps scrolling until the finger lifts. Near an
+ * edge that can scroll, nothing is picked. It opens scrolled where it was left, with the machine in use in view.
  */
 class DeviceSheet(
     private val ctx: Context,
     private val pills: List<Entry>,
-    private val rows: List<Entry>,
+    /** What a machine can have, across: Chats, Terminal, Files, Desktop, Status. */
+    private val sections: List<Entry>,
     private val devices: List<DeviceItem>,
     /** What a machine has: its chats; the rest only on the relay's own machine, for now. */
     private val has: (DeviceItem, Int) -> Boolean,
@@ -46,27 +47,30 @@ class DeviceSheet(
 ) {
     class Entry(val id: Int, val icon: Int, val name: String)
 
-    private val cells = HashMap<View, Pair<Int, Int>>() // cell → (row index, column index)
-    private val rowHeads = ArrayList<View>()
-    private val colHeads = ArrayList<View>()
-    private val columns = ArrayList<LinearLayout>()
+    private val cells = HashMap<View, Pair<Int, Int>>() // cell → (section index, machine index)
+    private val sectionHeads = ArrayList<View>()
+    private val machineHeads = ArrayList<View>()
+    private val machineRows = ArrayList<View>()
     private val pillViews = ArrayList<View>()
-    private lateinit var scroll: HorizontalScrollView
+    private lateinit var scroll: ScrollView
+    private lateinit var grid: View
+    /** Above the finger, while it's on a cell: the machine and the section ("lenovo · Terminal"), or why not. */
+    private lateinit var tip: TextView
+    private lateinit var frame: FrameLayout
     private var hot: View? = null
     private var edgeDir = 0
     private val edgeTick = object : Runnable {
         override fun run() {
             if (edgeDir == 0) return
-            scroll.scrollBy(edgeDir * dp(7), 0)
+            scroll.scrollBy(0, edgeDir * dp(7))
             edgeScrolled = true
-            lastX?.let { x -> lastY?.let { y -> focus(itemAt(x, y)) } }
+            lastX?.let { x -> lastY?.let { y -> focus(itemAt(x, y)); tipAt(x, y) } }
             scroll.postOnAnimation(this)
         }
     }
-    /** The sideways scroll, kept: the sheet opens where it was left. */
+    /** The scroll, kept: the sheet opens where it was left. */
     private val prefs = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE)
     private var edgeScrolled = false
-    private var colW = 0
     private var lastX: Float? = null
     private var lastY: Float? = null
 
@@ -96,7 +100,7 @@ class DeviceSheet(
                         val tap = e.eventTime - downAt < EDGE_HOLD_MS && !edgeScrolled
                         release()
                         if (item != null) item.performClick()
-                        else if (dir != 0 && tap) scroll.smoothScrollBy(dir * colW, 0) // a tap on an edge: a column
+                        else if (dir != 0 && tap) scroll.smoothScrollBy(0, dir * dp(CELL_DP)) // a tap on an edge: a row
                     }
                     MotionEvent.ACTION_CANCEL -> release()
                 }
@@ -131,51 +135,48 @@ class DeviceSheet(
                 topMargin = dp(12); marginStart = -dp(10); marginEnd = -dp(10)
             })
 
-        // The sheet: the names pinned on the left, the machines' columns scrolling beside them.
+        // The grid: the sections across the top, pinned; under them a row per machine, its name first.
         val sheet = LinearLayout(ctx)
+        sheet.orientation = LinearLayout.VERTICAL
         sheet.background = round(CARD, dp(12))
         sheet.clipToOutline = true
-        val names = LinearLayout(ctx)
-        names.orientation = LinearLayout.VERTICAL
-        names.addView(View(ctx), LinearLayout.LayoutParams(dp(NAMES_DP), dp(HEAD_DP)))
-        for (r in rows) {
-            val h = LinearLayout(ctx)
-            h.gravity = Gravity.CENTER_VERTICAL
-            h.setPadding(dp(10), 0, dp(4), 0)
-            h.addView(icon(r.icon, BrowserService.TEXT), LinearLayout.LayoutParams(dp(17), dp(17)))
-            h.addView(text(r.name, 12.5f, BrowserService.MUTED).apply { setPadding(dp(8), 0, 0, 0) })
-            rowHeads.add(h)
-            names.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(dp(NAMES_DP), 1))
-            names.addView(h, LinearLayout.LayoutParams(dp(NAMES_DP), dp(CELL_DP) - 1))
+        grid = sheet
+        // The sections as icons only (five names don't fit across); the tip above the finger names them.
+        val head = LinearLayout(ctx)
+        head.addView(View(ctx), LinearLayout.LayoutParams(dp(NAMES_DP), dp(HEAD_DP)))
+        for (r in sections) {
+            val h = FrameLayout(ctx)
+            h.addView(icon(r.icon, BrowserService.TEXT), FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
+            h.contentDescription = r.name
+            sectionHeads.add(h)
+            head.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(1, ViewGroup.LayoutParams.MATCH_PARENT))
+            head.addView(h, LinearLayout.LayoutParams(0, dp(HEAD_DP), 1f))
         }
-        sheet.addView(names)
-        sheet.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(1, ViewGroup.LayoutParams.MATCH_PARENT))
+        sheet.addView(head)
 
-        scroll = HorizontalScrollView(ctx)
-        scroll.isHorizontalScrollBarEnabled = false
+        scroll = ScrollView(ctx)
+        scroll.isVerticalScrollBarEnabled = false
         scroll.overScrollMode = View.OVER_SCROLL_NEVER
-        scroll.isFillViewport = true
-        val cols = LinearLayout(ctx)
-        val width = ctx.resources.displayMetrics.widthPixels - dp(16 + 20 + NAMES_DP) - 1
-        colW = maxOf(dp(COL_MIN_DP), if (devices.isEmpty()) 0 else width / devices.size)
+        val list = LinearLayout(ctx)
+        list.orientation = LinearLayout.VERTICAL
         for ((j, d) in devices.withIndex()) {
-            val col = LinearLayout(ctx)
-            col.orientation = LinearLayout.VERTICAL
-            val head = LinearLayout(ctx)
-            head.orientation = LinearLayout.VERTICAL
-            head.gravity = Gravity.CENTER
-            head.addView(text(d.name, 12.5f, BrowserService.TEXT).apply { typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; setPadding(dp(4), 0, dp(4), 0) },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            list.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
+            val row = LinearLayout(ctx)
+            val name = LinearLayout(ctx)
+            name.orientation = LinearLayout.VERTICAL
+            name.gravity = Gravity.CENTER_VERTICAL
+            name.setPadding(dp(10), 0, dp(4), 0)
+            name.addView(text(d.name, 12.5f, BrowserService.TEXT).apply { typeface = Typeface.DEFAULT_BOLD })
             val state = LinearLayout(ctx)
             state.gravity = Gravity.CENTER_VERTICAL
             state.addView(View(ctx).apply { background = dot(d.online) }, LinearLayout.LayoutParams(dp(6), dp(6)))
             state.addView(text(if (d.online) d.arch.ifEmpty { "online" } else "offline", 10f, BrowserService.MUTED).apply { setPadding(dp(4), 0, 0, 0) })
-            head.addView(state, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
-            if (!d.online) head.alpha = 0.45f
-            colHeads.add(head)
-            col.addView(head, LinearLayout.LayoutParams(colW, dp(HEAD_DP)))
-            for ((i, r) in rows.withIndex()) {
-                col.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(colW, 1))
+            name.addView(state, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+            if (!d.online) name.alpha = 0.45f
+            machineHeads.add(name)
+            row.addView(name, LinearLayout.LayoutParams(dp(NAMES_DP), ViewGroup.LayoutParams.MATCH_PARENT))
+            for ((i, r) in sections.withIndex()) {
+                row.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(1, ViewGroup.LayoutParams.MATCH_PARENT))
                 val c = FrameLayout(ctx)
                 val on = d.online && has(d, r.id)
                 if (on) c.addView(icon(r.icon, BrowserService.TEXT), FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER))
@@ -186,14 +187,15 @@ class DeviceSheet(
                 c.setOnClickListener { pick(r.id, d) }
                 cells[c] = i to j
                 paintCell(c, false, false)
-                col.addView(c, LinearLayout.LayoutParams(colW, dp(CELL_DP) - 1))
+                row.addView(c, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             }
-            columns.add(col)
-            if (j > 0) cols.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(1, ViewGroup.LayoutParams.MATCH_PARENT))
-            cols.addView(col)
+            machineRows.add(row)
+            list.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(CELL_DP) - 1))
         }
-        scroll.addView(cols)
-        sheet.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        scroll.addView(list)
+        // As tall as its machines, up to MAX_ROWS of them: past that it scrolls (edges, as above).
+        sheet.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            if (devices.size > MAX_ROWS) dp(CELL_DP) * MAX_ROWS else ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(sheet, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
         if (note != null) {
             root.addView(text(note, 12f, BrowserService.MUTED).apply { setPadding(dp(4), dp(10), dp(4), 0); isSingleLine = false })
@@ -204,18 +206,28 @@ class DeviceSheet(
 
         // Where it was left; and the machine in use in view.
         scroll.post {
-            scroll.scrollTo(prefs.getInt("x", 0), 0)
+            scroll.scrollTo(0, prefs.getInt("y", 0))
             val j = devices.indexOfFirst { it.name == current.second }
             if (j >= 0) {
-                val col = columns[j]
-                val left = col.left
-                val right = col.right - scroll.width
-                if (scroll.scrollX > left) scroll.scrollTo(left, 0) else if (scroll.scrollX < right) scroll.scrollTo(right, 0)
+                val row = machineRows[j]
+                val bottom = row.bottom - scroll.height
+                if (scroll.scrollY > row.top) scroll.scrollTo(0, row.top) else if (scroll.scrollY < bottom) scroll.scrollTo(0, bottom)
             }
         }
-        scroll.setOnScrollChangeListener { _, x, _, _, _ -> prefs.edit().putInt("x", x).apply() }
+        scroll.setOnScrollChangeListener { _, _, y, _, _ -> prefs.edit().putInt("y", y).apply() }
         markCurrent()
-        return root
+        // The tip floats over the sheet, above the finger (moved there in tipAt).
+        frame = FrameLayout(ctx)
+        frame.addView(root)
+        tip = text("", 13f, BrowserService.ON_ACCENT).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            background = round(BrowserService.ACCENT, dp(9))
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            elevation = dp(6).toFloat()
+            visibility = View.GONE
+        }
+        frame.addView(tip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return frame
     }
 
     /** The pill or cell under a point on the screen. */
@@ -232,17 +244,19 @@ class DeviceSheet(
         return x >= loc[0] && y >= loc[1] && x < loc[0] + v.width && y < loc[1] + v.height
     }
 
-    /** Which way the machines scroll for a finger here: near the right edge (1) or the left (-1), if they can. */
+    /** Which way the machines scroll for a finger here: near the bottom (1) or the top (-1), if they can. */
     fun edgeAt(x: Float, y: Float): Int {
         val loc = IntArray(2)
+        grid.getLocationOnScreen(loc)
+        val gridTop = loc[1]
         scroll.getLocationOnScreen(loc)
-        // Only x counts, anywhere below the pills: past the line near the right, or the one near the left (the names
-        // column included), it scrolls, above or below the sheet or off it altogether (the gesture stays this
-        // window's while the finger is down). Lifting stops it.
-        if (y < loc[1]) return 0
+        // Only y counts, from the grid's top down: past the line near the bottom (below the sheet too), or above the
+        // one near the top (the section names included), it scrolls, wherever x is (the gesture stays this window's
+        // while the finger is down). The pills above don't. Lifting stops it.
+        if (y < gridTop) return 0
         return when {
-            x > loc[0] + scroll.width - dp(EDGE_DP) && scroll.canScrollHorizontally(1) -> 1
-            x < loc[0] + dp(EDGE_DP) && scroll.canScrollHorizontally(-1) -> -1
+            y > loc[1] + scroll.height - dp(EDGE_DP) && scroll.canScrollVertically(1) -> 1
+            y < loc[1] + dp(EDGE_DP) && scroll.canScrollVertically(-1) -> -1
             else -> 0
         }
     }
@@ -251,18 +265,42 @@ class DeviceSheet(
     fun dragAt(x: Float, y: Float) {
         lastX = x
         lastY = y
+        tipAt(x, y)
         val dir = edgeAt(x, y)
         if (dir != edgeDir) {
             edgeDir = dir
             scroll.removeCallbacks(edgeTick)
-            // After a moment: a tap on the edge scrolls a column instead (and a finger passing by, nothing).
+            // After a moment: a tap on the edge scrolls a row instead (and a finger passing by, nothing).
             if (dir != 0) scroll.postDelayed(edgeTick, EDGE_HOLD_MS)
         }
+    }
+
+    /** The tip above the finger at x, y (on the screen), for the lit cell; gone over anything else. */
+    private fun tipAt(x: Float, y: Float) {
+        val at = hot?.let { cells[it] }
+        if (at == null) { tip.visibility = View.GONE; return }
+        val (i, j) = at
+        val d = devices[j]
+        val r = sections[i]
+        tip.text = when {
+            !d.online -> "${d.name} is offline"
+            !has(d, r.id) -> "${d.name} has no ${r.name}"
+            else -> "${d.name} · ${r.name}"
+        }
+        tip.visibility = View.VISIBLE
+        tip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val loc = IntArray(2)
+        frame.getLocationOnScreen(loc)
+        val w = tip.measuredWidth
+        // Above the finger, clear of it (a thumb covers ~50 dp above its touch point), and inside the sheet.
+        tip.translationX = (x - loc[0] - w / 2f).coerceIn(0f, maxOf(0f, (frame.width - w).toFloat()))
+        tip.translationY = maxOf(0f, y - loc[1] - dp(TIP_ABOVE_DP) - tip.measuredHeight)
     }
 
     /** The drag ended (or the sheet went). */
     fun release() {
         edgeDir = 0
+        tip.visibility = View.GONE
         scroll.removeCallbacks(edgeTick)
         focus(null)
     }
@@ -273,8 +311,8 @@ class DeviceSheet(
         hot = item
         for ((c, _) in cells) paintCell(c, false, false)
         for (p in pillViews) paintPill(p, false)
-        rowHeads.forEach { it.background = null }
-        colHeads.forEach { it.background = null }
+        sectionHeads.forEach { it.background = null }
+        machineHeads.forEach { it.background = null }
         markCurrent()
         if (item == null) return
         item.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -286,14 +324,14 @@ class DeviceSheet(
         val (i, j) = at
         for ((c, ij) in cells) if (c !== item && (ij.first == i || ij.second == j)) paintCell(c, false, true)
         paintCell(item, true, false)
-        rowHeads[i].setBackgroundColor(ACCENT_BG)
-        colHeads[j].setBackgroundColor(ACCENT_BG)
+        sectionHeads[i].setBackgroundColor(ACCENT_BG)
+        machineHeads[j].setBackgroundColor(ACCENT_BG)
     }
 
     private fun markCurrent() {
         val (id, dev) = current
         if (dev == null) pillViews.firstOrNull { it.tag == id }?.let { if (it !== hot) it.foreground = ring(dp(11)) }
-        else cells.entries.firstOrNull { (_, ij) -> rows[ij.first].id == id && devices[ij.second].name == dev }?.key?.let { if (it !== hot) it.foreground = ring(0) }
+        else cells.entries.firstOrNull { (_, ij) -> sections[ij.first].id == id && devices[ij.second].name == dev }?.key?.let { if (it !== hot) it.foreground = ring(0) }
     }
 
     private fun paintPill(v: View, lit: Boolean) {
@@ -338,10 +376,11 @@ class DeviceSheet(
     private fun dp(v: Int) = (v * ctx.resources.displayMetrics.density).roundToInt()
 
     companion object {
-        private const val NAMES_DP = 92
+        private const val NAMES_DP = 104
         private const val HEAD_DP = 46
         private const val CELL_DP = 46
-        private const val COL_MIN_DP = 78
+        private const val MAX_ROWS = 9
+        private const val TIP_ABOVE_DP = 56
         private const val EDGE_DP = 32
         private const val EDGE_HOLD_MS = 250L
         private val CARD = Color.parseColor("#19191d")
