@@ -1,16 +1,22 @@
 // Desktop: a machine's VNC desktop made for a phone held upright (the second screen's Desktop section).
 //
 // The desktop is fitted to the screen's height and cropped in width. Below it, a minimap of the whole desktop
-// marks the slice in view; tap or drag on it to pan. While the phone's keyboard is up the zoom stays and the
+// marks the slice in view, like a crop box: drag inside the square to pan (or tap elsewhere on the minimap to bring it
+// there), and drag its corners or edges to resize it: smaller zooms in further, larger zooms back out. A double tap
+// on the minimap puts it back to the default: the desktop's full height. While the phone's keyboard is up the zoom stays and the
 // view scrolls instead: to the spot last tapped, or with the scroll pad in the corner.
 // The mode button sets the desktop's own resolution (TigerVNC resizes live): Mobile (the default) is portrait,
 // twice this screen's free area, shown whole; Desktop is 1600×900, panned with the minimap, or zoomed out to show
 // it whole with the zoom button.
 // Gestures, as on a phone:
 //   tap                      left click
-//   one-finger drag          scroll (mouse wheel, both directions), with momentum after a flick
+//   one-finger drag          move the view first, while there's more of the desktop that way (Desktop mode, or
+//                            zoomed in on the minimap); then scroll (mouse wheel, both directions). Momentum after
+//                            a flick, the same way
 //   long-press, then drag    hold the left button (select text, drag windows)
 //   long-press, release      right click
+// Each gesture leaves a trail that fades (Trail, below): a dot and a ring where a click landed (a right click in its
+// own colour), the finger's path for a drag or a scroll, so it's plain whether and where a touch went through.
 // ⌨ opens the phone's keyboard, with Esc, Tab, Ctrl, ⌘ and arrows above it. Ctrl and ⌘ hold for the next key (both for
 // Ctrl+⌘+F); ⌘ is Super, which a Mac takes as Command (⌘ Space: Spotlight).
 //
@@ -33,9 +39,10 @@ export async function desktop({ device = '', box = '' } = {}) {
       <div id="status">Connecting…</div>
       <div id="down"></div>
       <div id="ptr"></div>
+      <canvas id="trail"></canvas>
       <div id="pad"><div id="padthumb"></div></div>
     </div>
-    <div id="mini"><canvas id="minicv"></canvas><div id="win"></div></div>
+    <div id="mini"><canvas id="minicv"></canvas><div id="win"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div></div>
     <div id="keys">
       <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button id="ctrl" data-mod="Control_L" aria-pressed="false">Ctrl</button><button id="cmd" data-mod="Super_L" aria-pressed="false" aria-label="Command">⌘</button>
       <button data-key="Left">←</button><button data-key="Up">↑</button><button data-key="Down">↓</button><button data-key="Right">→</button>
@@ -60,6 +67,9 @@ export async function desktop({ device = '', box = '' } = {}) {
   let rfb, canvas, fbW = 0, fbH = 0, scale = 1, ox = +(localStorage.getItem('desktop.ox') || 0), oy = 0;
   let x0 = 0, y0 = 0, fitH = 0, lastTapY = 0; // the view's height without the keyboard (the zoom); where the last tap was (desktop px)
   let whole = localStorage.getItem('desktop.whole') === '1'; // Desktop mode zoomed out: the whole desktop, no panning
+  // Desktop mode zoomed in past fitting the height: the minimap's square resized smaller (1: fit the height).
+  const MAX_ZOOM = 4;
+  let zoom = Math.min(MAX_ZOOM, Math.max(1, +(localStorage.getItem('desktop.zoom') || 1)));
   let follow = true; // keep the last tap in view while typing; off once the scroll pad has moved the view, on again at the next tap
   root.classList.add('mini');
   const typing = () => root.classList.contains('typing');
@@ -111,6 +121,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     // Zoomed out (Desktop mode): show it all whatever its shape.
     const out = whole && root.classList.contains('desk');
     scale = out || fbW * fitH / fbH <= vw * 1.15 ? Math.min(fitH / fbH, vw / fbW) : fitH / fbH;
+    if (root.classList.contains('desk') && !out) scale *= zoom; // zoomed in on the minimap
     const maxOx = Math.max(0, fbW * scale - vw), maxOy = Math.max(0, fbH * scale - vh);
     if (typing() && maxOy && follow) { // keep the spot last tapped (the field being typed into) above the keyboard
       const y = lastTapY * scale;
@@ -204,20 +215,68 @@ export async function desktop({ device = '', box = '' } = {}) {
     minicv.getContext('2d').drawImage(canvas, 0, 0, w, h);
     miniWindow();
   }, 400);
-  $('mini').addEventListener('pointerdown', e => {
-    $('mini').setPointerCapture(e.pointerId);
-    const move = ev => {
-      const r = minicv.getBoundingClientRect(), k = r.width / fbW;
-      const cx = (ev.clientX - r.left) / k, cy = (ev.clientY - r.top) / k; // desktop px under the finger
-      ox = cx * scale - view.clientWidth / 2;
-      oy = cy * scale - view.clientHeight / 2;
-      layout();
-      localStorage.setItem('desktop.ox', String(Math.round(ox)));
-    };
-    move(e);
-    $('mini').onpointermove = move;
-    $('mini').onpointerup = $('mini').onpointercancel = () => { $('mini').onpointermove = null; };
+  // The minimap's square as a crop box. Grabbed by a corner or an edge: resized, the opposite corner or edge staying
+  // put (an edge: centred on the other axis), its shape always the view's; smaller zooms in, up to MAX_ZOOM, larger
+  // back out to fitting the height. Grabbed inside: moved. Anywhere else on the minimap: brought there, then moved.
+  const mini = $('mini');
+  const onMini = (x, y) => { const r = minicv.getBoundingClientRect(), k = r.width / fbW; return [(x - r.left) / k, (y - r.top) / k]; }; // desktop px
+  const square = () => ({ l: ox / scale, t: oy / scale, w: Math.min(fbW, view.clientWidth / scale), h: Math.min(fbH, view.clientHeight / scale) }); // desktop px
+  const place = (l, t) => { ox = l * scale; oy = t * scale; layout(); };
+  let grab = null, lastTap = null;
+  mini.addEventListener('pointerdown', e => {
+    if (grab || !fbW) return; // one finger
+    mini.setPointerCapture(e.pointerId);
+    const w = win.getBoundingClientRect(), x = e.clientX, y = e.clientY;
+    const inside = x >= w.left && x <= w.right && y >= w.top && y <= w.bottom;
+    // How near a side counts: a finger's width outside the square; inside it, less when the square is small, so its
+    // middle can still be grabbed to move it.
+    const near = (d, size) => d < 22 && (!inside || d < Math.max(8, size * 0.28));
+    const nl = near(Math.abs(x - w.left), w.width), nr = !nl && near(Math.abs(x - w.right), w.width);
+    const nt = near(Math.abs(y - w.top), w.height), nb = !nt && near(Math.abs(y - w.bottom), w.height);
+    const spanX = x > w.left - 22 && x < w.right + 22, spanY = y > w.top - 22 && y < w.bottom + 22;
+    const b0 = square();
+    const sx = nl && spanY ? -1 : nr && spanY ? 1 : 0, sy = nt && spanX ? -1 : nb && spanX ? 1 : 0;
+    if (sx || sy) {
+      // The side (or corner) that stays: in desktop px.
+      grab = { id: e.pointerId, at: [x, y, e.timeStamp], resize: true, sx, sy, ax: sx < 0 ? b0.l + b0.w : b0.l, ay: sy < 0 ? b0.t + b0.h : b0.t, cx: b0.l + b0.w / 2, cy: b0.t + b0.h / 2, base: scale / zoom };
+    } else {
+      if (!inside) { const [cx, cy] = onMini(x, y); place(cx - b0.w / 2, cy - b0.h / 2); } // bring it under the finger
+      const b1 = square(), [fx, fy] = onMini(x, y);
+      grab = { id: e.pointerId, at: [x, y, e.timeStamp], resize: false, dx: fx - b1.l, dy: fy - b1.t };
+    }
   });
+  mini.addEventListener('pointermove', e => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const [fx, fy] = onMini(e.clientX, e.clientY);
+    if (!grab.resize) return place(fx - grab.dx, fy - grab.dy);
+    const g = grab, aspect = view.clientWidth / view.clientHeight;
+    // The width the finger asks for (a corner: whichever side asks for more), as a zoom.
+    const wantW = Math.max(g.sx ? Math.abs(fx - g.ax) : 0, g.sy ? Math.abs(fy - g.ay) * aspect : 0, 1);
+    zoom = Math.min(MAX_ZOOM, Math.max(1, view.clientWidth / (g.base * wantW)));
+    layout(); // the new scale
+    const b = square();
+    const l = g.sx < 0 ? g.ax - b.w : g.sx > 0 ? g.ax : g.cx - b.w / 2;
+    const t = g.sy < 0 ? g.ay - b.h : g.sy > 0 ? g.ay : g.cy - b.h / 2;
+    place(l, t);
+  });
+  const lift = e => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const [x, y, t] = grab.at;
+    grab = null;
+    // A tap (barely moved, quick); a second one soon after, near the first: back to the full height.
+    const tap = Math.hypot(e.clientX - x, e.clientY - y) < 10 && e.timeStamp - t < 300;
+    if (tap && lastTap && e.timeStamp - lastTap.t < 350 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) {
+      const b = square(), cx = b.l + b.w / 2;
+      zoom = 1;
+      layout();
+      place(cx - square().w / 2, 0);
+      lastTap = null;
+    } else lastTap = tap ? { x, y, t: e.timeStamp } : null;
+    localStorage.setItem('desktop.zoom', String(zoom));
+    localStorage.setItem('desktop.ox', String(Math.round(ox)));
+  };
+  mini.addEventListener('pointerup', lift);
+  mini.addEventListener('pointercancel', lift);
 
   // Mode. Mobile: portrait, twice the free area here (the view with the keyboard down), so it fits whole.
   // Desktop: 1600×900, panned with the minimap.
@@ -287,6 +346,8 @@ export async function desktop({ device = '', box = '' } = {}) {
     requestAnimationFrame(() => requestAnimationFrame(() => p.classList.remove('on')));
   };
 
+  const trail = new Trail($('trail'), view);
+
   // Gestures.
   let g = null, fling = 0;
   touch.addEventListener('pointerdown', e => {
@@ -294,11 +355,13 @@ export async function desktop({ device = '', box = '' } = {}) {
     cancelAnimationFrame(fling);
     touch.setPointerCapture(e.pointerId);
     g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, mode: 'pending', ax: 0, ay: 0, samples: [] };
+    g.mark = trail.start(e.clientX, e.clientY);
     g.timer = setTimeout(() => { if (g?.mode === 'pending') { g.mode = 'armed'; navigator.vibrate?.(12); } }, LONG_PRESS);
   });
   touch.addEventListener('pointermove', e => {
     if (!g || e.pointerId !== g.id) return;
     const dx = e.clientX - g.x, dy = e.clientY - g.y, far = Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > SLOP;
+    if (far || g.mode !== 'pending') trail.move(g.mark, e.clientX, e.clientY, g.mode === 'armed' ? 'drag' : g.mode);
     if (g.mode === 'pending' && far) { clearTimeout(g.timer); g.mode = 'scroll'; }
     if (g.mode === 'armed' && far) { // long-press then drag: hold the left button
       g.mode = 'drag';
@@ -322,23 +385,38 @@ export async function desktop({ device = '', box = '' } = {}) {
     else if (g.mode === 'armed' && hovering) { const p = fb(g.x0, g.y0); lastTapY = p[1]; follow = true; click(...p, BTN.left); setHover(false); }
     else if (g.mode === 'armed') click(...fb(g.x0, g.y0), BTN.right);
     else if (g.mode === 'drag') send(x, y, 0);
-    else if (g.mode === 'scroll' && e.type === 'pointerup') momentum(g);
+    else if (g.mode === 'scroll' && e.type === 'pointerup') momentum(g, e.timeStamp);
+    if (g.mode === 'scroll') localStorage.setItem('desktop.ox', String(Math.round(ox)));
+    // What the gesture did, for its trail: a click (left, right, or the pointer moved in hover mode), a drag, a scroll.
+    const kind = g.mode === 'pending' ? (hovering ? 'hover' : 'click') : g.mode === 'armed' ? (hovering ? 'click' : 'right') : g.mode;
+    trail.end(g.mark, e.type === 'pointercancel' && g.mode === 'pending' ? null : kind);
     g = null;
   };
   touch.addEventListener('pointerup', end);
   touch.addEventListener('pointercancel', end);
 
-  // Finger down = content down = wheel up; finger right = wheel left. One notch per STEP px of finger.
+  // Finger down = content down: first the view moves (as on a map) while there's more of the desktop that way, then
+  // what's left is the wheel (up); finger right = view left, then wheel left. One notch per STEP px of finger.
   function scrollBy(st, dx, dy, cx, cy) {
+    const maxOx = Math.max(0, fbW * scale - view.clientWidth), maxOy = Math.max(0, fbH * scale - view.clientHeight);
+    if (!root.classList.contains('fits') && (maxOx || maxOy)) {
+      const nx = Math.min(maxOx, Math.max(0, ox - dx)), ny = Math.min(maxOy, Math.max(0, oy - dy));
+      if (nx !== ox || ny !== oy) {
+        dx -= ox - nx; dy -= oy - ny; // what the view took
+        ox = nx; oy = ny; follow = false;
+        layout();
+      }
+    }
     st.ax += dx; st.ay += dy;
     const [x, y] = fb(cx, cy);
     const ny = Math.trunc(st.ay / STEP), nx = Math.trunc(st.ax / STEP);
     if (ny) { notch(x, y, ny > 0 ? BTN.wheelUp : BTN.wheelDown, Math.abs(ny)); st.ay -= ny * STEP; }
     if (nx) { notch(x, y, nx > 0 ? BTN.wheelLeft : BTN.wheelRight, Math.abs(nx)); st.ax -= nx * STEP; }
   }
-  function momentum(s) {
+  function momentum(s, upAt) {
     const a = s.samples[0], b = s.samples.at(-1);
     if (!a || b.t - a.t < 10 || s.samples.length < 3) return;
+    if (upAt - b.t > 80) return; // the finger had stopped before it lifted: no fling
     let vx = (b.x - a.x) / (b.t - a.t) * 16, vy = (b.y - a.y) / (b.t - a.t) * 16; // px per frame
     if (Math.hypot(vx, vy) < 6) return;
     const st = { ax: 0, ay: 0 }, at = [b.x, b.y];
@@ -391,5 +469,89 @@ export async function desktop({ device = '', box = '' } = {}) {
   for (const b of mods) {
     b.addEventListener('pointerdown', e => e.preventDefault());
     b.addEventListener('click', () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'));
+  }
+}
+
+/**
+ * Where each touch went, drawn over the desktop and faded out: a dot and a widening ring where a click landed (accent;
+ * a right click amber; the pointer only moved, in hover mode, a ring alone), and the finger's path for a drag (accent)
+ * or a scroll (white). A path fades point by point, its oldest part first. Nothing is drawn while nothing is left.
+ */
+export class Trail {
+  static FADE = 900; // ms a mark takes to fade out
+  constructor(canvas, over) {
+    this.cv = canvas; this.over = over; this.marks = []; this.frame = 0;
+    this.ctx = canvas.getContext('2d');
+  }
+  start(x, y) {
+    const m = { kind: 'pending', pts: [{ x, y, t: performance.now() }], end: 0 };
+    this.marks.push(m);
+    this.kick();
+    return m;
+  }
+  move(m, x, y, mode) {
+    if (!m) return;
+    m.kind = mode === 'drag' ? 'drag' : mode === 'scroll' ? 'scroll' : m.kind;
+    m.pts.push({ x, y, t: performance.now() });
+    this.kick();
+  }
+  /** The gesture is over: kind says what it did (null: nothing, and its mark goes). */
+  end(m, kind) {
+    if (!m) return;
+    if (!kind) { this.marks = this.marks.filter(x => x !== m); return; }
+    m.kind = kind;
+    m.end = performance.now();
+    this.kick();
+  }
+  kick() { if (!this.frame) this.frame = requestAnimationFrame(() => this.draw()); }
+  draw() {
+    this.frame = 0;
+    const now = performance.now(), F = Trail.FADE, r = this.over.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+    if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
+    const c = this.ctx;
+    c.setTransform(dpr, 0, 0, dpr, -r.left * dpr, -r.top * dpr); // client coordinates
+    c.clearRect(r.left, r.top, r.width, r.height);
+    const css = getComputedStyle(this.cv);
+    const accent = css.getPropertyValue('--accent').trim() || '#ab9cf2', amber = '#f2b84b';
+    // Old marks go; a path's points fade by their own age once the finger has lifted, the newest part last.
+    this.marks = this.marks.filter(m => !m.end || now - m.end < F || (m.kind === 'drag' || m.kind === 'scroll') && now - m.pts.at(-1).t < F);
+    for (const m of this.marks) {
+      if (m.kind === 'drag' || m.kind === 'scroll') {
+        c.lineCap = 'round'; c.lineJoin = 'round';
+        c.lineWidth = m.kind === 'drag' ? 6 : 4;
+        c.strokeStyle = m.kind === 'drag' ? accent : '#ffffff';
+        // One stroke per run of segments at the same (stepped) opacity: no beads where separate strokes overlap.
+        const peak = m.kind === 'drag' ? 0.9 : 0.55;
+        let run = null;
+        const flush = () => { if (run) { c.globalAlpha = run.alpha; c.stroke(); run = null; } };
+        for (let i = 1; i < m.pts.length; i++) {
+          const a = m.pts[i - 1], b = m.pts[i];
+          const age = m.end ? now - Math.max(b.t, m.end - F / 2) : 0; // still down: all of it shows
+          const alpha = Math.round(Math.max(0, 1 - age / F) * peak * 20) / 20;
+          if (run && run.alpha !== alpha) flush();
+          if (alpha <= 0) continue;
+          if (!run) { run = { alpha }; c.beginPath(); c.moveTo(a.x, a.y); }
+          c.lineTo(b.x, b.y);
+        }
+        flush();
+        continue;
+      }
+      // A click (or a touch not yet decided): at the first point, where the click goes.
+      const p = m.pts[0], age = m.end ? (now - m.end) / F : 0, fade = Math.max(0, 1 - age);
+      const color = m.kind === 'right' ? amber : accent;
+      if (m.kind !== 'hover') {
+        c.globalAlpha = (m.end ? fade : 0.5) * 0.85;
+        c.fillStyle = color;
+        c.beginPath(); c.arc(p.x, p.y, 6, 0, Math.PI * 2); c.fill();
+      }
+      if (m.end) {
+        c.globalAlpha = fade * 0.9;
+        c.strokeStyle = color; c.lineWidth = 2.5;
+        c.beginPath(); c.arc(p.x, p.y, 10 + 22 * Math.min(1, age * 1.6), 0, Math.PI * 2); c.stroke();
+      }
+    }
+    c.globalAlpha = 1;
+    if (this.marks.length) this.kick();
   }
 }

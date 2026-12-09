@@ -18,10 +18,17 @@
 /* Hover mode: where the pointer was left, a ring that fades. */
 #ptr { position:absolute; z-index:3; width:26px; height:26px; margin:-13px 0 0 -13px; border:2px solid var(--accent); border-radius:50%; pointer-events:none; opacity:0; transition:opacity .9s; }
 #ptr.on { opacity:1; transition:none; }
-#mini { position:relative; display:none; background:var(--dbar); padding:6px 10px 0; touch-action:none; }
+#trail { position:absolute; inset:0; width:100%; height:100%; z-index:3; pointer-events:none; }
+#mini { position:relative; display:none; background:var(--dbar); padding:6px 10px; touch-action:none; }
 #app.mini:not(.typing) #mini { display:block; }
 #mini canvas { display:block; width:100%; border-radius:6px; background:#111; }
 #win { position:absolute; border:2px solid var(--accent); border-radius:3px; box-shadow:0 0 0 999px #0005; pointer-events:none; }
+/* The square's corners: round handles, as for resizing anything (it's resized from there, or its edges). */
+#win i { position:absolute; width:12px; height:12px; margin:-7px 0 0 -7px; border-radius:50%; background:var(--accent); }
+#win .tl { left:0; top:0; }
+#win .tr { left:100%; top:0; }
+#win .bl { left:0; top:100%; }
+#win .br { left:100%; top:100%; }
 #mini { overflow:hidden; }
 /* Keyboard up: a 2D scroll pad, shaped like the desktop; the thumb is the part in view. */
 #pad { position:absolute; z-index:3; right:12px; bottom:12px; border-radius:12px; background:#00000073; border:1px solid #edeef040; touch-action:none; display:none; }
