@@ -27,7 +27,8 @@ import kotlin.math.roundToInt
  * A finger moves through it one way only, whether it came from the title (press-drag-lift) or touched the open
  * sheet: what's under it lights up, and lifting it there picks it. Swiping doesn't scroll. More machines than fit
  * scroll sideways under the pinned section names: hold a finger near the right or left edge and they scroll that way,
- * or tap there for one column. Near an edge that can scroll, nothing is picked. It opens scrolled where it was left,
+ * or tap there for one column; past those lines anywhere (off the sheet too), it keeps scrolling until the finger
+ * lifts. Near an edge that can scroll, nothing is picked. It opens scrolled where it was left,
  * with the machine in use in view.
  */
 class DeviceSheet(
@@ -235,8 +236,10 @@ class DeviceSheet(
     fun edgeAt(x: Float, y: Float): Int {
         val loc = IntArray(2)
         scroll.getLocationOnScreen(loc)
-        // Past the right edge (the sheet's margin) counts too: a thumb reaching for the edge lands there.
-        if (y < loc[1] || y >= loc[1] + scroll.height || x < loc[0]) return 0
+        // Only x counts, anywhere below the pills: past the line near the right, or the one near the left (the names
+        // column included), it scrolls, above or below the sheet or off it altogether (the gesture stays this
+        // window's while the finger is down). Lifting stops it.
+        if (y < loc[1]) return 0
         return when {
             x > loc[0] + scroll.width - dp(EDGE_DP) && scroll.canScrollHorizontally(1) -> 1
             x < loc[0] + dp(EDGE_DP) && scroll.canScrollHorizontally(-1) -> -1
