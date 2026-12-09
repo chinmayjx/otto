@@ -54,8 +54,9 @@ class DeviceSheet(
     private val pillViews = ArrayList<View>()
     private lateinit var scroll: ScrollView
     private lateinit var grid: View
-    /** The grid's corner: the name of the section under the finger. */
-    private lateinit var hint: TextView
+    /** Above the finger, while it's on a cell: the machine and the section ("lenovo · Terminal"), or why not. */
+    private lateinit var tip: TextView
+    private lateinit var frame: FrameLayout
     private var hot: View? = null
     private var edgeDir = 0
     private val edgeTick = object : Runnable {
@@ -63,7 +64,7 @@ class DeviceSheet(
             if (edgeDir == 0) return
             scroll.scrollBy(0, edgeDir * dp(7))
             edgeScrolled = true
-            lastX?.let { x -> lastY?.let { y -> focus(itemAt(x, y)) } }
+            lastX?.let { x -> lastY?.let { y -> focus(itemAt(x, y)); tipAt(x, y) } }
             scroll.postOnAnimation(this)
         }
     }
@@ -140,14 +141,9 @@ class DeviceSheet(
         sheet.background = round(CARD, dp(12))
         sheet.clipToOutline = true
         grid = sheet
-        // The sections as icons only (five names don't fit across); the corner names the one under the finger.
+        // The sections as icons only (five names don't fit across); the tip above the finger names them.
         val head = LinearLayout(ctx)
-        hint = text("", 12f, BrowserService.TEXT).apply {
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(4), 0)
-        }
-        head.addView(hint, LinearLayout.LayoutParams(dp(NAMES_DP), dp(HEAD_DP)))
+        head.addView(View(ctx), LinearLayout.LayoutParams(dp(NAMES_DP), dp(HEAD_DP)))
         for (r in sections) {
             val h = FrameLayout(ctx)
             h.addView(icon(r.icon, BrowserService.TEXT), FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
@@ -220,7 +216,18 @@ class DeviceSheet(
         }
         scroll.setOnScrollChangeListener { _, _, y, _, _ -> prefs.edit().putInt("y", y).apply() }
         markCurrent()
-        return root
+        // The tip floats over the sheet, above the finger (moved there in tipAt).
+        frame = FrameLayout(ctx)
+        frame.addView(root)
+        tip = text("", 13f, BrowserService.ON_ACCENT).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            background = round(BrowserService.ACCENT, dp(9))
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            elevation = dp(6).toFloat()
+            visibility = View.GONE
+        }
+        frame.addView(tip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return frame
     }
 
     /** The pill or cell under a point on the screen. */
@@ -258,6 +265,7 @@ class DeviceSheet(
     fun dragAt(x: Float, y: Float) {
         lastX = x
         lastY = y
+        tipAt(x, y)
         val dir = edgeAt(x, y)
         if (dir != edgeDir) {
             edgeDir = dir
@@ -267,9 +275,32 @@ class DeviceSheet(
         }
     }
 
+    /** The tip above the finger at x, y (on the screen), for the lit cell; gone over anything else. */
+    private fun tipAt(x: Float, y: Float) {
+        val at = hot?.let { cells[it] }
+        if (at == null) { tip.visibility = View.GONE; return }
+        val (i, j) = at
+        val d = devices[j]
+        val r = sections[i]
+        tip.text = when {
+            !d.online -> "${d.name} is offline"
+            !has(d, r.id) -> "${d.name} has no ${r.name}"
+            else -> "${d.name} · ${r.name}"
+        }
+        tip.visibility = View.VISIBLE
+        tip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val loc = IntArray(2)
+        frame.getLocationOnScreen(loc)
+        val w = tip.measuredWidth
+        // Above the finger, clear of it (a thumb covers ~50 dp above its touch point), and inside the sheet.
+        tip.translationX = (x - loc[0] - w / 2f).coerceIn(0f, maxOf(0f, (frame.width - w).toFloat()))
+        tip.translationY = maxOf(0f, y - loc[1] - dp(TIP_ABOVE_DP) - tip.measuredHeight)
+    }
+
     /** The drag ended (or the sheet went). */
     fun release() {
         edgeDir = 0
+        tip.visibility = View.GONE
         scroll.removeCallbacks(edgeTick)
         focus(null)
     }
@@ -282,7 +313,6 @@ class DeviceSheet(
         for (p in pillViews) paintPill(p, false)
         sectionHeads.forEach { it.background = null }
         machineHeads.forEach { it.background = null }
-        hint.text = ""
         markCurrent()
         if (item == null) return
         item.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -295,7 +325,6 @@ class DeviceSheet(
         for ((c, ij) in cells) if (c !== item && (ij.first == i || ij.second == j)) paintCell(c, false, true)
         paintCell(item, true, false)
         sectionHeads[i].setBackgroundColor(ACCENT_BG)
-        hint.text = sections[i].name
         machineHeads[j].setBackgroundColor(ACCENT_BG)
     }
 
@@ -351,6 +380,7 @@ class DeviceSheet(
         private const val HEAD_DP = 46
         private const val CELL_DP = 46
         private const val MAX_ROWS = 9
+        private const val TIP_ABOVE_DP = 56
         private const val EDGE_DP = 32
         private const val EDGE_HOLD_MS = 250L
         private val CARD = Color.parseColor("#19191d")
