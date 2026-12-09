@@ -110,11 +110,14 @@ export class Link extends EventEmitter {
         const w = line.split(' ');
         switch (w[0]) {
           case 'challenge': this.write(`sig ${signLink(key, name, w[1] ?? '')}`); break;
-          case 'ok':
-            // The hub has this machine's key now (it took it with the token, or asked for its signature): no token.
-            if (token) {
+          case 'keyed':
+            // The hub keeps this machine's key now (it took it with the token, or asked for its signature): no
+            // token. Only on its word: a hub from before keys says "ok" to the token and keeps no key.
+            if (this.config.token) {
               try { fs.unlinkSync(tokenFile); this.config.token = null; this.log(`link: the hub keeps this machine's key now: ${tokenFile} deleted`); } catch {}
             }
+            break;
+          case 'ok':
             this.tries = 0;
             this.set('linked', `linked to ${relay} as ${name}`);
             this.log(`link: linked to ${isDoor(relay) ? relay : `${relay}:${port}`} as ${name}`);
