@@ -2,7 +2,8 @@
 //
 // The desktop is fitted to the screen's height and cropped in width. Below it, a minimap of the whole desktop
 // marks the slice in view, like a crop box: drag inside the square to pan (or tap elsewhere on the minimap to bring it
-// there), and drag its corners or edges to resize it: smaller zooms in further, larger zooms back out. While the phone's keyboard is up the zoom stays and the
+// there), and drag its corners or edges to resize it: smaller zooms in further, larger zooms back out. A double tap
+// on the minimap puts it back to the default: the desktop's full height. While the phone's keyboard is up the zoom stays and the
 // view scrolls instead: to the spot last tapped, or with the scroll pad in the corner.
 // The mode button sets the desktop's own resolution (TigerVNC resizes live): Mobile (the default) is portrait,
 // twice this screen's free area, shown whole; Desktop is 1600×900, panned with the minimap, or zoomed out to show
@@ -221,7 +222,7 @@ export async function desktop({ device = '', box = '' } = {}) {
   const onMini = (x, y) => { const r = minicv.getBoundingClientRect(), k = r.width / fbW; return [(x - r.left) / k, (y - r.top) / k]; }; // desktop px
   const square = () => ({ l: ox / scale, t: oy / scale, w: Math.min(fbW, view.clientWidth / scale), h: Math.min(fbH, view.clientHeight / scale) }); // desktop px
   const place = (l, t) => { ox = l * scale; oy = t * scale; layout(); };
-  let grab = null;
+  let grab = null, lastTap = null;
   mini.addEventListener('pointerdown', e => {
     if (grab || !fbW) return; // one finger
     mini.setPointerCapture(e.pointerId);
@@ -237,11 +238,11 @@ export async function desktop({ device = '', box = '' } = {}) {
     const sx = nl && spanY ? -1 : nr && spanY ? 1 : 0, sy = nt && spanX ? -1 : nb && spanX ? 1 : 0;
     if (sx || sy) {
       // The side (or corner) that stays: in desktop px.
-      grab = { id: e.pointerId, resize: true, sx, sy, ax: sx < 0 ? b0.l + b0.w : b0.l, ay: sy < 0 ? b0.t + b0.h : b0.t, cx: b0.l + b0.w / 2, cy: b0.t + b0.h / 2, base: scale / zoom };
+      grab = { id: e.pointerId, at: [x, y, e.timeStamp], resize: true, sx, sy, ax: sx < 0 ? b0.l + b0.w : b0.l, ay: sy < 0 ? b0.t + b0.h : b0.t, cx: b0.l + b0.w / 2, cy: b0.t + b0.h / 2, base: scale / zoom };
     } else {
       if (!inside) { const [cx, cy] = onMini(x, y); place(cx - b0.w / 2, cy - b0.h / 2); } // bring it under the finger
       const b1 = square(), [fx, fy] = onMini(x, y);
-      grab = { id: e.pointerId, resize: false, dx: fx - b1.l, dy: fy - b1.t };
+      grab = { id: e.pointerId, at: [x, y, e.timeStamp], resize: false, dx: fx - b1.l, dy: fy - b1.t };
     }
   });
   mini.addEventListener('pointermove', e => {
@@ -260,7 +261,17 @@ export async function desktop({ device = '', box = '' } = {}) {
   });
   const lift = e => {
     if (!grab || e.pointerId !== grab.id) return;
+    const [x, y, t] = grab.at;
     grab = null;
+    // A tap (barely moved, quick); a second one soon after, near the first: back to the full height.
+    const tap = Math.hypot(e.clientX - x, e.clientY - y) < 10 && e.timeStamp - t < 300;
+    if (tap && lastTap && e.timeStamp - lastTap.t < 350 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) {
+      const b = square(), cx = b.l + b.w / 2;
+      zoom = 1;
+      layout();
+      place(cx - square().w / 2, 0);
+      lastTap = null;
+    } else lastTap = tap ? { x, y, t: e.timeStamp } : null;
     localStorage.setItem('desktop.zoom', String(zoom));
     localStorage.setItem('desktop.ox', String(Math.round(ox)));
   };
