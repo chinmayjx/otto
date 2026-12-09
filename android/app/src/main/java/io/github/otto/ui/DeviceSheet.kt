@@ -178,10 +178,10 @@ class DeviceSheet(
             for ((i, r) in sections.withIndex()) {
                 row.addView(View(ctx).apply { setBackgroundColor(BrowserService.LINE) }, LinearLayout.LayoutParams(1, ViewGroup.LayoutParams.MATCH_PARENT))
                 val c = FrameLayout(ctx)
-                val on = d.online && has(d, r.id)
+                val on = has(d, r.id) // whether it opens now: online, or the panel's machine's Status while it's off
                 if (on) c.addView(icon(r.icon, BrowserService.TEXT), FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER))
                 else c.addView(View(ctx).apply { setBackgroundColor(BrowserService.MUTED); alpha = 0.35f }, FrameLayout.LayoutParams(dp(10), max1(), Gravity.CENTER))
-                if (!d.online) c.alpha = 0.45f
+                if (!on && !d.online) c.alpha = 0.45f
                 c.isClickable = true
                 c.contentDescription = "${r.name} on ${d.name}"
                 c.setOnClickListener { pick(r.id, d) }
@@ -283,9 +283,9 @@ class DeviceSheet(
         val d = devices[j]
         val r = sections[i]
         tip.text = when {
+            has(d, r.id) -> "${d.name} · ${r.name}"
             !d.online -> "${d.name} is offline"
-            !has(d, r.id) -> "${d.name} has no ${r.name}"
-            else -> "${d.name} · ${r.name}"
+            else -> "${d.name} has no ${r.name}"
         }
         tip.visibility = View.VISIBLE
         tip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
