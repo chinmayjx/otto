@@ -2,9 +2,11 @@
 
 Written after the proof of concept: Claude through Happy, and Codex through Happy and through the ChatGPT app, all passed the artifact link, phone browser, phone control and page push tests with the existing second screen.
 
+> **Since then** Otto grew from one box to a hub and many machines. The relay runs on a small always-on hub; each machine runs `otto-device` and links to it with its own key ([devices](devices.md)); the phone and the machines reach the hub through the **door**, the same tunnel over WebSockets behind an ordinary HTTPS edge, so Tailscale is no longer required. Where this document still says "the box", read the machine an agent runs on; the README has the current picture and the security model.
+
 ## What Otto is
 
-Your phone and a Linux box, wired together over Tailscale for any coding agent. Agents run on the box, with its real shell and files; Otto gives them, and you, what a phone otherwise lacks:
+Your phone and your machines, wired together through a hub you run, for any coding agent. Agents run on the machines, with its real shell and files; Otto gives them, and you, what a phone otherwise lacks:
 
 - a **desktop** (VNC), a **terminal** and a **files** API on the box;
 - an **artifact hub** that stays up while the box sleeps;
@@ -18,10 +20,10 @@ Otto never sits between you and the agent. You talk to the agent through its own
 
 1. **The agent runs on the box.** Otto only adds what the box can't do natively: the phone, the phone's browser, artifacts, the desktop.
 2. **Agent-neutral.** Nothing in Otto reads `~/.claude`, `CLAUDE_CODE_SESSION_ID` or a provider API. Provider knowledge lives in adapters.
-3. **Tailscale only.** No public URL, domain or Cloudflare in the core. `tailscale serve` gives every service HTTPS on its `*.ts.net` name. Public sharing comes later, as an add-on.
-4. **Devices dial out.** The phone opens connections to the box; the box serves tools on localhost. No listening ports on the phone.
+3. **No VPN required.** The tunnel runs as plain TCP on a private network (a tailnet) or as WebSockets through the door, behind any HTTPS edge. Each peer proves who it is itself (a machine's key, the phone's token), so the door needs no login page in front of it. (This was "Tailscale only" until the hub moved to the door.)
+4. **Devices dial out.** The phone and every machine open connections to the hub; the hub opens none. No listening ports on the phone or on a machine, beyond Otto's own local ports, which answer only Otto's user.
 5. **Standard protocols over dumb pipes.** The phone's services (the browser's DevTools, the device API) are reached through one reverse tunnel. Inside it travel CDP and plain HTTP, never a home-made format.
-6. **Links work without the app.** Anything written into a transcript is an https URL on the tailnet that opens in any browser; the phone app only opens it more nicely.
+6. **Links work without the app.** Anything written into a transcript is an https URL that opens in any browser; the phone app only opens it more nicely.
 7. **One CLI is the interface.** Agents, people and scripts use the same `otto` command. A small MCP server exists only to return screenshots inline.
 
 ## One machine first
@@ -69,7 +71,7 @@ TypeScript for the relay, CLI and MCP server: Playwright, which the browser comm
 
 One daemon on the box, replacing cc-mobile's `phone-browser-relay.js` and device-agent's `server.js`.
 
-- **Tunnel**: the phone keeps one control connection open (TCP over Tailscale, token in the first message) and opens a pipe per stream when the relay asks. Behind the tunnel the phone serves two things: the WebView's DevTools socket, and the device HTTP API. The protocol is below.
+- **Tunnel**: the phone keeps one control connection open (TCP on a private network or a WebSocket through the door, token in the first message) and opens a pipe per stream when the relay asks. Behind the tunnel the phone serves two things: the WebView's DevTools socket, and the device HTTP API. The protocol is below.
 - **Browser**: a persistent Playwright connection over the tunnelled DevTools socket. Every session sees every tab (as a person at a shared browser would); the tabs a session opens go into a group of its own, which it names for the user to find.
 - **Device API**: served to the CLI on localhost as before (`POST /phone/<cmd>`, JSON args), each command forwarded as an HTTP request to the phone through a `device` pipe.
 - **Page push**: `show` opens a URL in the second screen.
@@ -77,7 +79,7 @@ One daemon on the box, replacing cc-mobile's `phone-browser-relay.js` and device
 
 #### The phone's tunnel
 
-Two TCP ports on the box's tailnet address: the control port (9401, `relay.tunnel_port`) and the pipe port (9402, `relay.pipe_port`). The phone dials both; nothing listens on the phone. Tailscale encrypts; the token (`phone.token_file`, given to the app at pairing) authenticates the control connection. Code: `box/relay/src/tunnel.ts` and `android/…/Tunnel.kt`.
+Two TCP ports on the hub's private-network address: the control port (9401, `relay.tunnel_port`) and the pipe port (9402, `relay.pipe_port`). Or the door (`relay.door_port`): one HTTP port, served behind the hub's HTTPS edge, where `/link` is the control connection and `/pipe` a pipe, each a WebSocket carrying the same bytes (`box/relay/src/door.ts`, `android/…/Door.kt`; the app pings every 30 s, as edges drop idle WebSockets). The phone dials; nothing listens on the phone. Tailscale or TLS encrypts; the token (`phone.token_file`, given to the app at pairing) authenticates the control connection. Machines link to the same ports with their keys: [devices](devices.md). Code: `box/relay/src/tunnel.ts` and `android/…/Tunnel.kt`.
 
 **Control connection**: lines of UTF-8 text, each ending in `\n`.
 
@@ -253,13 +255,13 @@ Setup is by hand at first and gets standardised later. Previews are made when an
 
 ## Network and config
 
-- One config file on the box, `~/.config/otto/config.toml`: the box's and hub's Tailscale URLs, ports, the phone's token (`phone.token_file`). The phone gets what it needs at pairing.
-- `tailscale serve` publishes each service on the box's and hub's `*.ts.net` names with real certificates.
+- One config file per machine, `~/.config/otto/config.toml`: on the hub, the relay's ports and door and the phone's token (`phone.token_file`); on a machine, its name, the hub's address and its key file (`otto setup` writes it). The phone gets what it needs at pairing (`door=` when the hub has a door).
+- The door sits behind any HTTPS edge (the author's: Caddy and a Cloudflare Tunnel). On a tailnet, `tailscale serve` publishes services on `*.ts.net` names with real certificates.
 - Short, memorable links (a redirect page per service on your own domain) are documented as an optional extra.
 
 ## Security
 
-Anyone on your tailnet is treated as you: the files API, the terminal and VNC have no login of their own today, and VNC has no password. Before the first release, either add per-service tokens or state this plainly in the README with the tailnet ACLs to apply. The tunnel token is per install and never part of a public build.
+The full model is in the [README](../README.md#security-model): machines' Ed25519 keys and joining by approval or invite, the phone's token, owner-only local ports, what each side may do, and the known gaps. The gap left from this section's first version: the machines' files, terminal and desktop pages still reach the app over the tailnet with no login of their own (anyone on the tailnet is treated as you), until they move behind the door. The tunnel token is per install and never part of a public build.
 
 ## The Claude frontend repo
 
@@ -284,5 +286,5 @@ Today's setup keeps working throughout; each piece switches over once its Otto v
 
 ## Open decisions
 
-- Per-service tokens: later; tailnet-only until then.
+- The machines' web pages (files, terminal, desktop) through the door, authorized by the phone's link; then a phone key in the Android Keystore in place of its token.
 - A GitHub organisation: later.
