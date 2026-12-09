@@ -18,6 +18,7 @@
 /* Hover mode: where the pointer was left, a ring that fades. */
 #ptr { position:absolute; z-index:3; width:26px; height:26px; margin:-13px 0 0 -13px; border:2px solid var(--accent); border-radius:50%; pointer-events:none; opacity:0; transition:opacity .9s; }
 #ptr.on { opacity:1; transition:none; }
+#trail { position:absolute; inset:0; width:100%; height:100%; z-index:3; pointer-events:none; }
 #mini { position:relative; display:none; background:var(--dbar); padding:6px 10px 0; touch-action:none; }
 #app.mini:not(.typing) #mini { display:block; }
 #mini canvas { display:block; width:100%; border-radius:6px; background:#111; }
