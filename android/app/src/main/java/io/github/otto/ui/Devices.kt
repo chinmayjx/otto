@@ -102,7 +102,7 @@ private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() e
 /** The hub's devices and their chats, through the relay's box API. Blocking: call off the main thread. */
 object DevicesApi {
     /** Lists: a slow device mustn't hold things up. */
-    private val quick: OkHttpClient by lazy { Clips.client().newBuilder().callTimeout(15, TimeUnit.SECONDS).build() }
+    private val quick: OkHttpClient by lazy { Clips.client().newBuilder().connectTimeout(5, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build() }
 
     private fun call(client: OkHttpClient, method: String, path: String): String {
         val b = Request.Builder().url("${Clips.BASE}$path")
@@ -137,6 +137,9 @@ object DevicesApi {
 class DevicesModel(private val ctx: Context) {
     var devices by mutableStateOf<List<DeviceItem>>(emptyList())
         private set
+    /** The hub didn't answer the last time it was asked: the machines above are only what was known before. */
+    var hubDown by mutableStateOf(false)
+        private set
     /** The Chats section's machine. */
     var device by mutableStateOf<String?>(null)
         private set
@@ -161,7 +164,7 @@ class DevicesModel(private val ctx: Context) {
 
     val current get() = devices.firstOrNull { it.name == device }
 
-    /** The machines from the box; then() with them when they changed, on the main thread. */
+    /** The machines from the box; then() with them when they (or whether the hub answers) changed, on the main thread. */
     fun refreshDevices(then: (List<DeviceItem>) -> Unit = {}) {
         scope.launch {
             try {
@@ -170,8 +173,9 @@ class DevicesModel(private val ctx: Context) {
                 // Where the app reaches the machines' files (and their other components): FilesApi.
                 JSONObject(text).str("web")?.let { ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).edit().putString("web", it).apply() }
                 Store.write(ctx, "devices", text)
-                if (ds != devices) { devices = ds; then(ds) }
+                if (ds != devices || hubDown) { devices = ds; hubDown = false; then(ds) }
             } catch (_: Exception) {
+                if (!hubDown) { hubDown = true; then(devices) }
             }
         }
     }

@@ -16,6 +16,7 @@ import type { DeviceConfig } from './config.js';
 const PING_MS = Number(process.env.OTTO_DEVICE_PING_MS) || 30_000;
 const SILENCE_MS = Number(process.env.OTTO_DEVICE_SILENCE_MS) || 90_000;
 const BACKOFF = [1000, 2000, 4000, 8000, 15_000, 30_000];
+const CONNECT_MS = 10_000;
 
 export type LinkState = 'linking' | 'linked' | 'down';
 
@@ -84,8 +85,12 @@ export class Link extends EventEmitter {
     this.sock = sock;
     sock.setNoDelay(true);
     sock.setKeepAlive(true, 10_000);
+    // A dial that doesn't connect soon is given up and tried again: at boot, before the tailnet is up, a connect can
+    // hang for the kernel's two minutes, and the device shows offline all that time.
+    const connecting = setTimeout(() => { this.why = `no answer in ${CONNECT_MS / 1000} s`; sock.destroy(); }, CONNECT_MS);
     let buf = '', wait = 0;
-    sock.on('connect', () => sock.write(`device ${name} ${token} 1\n`));
+    sock.on('connect', () => { clearTimeout(connecting); sock.write(`device ${name} ${token} 1\n`); });
+    sock.on('close', () => clearTimeout(connecting));
     sock.on('data', d => {
       this.heard = Date.now();
       buf += d;

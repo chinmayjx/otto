@@ -1464,10 +1464,13 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     private fun makeSheet(): DeviceSheet {
         val pills = intArrayOf(ARTIFACTS, BROWSER, CLIPBOARD, SCHEDULES).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
         val rows = intArrayOf(CHATS, TERMINAL, FILES, DESKTOP, DEVBOX).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
-        val machines = devicesModel.devices.filter { it.hasChats || it.isBox }
+        // With the hub not answering, no machine can be reached through it: none shows online.
+        val down = devicesModel.hubDown
+        val machines = devicesModel.devices.filter { it.hasChats || it.isBox }.map { if (down) it.copy(online = false) else it }
         val ordered = machines.filter { it.online } + machines.filter { !it.online }
         val here = if (viewer != null) viewerSection() else tab
-        val s = DeviceSheet(ctx, pills, rows, ordered, ::machineHas, here to machineOf(here)) { id, d -> pickFromSheet(id, d) }
+        val note = if (down) "Can't reach the hub${boxName?.let { " ($it)" } ?: ""}: it's off, or this phone is offline" else null
+        val s = DeviceSheet(ctx, pills, rows, ordered, ::machineHas, here to machineOf(here), note) { id, d -> pickFromSheet(id, d) }
         sheet = s
         return s
     }

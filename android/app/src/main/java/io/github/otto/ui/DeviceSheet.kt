@@ -36,6 +36,8 @@ class DeviceSheet(
     private val has: (DeviceItem, Int) -> Boolean,
     /** Where the screen is: a pill's or a row's id, and the machine for a row. */
     private val current: Pair<Int, String?>,
+    /** A line under the machines: the hub not answering. */
+    private val note: String?,
     private val pick: (Int, DeviceItem?) -> Unit,
 ) {
     class Entry(val id: Int, val icon: Int, val name: String)
@@ -65,11 +67,22 @@ class DeviceSheet(
 
     private fun build(): View {
         val root = object : LinearLayout(ctx) {
-            // A finger inside the sheet (tap, then tap; or a drag within it) lights up what it's over, too.
+            // A finger inside the sheet (tap, then tap; or a drag within it) lights up what it's over, too. Until it
+            // turns into a sideways swipe: then the machines scroll, nothing is lit, and lifting picks nothing.
+            private var downX = 0f
+            private var downY = 0f
+            private var swiping = false
+            private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> focus(itemAt(e.rawX, e.rawY))
-                    MotionEvent.ACTION_CANCEL -> focus(null)
+                    MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; swiping = false; focus(itemAt(e.rawX, e.rawY)) }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = Math.abs(e.rawX - downX)
+                        if (!swiping && dx > slop && dx > Math.abs(e.rawY - downY) && inside(scroll, downX, downY)) swiping = true
+                        focus(if (swiping) null else itemAt(e.rawX, e.rawY))
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (swiping || e.actionMasked == MotionEvent.ACTION_CANCEL) focus(null)
                 }
                 return super.dispatchTouchEvent(e)
             }
@@ -166,7 +179,9 @@ class DeviceSheet(
         scroll.addView(cols)
         sheet.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(sheet, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
-        if (devices.isEmpty()) {
+        if (note != null) {
+            root.addView(text(note, 12f, BrowserService.MUTED).apply { setPadding(dp(4), dp(10), dp(4), 0); isSingleLine = false })
+        } else if (devices.isEmpty()) {
             root.addView(text("No machines yet. On one: otto setup --hub <hub>", 12f, BrowserService.MUTED).apply { setPadding(dp(4), dp(10), dp(4), 0) })
         }
 
@@ -189,15 +204,16 @@ class DeviceSheet(
 
     /** The pill or cell under a point on the screen. */
     fun itemAt(x: Float, y: Float): View? {
-        val loc = IntArray(2)
-        fun inside(v: View): Boolean {
-            if (!v.isShown) return false
-            v.getLocationOnScreen(loc)
-            return x >= loc[0] && y >= loc[1] && x < loc[0] + v.width && y < loc[1] + v.height
-        }
-        pillViews.firstOrNull(::inside)?.let { return it }
-        if (!inside(scroll)) return null
-        return cells.keys.firstOrNull(::inside)
+        pillViews.firstOrNull { inside(it, x, y) }?.let { return it }
+        if (!inside(scroll, x, y)) return null
+        return cells.keys.firstOrNull { inside(it, x, y) }
+    }
+
+    private val loc = IntArray(2)
+    private fun inside(v: View, x: Float, y: Float): Boolean {
+        if (!v.isShown) return false
+        v.getLocationOnScreen(loc)
+        return x >= loc[0] && y >= loc[1] && x < loc[0] + v.width && y < loc[1] + v.height
     }
 
     /** The finger's place while dragging from the bar: lights it up, and scrolls when it's held near an edge. */
