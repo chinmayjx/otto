@@ -1,14 +1,18 @@
 // `otto devices` and `otto setup`: the user's machines on the Otto hub.
 //
-// `otto setup --hub <hub>` makes this machine a device: it registers with the hub's relay over the tailnet (the
-// relay gives it a token), writes [device] into the config and the token beside it, and runs otto-device as a
-// service, which keeps one link to the hub open. Run it again to register again (a new token; the old link drops).
+// `otto setup --hub <hub>` makes this machine a device: it makes a key (cli/src/key.ts; only its public half leaves
+// the machine) and asks the hub's relay to let it join. With --code (an invite code: `otto devices invite` on the hub)
+// it's in at once; without one, the owner approves it on the phone (or with `otto devices approve` on the hub),
+// checking the six digits both show. Then it writes [device] into the config and runs otto-device as a service,
+// which keeps one link to the hub open. Run it again to join again (the hub forgets the old key; the old link drops).
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { checkDigits, deviceKey, publicB64 } from './key.js';
 import { type Config, configFile, OttoError, relay } from './lib.js';
 
 type Out = (s: string) => void;
@@ -50,6 +54,25 @@ export async function devices(config: Config, cmd: string | undefined, a: Args, 
       const w = rows.reduce((w, r) => w.map((n, i) => Math.max(n, r[i].length)), rows[0].map(() => 0));
       return out(rows.map(r => r.map((c, i) => c.padEnd(w[i])).join('  ').trimEnd()).join('\n'));
     }
+    case 'invite': {
+      if (config.device) throw new OttoError('invites come from the hub: run this there');
+      const r = await (await relay(config, 'POST', '/invites')).json();
+      return out(`invite code ${r.code} (one machine, until ${new Date(r.expires).toLocaleTimeString()}). On it:\n  otto setup --hub <hub> --code ${r.code}`);
+    }
+    case 'joins': {
+      if (config.device) throw new OttoError('joins are settled on the hub (or on the phone): run this there');
+      const { joins } = await (await relay(config, 'GET', '/joins')).json();
+      if (a.json) return out(JSON.stringify(joins, null, 2));
+      if (!joins.length) return out('no machine is asking to join');
+      return out(joins.map((j: any) => `${j.id}  ${j.name}${j.replaces ? ' (joins again: its old key goes)' : ''}  from ${j.address}  check ${j.check}  asked ${ago(j.at)}`).join('\n')
+        + '\nCheck the six digits match what the machine shows, then: otto devices approve <id>  (or deny <id>)');
+    }
+    case 'approve': case 'deny': {
+      const id = a._[0];
+      if (!id) throw new OttoError(`otto devices ${cmd} <id> (otto devices joins lists them)`);
+      if (config.device) throw new OttoError('joins are settled on the hub (or on the phone): run this there');
+      return out(await (await relay(config, 'POST', `/joins/${encodeURIComponent(id)}/${cmd}`)).text());
+    }
     case 'rm': case 'remove': {
       const name = a._[0];
       if (!name) throw new OttoError('otto devices rm <name>');
@@ -57,28 +80,56 @@ export async function devices(config: Config, cmd: string | undefined, a: Args, 
       return out(await (await relay(config, 'DELETE', `/devices/${encodeURIComponent(name)}`)).text());
     }
   }
-  throw new OttoError('otto devices [--json] | otto devices rm <name>');
+  throw new OttoError('otto devices [--json] | invite | joins | approve <id> | deny <id> | rm <name>');
 }
 
-/** Registers with the hub's relay: the token it gives this machine. */
-function register(hub: string, port: number, name: string): Promise<string> {
+/**
+ * Asks the hub's relay to let this machine join, with its key's public half: at once with an invite code, else once the
+ * owner approves (on the phone, or otto devices approve on the hub). Resolves when it's in.
+ */
+function join(hub: string, port: number, name: string, pub: string, code: string | null, out: Out): Promise<void> {
   return new Promise((resolve, reject) => {
-    const s = net.connect(port, hub);
+    const s = /^(wss?|https?):\/\//.test(hub) ? doorSocket(hub) : net.connect(port, hub);
     let buf = '';
-    const timer = setTimeout(() => { s.destroy(); reject(new OttoError(`no answer from ${hub}:${port} (is the relay running there, and is this machine on the tailnet?)`)); }, 15_000);
-    s.on('connect', () => s.write(`register ${name} 1\n`));
+    const fail = (why: string) => { clearTimeout(timer); s.destroy(); reject(new OttoError(why)); };
+    let timer = setTimeout(() => fail(`no answer from ${hub}:${port} (is the relay running there, and can this machine reach it?)`), 15_000);
+    s.on('connect', () => s.write(`join ${name} ${pub} ${code ?? '-'} 2\n`));
     s.on('data', d => {
       buf += d;
-      const nl = buf.indexOf('\n');
-      if (nl < 0) return;
-      clearTimeout(timer);
-      s.destroy();
-      const [w, ...rest] = buf.slice(0, nl).trim().split(' ');
-      if (w === 'token' && rest[0]) resolve(rest[0]);
-      else reject(new OttoError(`the hub refused: ${[w, ...rest].join(' ')}`));
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const [w, ...rest] = buf.slice(0, nl).trim().split(' ');
+        buf = buf.slice(nl + 1);
+        if (w === 'wait') {
+          clearTimeout(timer);
+          timer = setTimeout(() => fail('nobody approved it in time'), 11 * 60_000);
+          out(`asked ${hub} to let "${name}" join. Approve it on your phone (Otto shows it), or on the hub: otto devices joins.\n`
+            + `It should show these six digits: ${rest.join(' ')}. Waiting (up to 10 minutes; Ctrl-C gives up)...`);
+        } else if (w === 'joined') {
+          clearTimeout(timer);
+          s.destroy();
+          return resolve();
+        } else return fail(`the hub refused: ${rest.join(' ') || w}`);
+      }
     });
-    s.on('error', e => { clearTimeout(timer); reject(new OttoError(`can't reach ${hub}:${port}: ${e.message}`)); });
+    s.on('error', e => fail(`can't reach ${hub}:${port}: ${e.message}`));
+    s.on('close', () => fail(`${hub} closed the connection`)); // after "joined": nothing (it's settled)
   });
+}
+
+/** A WebSocket to the hub's door (/link), as much of a socket as join() uses. */
+function doorSocket(hub: string): net.Socket {
+  const url = hub.replace(/^http/, 'ws').replace(/\/+$/, '') + '/link';
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer';
+  const s = new EventEmitter() as any;
+  ws.onopen = () => s.emit('connect');
+  ws.onmessage = (m: MessageEvent) => s.emit('data', Buffer.from(typeof m.data === 'string' ? m.data : new Uint8Array(m.data as ArrayBuffer)));
+  ws.onerror = (e: any) => s.emit('error', new Error(e?.message ?? 'the door refused the connection'));
+  ws.onclose = () => s.emit('close');
+  s.write = (t: string) => { ws.send(Buffer.from(t)); return true; };
+  s.destroy = () => { ws.close(); return s; };
+  return s as net.Socket;
 }
 
 /** The config file with its [device] section replaced by `section`. */
@@ -119,7 +170,7 @@ function forAgents(out: Out) {
 
 export async function setup(config: Config, a: Args, out: Out) {
   const hub = a.hub;
-  if (!hub) throw new OttoError('otto setup --hub <hub> [--name N] [--port 9401] [--pipe-port 9402] [--local-port 9334] [--no-service]');
+  if (!hub) throw new OttoError('otto setup --hub <hub> [--code <invite code>] [--name N] [--port 9401] [--pipe-port 9402] [--local-port 9334] [--no-service]');
   const name = String(a.name ?? tailnetName() ?? os.hostname()).toLowerCase();
   if (!/^[\w.-]{1,64}$/.test(name)) throw new OttoError(`"${name}" can't be a device's name: letters, digits, . _ - only`);
   const port = Number(a.port ?? 9401), pipePort = Number(a['pipe-port'] ?? port + 1);
@@ -130,11 +181,10 @@ export async function setup(config: Config, a: Args, out: Out) {
   const file = configFile();
   // Beside the config: device-token for config.toml, <name>.device-token for another (dev.toml: dev.device-token).
   const base = path.basename(file, '.toml');
-  const tokenFile = path.join(path.dirname(file), base === 'config' ? 'device-token' : `${base}.device-token`);
-  const token = await register(hub, port, name);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(tokenFile, token + '\n', { mode: 0o600 });
-  fs.chmodSync(tokenFile, 0o600);
+  const keyFile = path.join(path.dirname(file), base === 'config' ? 'device-key' : `${base}.device-key`);
+  const pub = publicB64(deviceKey(keyFile));
+  if (!a.code) out(`this machine's key: ${keyFile} (check ${checkDigits(pub)})`);
+  await join(hub, port, name, pub, a.code ? String(a.code) : null, out);
   const section = [
     '# This machine on the Otto hub (otto setup). otto-device keeps its link open.',
     '[device]',
@@ -142,14 +192,14 @@ export async function setup(config: Config, a: Args, out: Out) {
     `relay = "${hub}"`,
     `port = ${port}`,
     `pipe_port = ${pipePort}`,
-    `token_file = "${tokenFile}"`,
+    `key_file = "${keyFile}"`,
     ...(localPort ? [`local_port = ${localPort}  # the otto CLI here reaches the hub through this`] : []),
     '',
   ].join('\n');
   let text = '';
   try { text = fs.readFileSync(file, 'utf8'); } catch {}
   fs.writeFileSync(file, withSection(text, section));
-  out(`registered with ${hub} as "${name}"; [device] written to ${file}, the token to ${tokenFile}`);
+  out(`joined ${hub} as "${name}"; [device] written to ${file}, the key in ${keyFile}`);
 
   forAgents(out);
   const main = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../box/device/dist/main.js');

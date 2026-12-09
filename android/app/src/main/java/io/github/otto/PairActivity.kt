@@ -25,9 +25,9 @@ class PairActivity : AppCompatActivity() {
         }
         val old = Pairing.load(this)
         val message = buildString {
-            if (old != null && old.box != p.box) append("This replaces the pairing with ${old.box}.\n\n")
-            append("Box: ${p.box}\n")
-            append("Tunnel: port ${p.port} (pipes ${p.pipePort})\n")
+            if (old != null && (old.box != p.box || old.door != p.door)) append("This replaces the pairing with ${old.door.ifEmpty { old.box }}.\n\n")
+            if (p.box.isNotEmpty()) append("Box: ${p.box}\n")
+            if (p.door.isNotEmpty()) append("Door: ${p.door}\n") else append("Tunnel: port ${p.port} (pipes ${p.pipePort})\n")
             append("Hub: ${p.hubUrl}\n")
             append("Artifacts: ${p.artifactsUrl}\n")
             if (p.publicArtifactsUrl.isNotEmpty()) append("Public artifacts: ${p.publicArtifactsUrl}\n")
@@ -36,7 +36,7 @@ class PairActivity : AppCompatActivity() {
             append("The box will be able to drive Otto's browser, and to see and control this phone while Otto's handle is on.")
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("Pair with ${p.box}?")
+            .setTitle("Pair with ${p.box.ifEmpty { android.net.Uri.parse(p.door).host ?: p.door }}?")
             .setMessage(message)
             .setPositiveButton("Pair") { _, _ ->
                 Pairing.save(this, p)

@@ -3,7 +3,9 @@
 //   name         the device's name on the hub (default: the host name)
 //   relay        the hub's tailnet name or address (required)
 //   port         the relay's tunnel port (9401), pipe_port its pipe port (9402)
-//   token_file   this device's token (~/.config/otto/device-token)
+//   key_file     this machine's key on the hub (~/.config/otto/device-key; made by otto setup, cli/src/key.ts)
+//   token_file   a device from before keys: its token (~/.config/otto/device-token), given once more, with the
+//                key, and then deleted
 //   local_port   where the otto CLI on this machine reaches the hub through this link; leave it out on the hub itself
 //                (the CLI there talks to the relay directly)
 //   cwd          where chats it's asked to start begin, when no folder is given (~/code, or ~ without it)
@@ -29,7 +31,10 @@ export interface DeviceConfig {
   relay: string;
   port: number;
   pipePort: number;
-  token: string;
+  /** From before keys: given with the key at the next link, then deleted. */
+  token: string | null;
+  tokenFile: string;
+  keyFile: string;
   localPort: number | null;
   cwd: string;
   chats: boolean;
@@ -62,10 +67,9 @@ export function loadConfig(file = configPath()): DeviceConfig {
   const d = t.device ?? {};
   if (!d.relay) throw new Error(`no [device] relay in ${file}: run otto setup --hub <hub> first`);
   const tokenFile = expand(d.token_file ?? '~/.config/otto/device-token');
-  let token: string;
-  try { token = fs.readFileSync(tokenFile, 'utf8').trim(); } catch {
-    throw new Error(`no token at ${tokenFile}: run otto setup --hub ${d.relay} again`);
-  }
+  let token: string | null = null;
+  try { token = fs.readFileSync(tokenFile, 'utf8').trim() || null; } catch {}
+  const keyFile = expand(d.key_file ?? path.join(path.dirname(tokenFile), path.basename(tokenFile).replace(/token$/, 'key')));
   const code = path.join(home, 'code');
   return {
     name: d.name ?? os.hostname(),
@@ -73,6 +77,8 @@ export function loadConfig(file = configPath()): DeviceConfig {
     port: d.port ?? 9401,
     pipePort: d.pipe_port ?? 9402,
     token,
+    tokenFile,
+    keyFile,
     localPort: d.local_port ?? null,
     cwd: expand(d.cwd ?? (fs.existsSync(code) ? code : home)),
     chats: d.chats ?? true,

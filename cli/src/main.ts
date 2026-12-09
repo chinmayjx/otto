@@ -93,9 +93,14 @@ Schedules (a prompt run at a time, as a fresh session on this box; times in [sch
 Devices (the user's machines on the Otto hub, each linked to it by otto-device):
   otto devices [--json]                    each one: online or offline and since when, host, agents, version
   otto devices rm <name>                   on the hub: forget a device and drop its link
-  otto setup --hub <hub> [--name N]        make this machine a device: register with the hub over the tailnet, write
-                                           [device] into the config, and run otto-device as a service (again: a new
-                                           token). Options: --port 9401 --pipe-port 9402 --local-port 9334 --no-service
+  otto devices invite                      on the hub: a one-use code (30 minutes) that lets a machine join at once
+  otto devices joins                       on the hub: machines asking to join, with the six digits each shows
+  otto devices approve|deny <id>           on the hub: let one in, or not (the phone asks you too)
+  otto setup --hub <hub> [--code C]        make this machine a device: make its key, join the hub (with an invite
+                                           code, or once you approve it on the phone), write [device] into the
+                                           config, and run otto-device as a service (again: joins again, with a new
+                                           key). Options: --name N --port 9401 --pipe-port 9402 --local-port 9334
+                                           --no-service
 
 Sessions (the user's Claude Code sessions, read from what Claude Code keeps on disk; --device: on that machine):
   otto sessions list [--device D|all] [--all] [--limit N] [--json]

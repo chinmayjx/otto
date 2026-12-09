@@ -9,7 +9,8 @@
   "exports": {
     ".": "./dist/lib.js",
     "./sessions": "./dist/sessions.js",
-    "./peer": "./dist/peer.js"
+    "./peer": "./dist/peer.js",
+    "./key": "./dist/key.js"
   },
   "scripts": {
     "build": "tsc -p .",

@@ -146,11 +146,8 @@ object Tunnel {
             }
             state("connecting")
             try {
-                Socket().use { s ->
+                Door.open(p, pipe = false).use { s ->
                     socket = s
-                    s.connect(InetSocketAddress(p.box, p.port), 10_000)
-                    s.keepAlive = true
-                    s.tcpNoDelay = true
                     val info = JSONObject()
                         .put("device", Build.MANUFACTURER + " " + Build.MODEL)
                         .put("android", Build.VERSION.RELEASE)
@@ -164,7 +161,7 @@ object Tunnel {
                     }
                     pause = MIN_PAUSE
                     state("connected")
-                    Events.add(app, "tunnel connected to ${p.box}")
+                    Events.add(app, "tunnel connected to ${p.door.ifEmpty { p.box }}")
                     toBrowser(MSG_SYNC) // its "browser up" and tabs, on this connection
                     s.getInputStream().bufferedReader().forEachLine {
                         // A relay that pings (every 30 s) is silent for 90 s only on a dead path.
@@ -199,6 +196,8 @@ object Tunnel {
         val w = line.split(" ", limit = 3)
         when (w[0]) {
             "ping" -> {}
+            "join?" -> Joins.ask(app, line)
+            "join-" -> Joins.done(app, w.getOrNull(1))
             "dialed" -> if (w.size == 3) dials.remove(w[1])?.complete(w[2])
             "open" -> {
                 if (w.size < 2) return
@@ -214,10 +213,7 @@ object Tunnel {
     /** A pipe for the device API: dial it, then serve HTTP on it until either end closes it. */
     private fun devicePipe(id: String, p: Pairing) {
         try {
-            Socket().use { s ->
-                s.connect(InetSocketAddress(p.box, p.pipePort), 10_000)
-                s.tcpNoDelay = true
-                s.keepAlive = true
+            Door.open(p, pipe = true).use { s ->
                 s.getOutputStream().write("$id\n".toByteArray())
                 DeviceApi.serve(app, s)
             }
@@ -231,11 +227,9 @@ object Tunnel {
      * from here on it's that service's stream. Blocks; throws when there's no tunnel, or the relay doesn't know it.
      */
     fun dial(service: String = "box", timeoutMs: Int = 10_000): Socket {
-        val (at, pipe) = ask(service, timeoutMs)
-        val s = Socket()
+        val pipe = ask(service, timeoutMs)
+        val s = Door.open(Pairing.load(app) ?: throw IOException("Otto isn't paired with a box"), pipe = true, timeoutMs)
         try {
-            s.connect(at, timeoutMs)
-            s.tcpNoDelay = true
             s.getOutputStream().write("$pipe\n".toByteArray())
         } catch (e: Exception) {
             s.close()
@@ -244,8 +238,37 @@ object Tunnel {
         return s
     }
 
-    /** Asks the relay for a pipe to its service: where to connect, and the line to start with. */
-    fun ask(service: String, timeoutMs: Int = 10_000): Pair<InetSocketAddress, String> {
+    /**
+     * A socket for OkHttp (Clips' box API client): connect() asks the relay for a box API pipe and opens it, to the
+     * relay's pipe port or its door, wherever it's asked to go.
+     */
+    fun pipeSocket(): Socket {
+        val p = Pairing.load(app)
+        return if (p != null && p.door.isNotEmpty()) DoorPipe(p) else TcpPipe()
+    }
+
+    private class TcpPipe : Socket() {
+        override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
+            val t = if (timeout > 0) timeout else 10_000
+            val line = ask("box", t)
+            val p = Pairing.load(app) ?: throw IOException("Otto isn't paired with a box")
+            super.connect(InetSocketAddress(p.box, p.pipePort), t)
+            tcpNoDelay = true
+            getOutputStream().write("$line\n".toByteArray())
+        }
+    }
+
+    private class DoorPipe(p: Pairing) : DoorSocket(p.door.replace(Regex("^http"), "ws") + "/pipe") {
+        override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
+            val t = if (timeout > 0) timeout else 10_000
+            val line = ask("box", t)
+            super.connect(endpoint, t)
+            getOutputStream().write("$line\n".toByteArray())
+        }
+    }
+
+    /** Asks the relay for a pipe to its service: the line to start the pipe with. */
+    fun ask(service: String, timeoutMs: Int = 10_000): String {
         if (!started) throw IOException("Otto's handle is off")
         val p = Pairing.load(app) ?: throw IOException("Otto isn't paired with a box")
         if (!connected) throw IOException("Not connected to the box")
@@ -261,7 +284,7 @@ object Tunnel {
             dials.remove(req)
         }
         if (pipe == "-") throw IOException("The box's relay has no $service service (update it)")
-        return InetSocketAddress(p.box, p.pipePort) to pipe
+        return pipe
     }
 
     /** Send a line to the relay, if connected (from any thread: the writing happens on its own). */

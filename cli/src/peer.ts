@@ -73,7 +73,9 @@ export function fromOwner(s: net.Socket): Promise<boolean> {
  * the listeners.
  */
 export function ownerOnly(server: http.Server, what: string, log: (s: string) => void = console.log): http.Server {
-  const user = os.userInfo().username;
+  // In a container the user may have no name (no passwd entry): its uid, then.
+  let user: string;
+  try { user = os.userInfo().username; } catch { user = `uid ${process.getuid?.()}`; }
   const refuse = (req: http.IncomingMessage) => log(`${what}: refused a connection from another user on this machine (${req.method} ${(req.url ?? '').split('?')[0]})`);
   const requests = server.listeners('request') as ((...a: any[]) => void)[];
   server.removeAllListeners('request');

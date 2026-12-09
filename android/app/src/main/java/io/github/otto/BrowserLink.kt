@@ -230,8 +230,7 @@ object BrowserLink {
         val p = Pairing.load(app) ?: return
         try {
             devtools().use { devtools ->
-                Socket().use { relay ->
-                    relay.connect(InetSocketAddress(p.box, p.pipePort), 10_000)
+                Door.open(p, pipe = true).use { relay ->
                     relay.getOutputStream().write("$id\n".toByteArray())
                     val up = thread { copy(relay.getInputStream(), devtools.outputStream) { devtools.shutdownOutput() } }
                     copy(devtools.inputStream, relay.getOutputStream()) { relay.shutdownOutput() }

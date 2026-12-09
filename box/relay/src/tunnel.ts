@@ -19,13 +19,24 @@
 //                  ... and the browser's lines (browser.ts)
 //
 // Devices (the user's other machines, box/device) dial the same ports, with their own first line and lines:
-//   device to relay: device <name> <token> 1            first line: a registered device and its token (devices.ts)
-//                    register <name> 1                   first line instead: register (or re-register) this machine;
-//                                                        answered "token <token>", then closed. Anyone who reaches
-//                                                        the tunnel (it listens on the tailnet only) may register.
+//   device to relay: device <name> - 2 <key>            first line: a device that joined, and its public key (SPKI
+//                                                        DER, base64; Ed25519, or a P-256 key). Answered "challenge
+//                                                        <nonce>": the device signs "otto-link <name> <nonce>" with
+//                                                        its private key and sends "sig <base64>"; then ok | no.
+//                    device <name> <token> 2 <key>       a device from before keys (a token, no key kept yet): the
+//                                                        token is checked, and the key kept in its place, once
+//                    device <name> <token> 1             an older device: its token, until its key is kept
+//                    join <name> <key> <code|-> 2        first line instead: this machine joins the hub (devices.ts).
+//                                                        With an invite code (otto devices invite): at once. Without:
+//                                                        the owner approves it (on the phone, or otto devices approve
+//                                                        on the hub); answered "wait <check>" (the six digits both
+//                                                        show) and then "joined" or "no <reason>", and closed
 //                    info <json>                         what the device is: host, agents, version, ...
 //                    ping                                every 30 s
 //                    dial <req> box                      a pipe of its own to the box API, as the app's
+//   relay to app (joins): join? <id> <name> <check> <address> [replaces]  a machine asks to join: the phone shows it
+//                    join- <id>                          that ask is settled (approved, denied, or given up)
+//   app to relay:    join approve <id> | join deny <id>
 //   relay to device: ok | no <reason>                    accepted, or refused and closed
 //                    open <pipe> sessions                open a pipe to the device's chats API (HTTP/1.1)
 //                    dialed <req> <pipe> | dialed <req> -
@@ -41,6 +52,7 @@
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { listenDoor } from './door.js';
 
 const PING_MS = 30_000;
 const SILENCE_MS = Number(process.env.OTTO_DEVICE_SILENCE_MS) || 90_000;
@@ -82,8 +94,34 @@ export type Peer = Phone | DevicePeer;
 
 /** What the tunnel asks of the device registry (devices.ts). */
 export interface DeviceCheck {
-  verify(name: string, token: string): 'ok' | 'unknown device' | 'wrong token';
-  register(name: string, address: string): string;
+  /** A joined device: its key, or (from before keys) only a token. */
+  entry(name: string): { key?: string; token?: boolean } | null;
+  verifyToken(name: string, token: string): boolean;
+  /** A token device's key, kept in place of its token. */
+  setKey(name: string, key: string): void;
+  /** A machine asks to join: settled now (an invite code), or once the owner says. */
+  join(name: string, key: string, address: string, code: string | null): Join;
+}
+
+export type Join = { now: 'ok' | string } | { check: string; settled: Promise<'ok' | string>; cancel(): void };
+
+/** A public key as the link carries it (SPKI DER, base64), or null when it isn't one this hub takes. */
+export function publicKey(b64: string | undefined): crypto.KeyObject | null {
+  if (!b64 || b64.length > 400) return null;
+  try {
+    const k = crypto.createPublicKey({ key: Buffer.from(b64, 'base64'), format: 'der', type: 'spki' });
+    if (k.asymmetricKeyType === 'ed25519') return k;
+    if (k.asymmetricKeyType === 'ec' && k.asymmetricKeyDetails?.namedCurve === 'prime256v1') return k;
+  } catch {}
+  return null;
+}
+
+/** Whether sig is key's signature of what the device signs for a link. */
+export function signedLink(key: crypto.KeyObject, name: string, nonce: string, sig: string): boolean {
+  try {
+    const data = Buffer.from(`otto-link ${name} ${nonce}`);
+    return crypto.verify(key.asymmetricKeyType === 'ed25519' ? null : 'sha256', data, key, Buffer.from(sig, 'base64'));
+  } catch { return false; }
 }
 
 interface Waiting { resolve: (s: net.Socket) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; peer: Peer }
@@ -99,6 +137,11 @@ export class Tunnel extends EventEmitter {
   private pipes = new Map<string, Waiting>();
 
   constructor(private token: string, private log = console.log, private check: DeviceCheck | null = null) { super(); }
+
+  /** The tunnel over WebSockets (door.ts), beside or instead of its TCP ports. */
+  listenDoor(host: string, port: number) {
+    listenDoor(host, port, s => this.accept(s), s => this.acceptPipe(s), this.log);
+  }
 
   listen(host: string, controlPort: number, pipePort: number) {
     net.createServer(s => this.accept(s)).listen(controlPort, host, () => this.log(`tunnel on ${host}:${controlPort} (pipes ${pipePort})`));
@@ -165,7 +208,7 @@ export class Tunnel extends EventEmitter {
         buf = buf.slice(nl + 1);
         if (!ok) {
           const [w, app, token, version] = line.split(' ');
-          if ((w === 'device' || w === 'register') && this.check) {
+          if ((w === 'device' || w === 'join' || w === 'register') && this.check) {
             clearTimeout(hello);
             sock.removeAllListeners('data');
             sock.removeAllListeners('close');
@@ -230,24 +273,70 @@ export class Tunnel extends EventEmitter {
     this.send(p, `dialed ${w[1]} ${id}`);
   }
 
-  /** A device's first line: its link (device …), or a registration (register …). */
+  /** A device's first line: its link (device …), or a machine joining (join …). */
   private acceptDevice(sock: net.Socket, first: string, rest: string) {
-    const [w, name, token, version] = first.split(' ');
+    const w = first.split(' ');
+    const name = w[1];
     const address = sock.remoteAddress ?? '?';
     const check = this.check!;
+    sock.on('error', () => {});
+    const refuse = (why: string) => {
+      this.log(`tunnel: device ${name} refused (${why}) from ${address}`);
+      sock.end(`no ${why}\n`);
+    };
     if (!name || !/^[\w.-]{1,64}$/.test(name)) return void sock.end('no bad name\n');
-    if (w === 'register') {
-      const t = check.register(name, address);
-      this.log(`tunnel: device ${name} registered from ${address}`);
-      this.drop(name, 'replaced');
-      return void sock.end(`token ${t}\n`);
+    if (w[0] === 'register') return refuse('this hub takes machines by key now: update Otto here and run otto setup again');
+    if (w[0] === 'join') {
+      if (!publicKey(w[2])) return refuse('bad key');
+      const j = check.join(name, w[2], address, w[3] && w[3] !== '-' ? w[3] : null);
+      if ('now' in j) {
+        if (j.now === 'ok') this.drop(name, 'replaced'); // a machine that joined again: its old link goes
+        return void sock.end(j.now === 'ok' ? 'joined\n' : `no ${j.now}\n`);
+      }
+      sock.write(`wait ${j.check}\n`);
+      let settled = false;
+      sock.on('close', () => { if (!settled) j.cancel(); });
+      j.settled.then(r => {
+        settled = true;
+        if (r === 'ok') this.drop(name, 'replaced'); // a machine that joined again: its old link goes
+        if (!sock.destroyed) sock.end(r === 'ok' ? 'joined\n' : `no ${r}\n`);
+      });
+      return;
     }
-    const v = check.verify(name, token ?? '');
-    if (v !== 'ok') {
-      this.log(`tunnel: device ${name} refused (${v}) from ${address}`);
-      return void sock.end(`no ${v}\n`);
+    const token = w[2] && w[2] !== '-' ? w[2] : null, version = Number(w[3]) || 1, key = w[4];
+    const e = check.entry(name);
+    if (!e) return refuse('unknown device');
+    if (!e.key) {
+      if (!token || !check.verifyToken(name, token)) return refuse('wrong token');
+      if (version >= 2 && publicKey(key)) {
+        check.setKey(name, key);
+        this.log(`tunnel: device ${name} gave its key: its token is forgotten`);
+      }
+      return this.linked(sock, name, version, address, rest);
     }
-    const d: DevicePeer = { kind: 'device', name, sock, version: Number(version) || 1, info: {}, since: Date.now(), lastSeen: Date.now(), address };
+    // Its key: a fresh challenge, signed.
+    const k = publicKey(e.key);
+    if (version < 2 || !k) return refuse('this device has a key: update Otto on it');
+    const nonce = crypto.randomBytes(24).toString('base64url');
+    sock.write(`challenge ${nonce}\n`);
+    let buf = rest;
+    const timer = setTimeout(() => refuse('no signature'), 10_000);
+    const onData = (c: Buffer) => {
+      buf += c;
+      const nl = buf.indexOf('\n');
+      if (nl < 0) { if (buf.length > 4096) { clearTimeout(timer); sock.destroy(); } return; }
+      clearTimeout(timer);
+      sock.off('data', onData);
+      const [sw, sig] = buf.slice(0, nl).trim().split(' ');
+      if (sw !== 'sig' || !signedLink(k, name, nonce, sig ?? '')) return refuse('bad signature');
+      this.linked(sock, name, version, address, buf.slice(nl + 1));
+    };
+    sock.on('data', onData);
+  }
+
+  /** A device that proved who it is: its link, from now on. */
+  private linked(sock: net.Socket, name: string, version: number, address: string, rest: string) {
+    const d: DevicePeer = { kind: 'device', name, sock, version, info: {}, since: Date.now(), lastSeen: Date.now(), address };
     const old = this.devices.get(name);
     if (old) {
       this.send(old, 'bye replaced');
