@@ -147,3 +147,13 @@ panel's, since it answers while the devbox is off); every other machine's comes 
 5. The devbox on all of it: the app reaches its files, terminal and desktop through otto-device. Its desktop is still
    devbox-hub's units (the same as `linux-virtual`'s), and devbox-hub's own terminal and websockify keep serving its
    browser pages (:8446/desktop, /terminal) until those move too.
+
+## The phone's key
+
+The app makes a P-256 key pair in the Android Keystore (`PhoneKey.kt`; in StrongBox where the phone has one), whose
+private half never leaves it. Its tunnel's first line carries the public half: `hello <package> <token> 3 <key>`. The
+hub keeps a key it doesn't know if the pairing token is right (`[phone] keys_file`, box/relay/src/phone-keys.ts), then
+sends a fresh `challenge <nonce>`; the app signs `otto-phone <package> <nonce>` and is let in on `ok`. With
+`[phone] require_key = true` an app with the token alone is turned away: once every phone in use has enrolled, the
+token only lets a new phone in, and can be changed. A hub from before keys doesn't challenge; the app goes on after a
+few seconds, its token having let it in.

@@ -35,9 +35,11 @@ import kotlin.concurrent.thread
  * and the other way, a pipe the app dials for itself (dial()): to the relay's box API (clips), HTTP with the app as
  * the client (Clips).
  *
- * Control lines (TCP over Tailscale, which encrypts; the first line carries the token from pairing):
- *   to the relay:   hello <package> <token> 2, info <json>, browser up|down, ping, dial <req> box, and the
- *                   browser's own lines
+ * Control lines (TCP over Tailscale, or the door's WebSockets over TLS; the first line carries the token from pairing
+ * and this phone's key, PhoneKey, whose signature of the hub's challenge lets it in):
+ *   to the relay:   hello <package> <token> 3 <key>, sig <signature>, info <json>, browser up|down, ping,
+ *                   dial <req> box, and the browser's own lines
+ *   from it first:  challenge <nonce>, then ok (or no <reason>)
  *   from it:        open <pipe> <service>, dialed <req> <pipe>, ping, and lines for the browser (show, newtab, ...)
  * A pipe is a TCP connection to the pipe port that starts with "<pipe>\n".
  *
@@ -57,6 +59,8 @@ object Tunnel {
     private const val MAX_PAUSE = 30_000L
     private const val PING_MS = 60_000L
     const val VERSION = 2
+    /** The hello of an app with a key (PhoneKey): the hub challenges it. */
+    const val KEY_VERSION = 3
 
     private lateinit var app: Context
     @Volatile private var started = false
@@ -153,9 +157,11 @@ object Tunnel {
                         .put("android", Build.VERSION.RELEASE)
                         .put("app", BuildConfig.VERSION_NAME)
                         .put("versionCode", BuildConfig.VERSION_CODE)
+                    val reader = s.getInputStream().bufferedReader()
+                    val early = hello(s, reader, p)
                     synchronized(lock) {
                         control = s.getOutputStream().also {
-                            it.write("hello ${app.packageName} ${p.token} $VERSION\ninfo $info\n".toByteArray())
+                            it.write("info $info\n".toByteArray())
                             it.flush()
                         }
                     }
@@ -163,7 +169,8 @@ object Tunnel {
                     state("connected")
                     Events.add(app, "tunnel connected to ${p.door.ifEmpty { p.box }}")
                     toBrowser(MSG_SYNC) // its "browser up" and tabs, on this connection
-                    s.getInputStream().bufferedReader().forEachLine {
+                    early?.let { handle(it, p) }
+                    reader.forEachLine {
                         // A relay that pings (every 30 s) is silent for 90 s only on a dead path.
                         if (it == "ping" && s.soTimeout == 0) s.soTimeout = 90_000
                         handle(it, p)
@@ -179,6 +186,38 @@ object Tunnel {
             state("can't reach the box; retrying")
             synchronized(wake) { wake.wait(pause) }
             pause = minOf(pause * 2, MAX_PAUSE)
+        }
+    }
+
+    /**
+     * The first line, and with a key (PhoneKey) the hub's challenge, signed: "hello <package> <token> 3 <key>", then
+     * "challenge <nonce>" → "sig <signature>" → "ok". A hub from before keys doesn't challenge: after a few seconds
+     * the app goes on as before (the token got it in). Returns a line that came instead of a challenge, to handle.
+     */
+    private fun hello(s: java.net.Socket, reader: java.io.BufferedReader, p: Pairing): String? {
+        val out = s.getOutputStream()
+        val key = PhoneKey.publicKey()
+        if (key == null) {
+            out.write("hello ${app.packageName} ${p.token} $VERSION\n".toByteArray())
+            out.flush()
+            return null
+        }
+        out.write("hello ${app.packageName} ${p.token.ifEmpty { "-" }} $KEY_VERSION $key\n".toByteArray())
+        out.flush()
+        s.soTimeout = 5_000
+        try {
+            val first = try { reader.readLine() } catch (_: java.net.SocketTimeoutException) { return null }
+                ?: throw IOException("the hub closed the connection")
+            if (first.startsWith("no ")) throw IOException("the hub refused: ${first.removePrefix("no ")}")
+            if (!first.startsWith("challenge ")) return first
+            out.write("sig ${PhoneKey.sign("otto-phone ${app.packageName} ${first.removePrefix("challenge ")}")}\n".toByteArray())
+            out.flush()
+            s.soTimeout = 10_000
+            val r = reader.readLine()
+            if (r != "ok") throw IOException("the hub refused the key: ${r?.removePrefix("no ") ?: "closed"}")
+            return null
+        } finally {
+            s.soTimeout = 0
         }
     }
 
