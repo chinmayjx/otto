@@ -102,6 +102,7 @@ export class Link extends EventEmitter {
     sock.on('connect', () => { clearTimeout(connecting); sock.write(`device ${name} ${token ?? '-'} 2 ${publicB64(key)}\n`); });
     sock.on('close', () => clearTimeout(connecting));
     sock.on('data', d => {
+      if (this.sock !== sock) return; // an older link's last words: this one has moved on
       this.heard = Date.now();
       buf += d;
       let nl;
@@ -110,7 +111,8 @@ export class Link extends EventEmitter {
         buf = buf.slice(nl + 1);
         const w = line.split(' ');
         switch (w[0]) {
-          case 'challenge': this.write(`sig ${signLink(key, name, w[1] ?? '')}`); break;
+          // On the socket the challenge came on: a newer dial must never get an older one's signature
+          case 'challenge': if (!sock.destroyed) sock.write(`sig ${signLink(key, name, w[1] ?? '')}\n`); break;
           case 'keyed':
             // The hub keeps this machine's key now (it took it with the token, or asked for its signature): no
             // token. Only on its word: a hub from before keys says "ok" to the token and keeps no key.
