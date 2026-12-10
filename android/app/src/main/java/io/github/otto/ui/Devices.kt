@@ -365,6 +365,17 @@ fun ChatsScreen(model: DevicesModel) {
 
 private val AGENTS = mapOf("claude" to "Claude Code", "codex" to "Codex")
 
+/**
+ * Where a claude.ai chat opens: CC Wrapper, when it's installed, by its own link (ccm://session/<id>); the Claude app
+ * holds claude.ai's verified links, so a claude.ai URL would always go there. Else the claude.ai URL.
+ */
+private fun chatLink(ctx: Context, url: String): String {
+    val id = url.substringAfterLast('/').takeIf { it.startsWith("session_") } ?: return url
+    val own = "ccm://session/$id"
+    val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(own))
+    return if (i.resolveActivity(ctx.packageManager) != null) own else url
+}
+
 /** A chat: whether it answers now, its name, its machine, folder and kind; tapping opens it (bringing it back first). */
 @Composable
 private fun ChatRow(c: ChatItem, model: DevicesModel) {
@@ -375,15 +386,16 @@ private fun ChatRow(c: ChatItem, model: DevicesModel) {
     Row(Modifier.fillMaxWidth()
         .clickable {
             if (c.url == null) toast(ctx, "This chat has no link: it runs only on ${c.device}")
-            else model.open(c, go = { ops.openUrl(it) }, onError = { toast(ctx, "Couldn't open it: $it") })
+            else model.open(c, go = { ops.openUrl(chatLink(ctx, it)) }, onError = { toast(ctx, "Couldn't open it: $it") })
         }
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         StateDot(if (opening) "busy" else c.state)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(c.label, fontSize = 15.sp, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sub = listOfNotNull(c.device, shortCwd(c.cwd).ifEmpty { null }, AGENTS[c.agent] ?: c.agent,
-                if (c.url == null) "only on its machine" else null).joinToString(" · ")
+            // The folder last: a long one is what gets cut.
+            val sub = listOfNotNull(c.device, AGENTS[c.agent] ?: c.agent, if (c.url == null) "only on its machine" else null,
+                shortCwd(c.cwd).ifEmpty { null }).joinToString(" · ")
             Text(sub, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))
