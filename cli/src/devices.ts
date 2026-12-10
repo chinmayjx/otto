@@ -135,14 +135,18 @@ function doorSocket(hub: string): net.Socket {
 }
 
 /** The config file with its [device] section replaced by `section`. */
-function withSection(text: string, section: string): string {
-  const lines = text.split('\n'), out: string[] = [];
-  let skip = false;
+export function withSection(text: string, section: string): string {
+  const lines = text.split('\n'), out: string[] = [], kept: string[] = [];
+  // What setup writes is replaced; the rest of the old [device] (exec_from, chats = false, ...) stays.
+  const ours = /^\s*(name|relay|port|pipe_port|key_file|token_file|local_port)\s*=/;
+  let inDevice = false;
   for (const l of lines) {
-    if (/^\s*\[[^\]]+\]\s*$/.test(l)) skip = /^\s*\[device\]\s*$/.test(l);
-    if (!skip) out.push(l);
+    if (/^\s*\[[^\]]+\]\s*$/.test(l)) inDevice = /^\s*\[device\]\s*$/.test(l);
+    else if (inDevice && /^\s*[\w-]+\s*=/.test(l) && !ours.test(l)) kept.push(l);
+    if (!inDevice) out.push(l);
   }
-  return (out.join('\n').trimEnd() + '\n\n' + section).replace(/^\n+/, '');
+  const body = section.trimEnd() + (kept.length ? '\n' + kept.join('\n') : '') + '\n';
+  return (out.join('\n').trimEnd() + '\n\n' + body).replace(/^\n+/, '');
 }
 
 /** This machine's name on the tailnet (what the other machines call it), when Tailscale can say. */
