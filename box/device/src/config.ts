@@ -21,10 +21,14 @@
 //                own login, into that user's session), the password being that user's
 //   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
 //                assistant: its voice, schedules, otto send)
+//   [device.forward.<name>] url   a service on this machine the app reaches through the hub (forward.ts): its
+//                requests at /fwd/<name>/… go to url as they are. headers: added to each ({ "x-hub-via" = "…" }).
+//                On the hub's host: the artifact hub's owner listener (artifacts) and the devbox panel (panel).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'smol-toml';
+import type { Forward } from './forward.js';
 
 export interface DeviceConfig {
   name: string;
@@ -53,7 +57,12 @@ export interface DeviceConfig {
   desktopDisplay: { w: number; h: number } | null;
   /** otto-bots' port on this machine, when the relay reaches it through this link. */
   botsPort: number | null;
+  /** Services on this machine the app reaches at /fwd/<name>/… ([device.forward.<name>]). */
+  forward: Record<string, Forward>;
 }
+
+// What a machine serves already: a forward can't take one of these names.
+const TAKEN = new Set(['sessions', 'exec', 'files', 'terminal', 'desktop', 'status', 'bots', 'rtc']);
 
 const home = os.homedir();
 export const expand = (p: string) => p.replace(/^~(?=\/|$)/, home);
@@ -92,7 +101,22 @@ export function loadConfig(file = configPath()): DeviceConfig {
     desktopUser: d.desktop?.user ?? null,
     desktopDisplay: size(d.desktop?.display),
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
+    forward: forwards(d.forward ?? {}),
   };
+}
+
+function forwards(t: Record<string, any>): Record<string, Forward> {
+  const out: Record<string, Forward> = {};
+  for (const [name, f] of Object.entries(t)) {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(name) || TAKEN.has(name)) throw new Error(`[device.forward.${name}]: a name like "artifacts", not one of ${[...TAKEN].join(', ')}`);
+    let url: URL;
+    try { url = new URL(String(f?.url)); } catch { throw new Error(`[device.forward.${name}] url should be like "http://127.0.0.1:8080"`); }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`[device.forward.${name}] url: http or https only`);
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(f?.headers ?? {})) headers[k.toLowerCase()] = String(v);
+    out[name] = { url, headers };
+  }
+  return out;
 }
 
 /** "1080x2160" as a size; null when not set. */

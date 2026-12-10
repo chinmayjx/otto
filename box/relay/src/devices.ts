@@ -24,9 +24,9 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
-//   GET    /devices/<name>/files/<list|info|raw>?path=…   its files (box/device/src/files.ts), streamed; on the web
-//                                             server only (serveWeb), for the app
-//   GET    /devices/<name>/status             how it's doing (box/device/src/status.ts); web server only
+//   GET    /devices/<name>/files/<list|info|raw>?path=…   its files (box/device/src/files.ts), streamed; the app only
+//   GET    /devices/<name>/status             how it's doing (box/device/src/status.ts); the app only
+//   any    /devices/<name>/fwd/<service>/…    a service on it, passed through (box/device/src/forward.ts); the app only
 //   WS     /devices/<name>/terminal|desktop   its terminal and its desktop (box/device/src/terminal.ts, desktop.ts): each
 //                                             WebSocket rides a pipe of its own, passed through as it is; web only
 //   POST   /devices/<name>/exec               {command, cwd?, timeout?}: a command run there (box/device/src/exec.ts):
@@ -39,7 +39,6 @@ import http from 'node:http';
 import type net from 'node:net';
 import path from 'node:path';
 import { checkDigits } from '@otto/cli/key';
-import { ownerOnly } from '@otto/cli/peer';
 import { PipeAgent } from './device.js';
 import type { DeviceCheck, DevicePeer, Join, Phone, Tunnel } from './tunnel.js';
 
@@ -64,8 +63,6 @@ export class Devices implements DeviceCheck {
   private asking = new Map<string, Asking>();
   private invites = new Map<string, number>(); // the code's hash → when it lapses
 
-  /** Where the app reaches the devices' components (serveWeb), told to it in GET /devices. */
-  webUrl: string | null = null;
 
   constructor(private registryFile: string, private stateFile: string, private log = console.log) {
     try { this.registry = JSON.parse(fs.readFileSync(registryFile, 'utf8')).devices ?? {}; } catch {}
@@ -271,7 +268,7 @@ export class Devices implements DeviceCheck {
       res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
     };
     const [, name, sessions, toChat] = m;
-    if (!name) return req.method === 'GET' ? (send(200, { devices: this.list(), web: this.webUrl, pipes: true }), true) : (send(405, 'GET only'), true);
+    if (!name) return req.method === 'GET' ? (send(200, { devices: this.list(), pipes: true }), true) : (send(405, 'GET only'), true);
     if (!this.registry[name]) return send(404, `no device named "${name}" (otto devices)`), true;
     if (!sessions) {
       if (req.method === 'GET') return send(200, this.get(name)), true;
@@ -323,13 +320,17 @@ export class Devices implements DeviceCheck {
   }
 
   /**
-   * A machine's files and status, for the app: GET /devices/<name>/files/<list|info|raw>?path=… and /status, and
-   * POST /devices/<name>/rtc (the desktop page's WebRTC offer, answered by the machine). Requests
+   * A machine's files and status, for the app: GET /devices/<name>/files/<list|info|raw>?path=… and /status,
+   * POST /devices/<name>/rtc (the desktop page's WebRTC offer, answered by the machine), and any request to
+   * /devices/<name>/fwd/<service>/… (a service on that machine it passes through: on the hub's host, the artifact hub
+   * and the devbox panel; box/device/src/forward.ts). Requests
    * go to the device as they are, and its answers come back streamed (a video, a big file), Range requests included.
-   * On the box API (the pipes the app dials on its link: what authenticates it), and on serveWeb for older apps.
+   * On the box API, for the app only (the pipes it dials on its link: what authenticates it).
    */
   serveComponent(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const u = new URL(req.url ?? '/', 'http://x');
+    const f = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/fwd\/[a-z][a-z0-9-]{0,31}(?:\/.*)?)$/);
+    if (f) return this.proxy(f[1], req, res, f[2] + u.search), true;
     const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc)$/);
     if (!m) return false;
     if (m[2] === '/rtc') { // the page's WebRTC offer, for a direct path to the machine's desktop (box/device/src/rtc.ts)
@@ -374,28 +375,6 @@ export class Devices implements DeviceCheck {
     return true;
   }
 
-  /**
-   * The web server for older apps (before they reached the components on their own pipes): the devices' components
-   * and nothing else, on the hub's private network. To go once every app uses its pipes.
-   */
-  serveWeb(port: number, host = '127.0.0.1') {
-    const server = http.createServer((req, res) => {
-      // The app's pages (its own origin) read these too: why a terminal can't connect, a machine's status.
-      res.setHeader('access-control-allow-origin', '*');
-      if (!this.serveComponent(req, res)) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found\n'); }
-    });
-    server.on('upgrade', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) => {
-      if (!this.upgradeComponent(req, sock, head)) sock.end('HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n');
-    });
-    // Taken (another relay on this machine): the rest of the relay goes on without it, and says so.
-    // tailscale serve (root) passes the tailnet's requests on; no other user on this machine gets in. In a container
-    // of its own (web_host: its address), there's no other user, and its network decides who reaches it.
-    if (host === '127.0.0.1') ownerOnly(server, "devices' web", this.log);
-    server.on('error', (e: any) => this.log(`devices' web: can't listen on ${host}:${port}: ${e.message}`));
-    server.listen(port, host, () => this.log(`devices' web on ${host}:${port}${this.webUrl ? ` (${this.webUrl})` : ''}`));
-    return server;
-  }
-
   /** One request to a device's API, passed through, its answer streamed back. */
   private proxy(name: string, req: http.IncomingMessage, res: http.ServerResponse, p: string) {
     const agent = this.agents.get(name);
@@ -404,7 +383,8 @@ export class Devices implements DeviceCheck {
       return void res.end(this.offline(name) + '\n');
     }
     const headers: Record<string, string> = {};
-    for (const h of ['range', 'if-range', 'accept', 'content-type', 'content-length']) if (req.headers[h]) headers[h] = String(req.headers[h]);
+    for (const h of ['range', 'if-range', 'accept', 'content-type', 'content-length', 'if-none-match', 'if-modified-since', 'x-panel'])
+      if (req.headers[h]) headers[h] = String(req.headers[h]);
     const up = http.request({ agent, host: name, method: req.method, path: p, headers }, r => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
@@ -414,7 +394,7 @@ export class Devices implements DeviceCheck {
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`${name}: ${e.message}\n`); } else res.destroy();
     });
     res.on('close', () => { if (!res.writableFinished) up.destroy(); }); // the app went away mid-answer
-    if (req.method === 'POST') req.pipe(up); else up.end();
+    if (req.method === 'GET' || req.method === 'HEAD') up.end(); else req.pipe(up);
   }
 
   private saveRegistry() { write(this.registryFile, { devices: this.registry }); }

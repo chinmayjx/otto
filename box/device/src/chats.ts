@@ -10,6 +10,7 @@
 //   GET  /status                      how it's doing (status.ts)
 //   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
 //   POST /rtc                         {sdp, what: "desktop"}: the desktop on a direct WebRTC path instead (rtc.ts)
+//   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
 import { deliver, listSessions, startSession } from '@otto/cli/sessions';
@@ -18,6 +19,7 @@ import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
 import { run } from './exec.js';
 import { serveFiles } from './files.js';
+import { serveForward } from './forward.js';
 import { status } from './status.js';
 import { attachTerminal } from './terminal.js';
 import type { DeviceConfig } from './config.js';
@@ -33,6 +35,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
     };
     try {
+      if (serveForward(req, res, config.forward, log)) return;
       if (config.files && serveFiles(req, res)) return;
       if (u.pathname === '/status' && config.status) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });

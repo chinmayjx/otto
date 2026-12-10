@@ -45,6 +45,7 @@ const info = () => ({
     ...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.files ? ['files'] : []),
     ...(terminal ? ['terminal'] : []), ...(config.desktopVnc ? ['desktop'] : []), ...(config.status ? ['status'] : []),
     ...(config.botsPort ? ['bots'] : []), ...(config.desktopVnc && rtc ? ['rtc'] : []),
+    ...Object.keys(config.forward), // services passed through to the app: artifacts, panel (forward.ts)
   ],
 });
 
