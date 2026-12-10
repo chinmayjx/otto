@@ -1,0 +1,60 @@
+// Codex's chats on this machine, for `otto sessions` and the app's Chats: list(), from Codex's own state database
+// (~/.codex/state_5.sqlite, read-only). Each chat opens in the ChatGPT app on its paired host by
+// codex://threads/<thread>?hostId=<environment_id>: the form the app's own in-app links use (from its decompiled code).
+// The app keys hosts by their remote-control environment id (env_e_…), not the server id (srv_e_…), and threadAccess
+// is for shared threads only: with any other host it shows "This task is not available on a connected host" and stays
+// on the list. environment_id is this machine's remote-control enrollment (table remote_control_enrollments), so only a
+// machine paired with the ChatGPT app gives links.
+//
+// Listed: the user's own threads from the Codex TUI and the ChatGPT app, not archived (not `codex exec` runs, subagents,
+// reviews or other tools' threads). A chat is "idle" (answers when opened) while the remote-control daemon runs: its
+// control socket, ~/.codex/app-server-control/app-server-control.sock, points at a live socket.
+import fs from 'node:fs';
+import path from 'node:path';
+import { HOME } from '../lib.mjs';
+
+const CODEX = process.env.CODEX_HOME || path.join(HOME, '.codex');
+const KINDS = new Set(['codex-tui', 'codex_chatgpt_android_remote', 'codex_chatgpt_ios_remote', 'codex_chatgpt_remote', 'codex_vscode', 'Codex Desktop']);
+
+function db() {
+  const file = path.join(CODEX, 'state_5.sqlite');
+  if (!fs.existsSync(file)) return null;
+  // node:sqlite is still flagged experimental: its one warning isn't news.
+  const warn = process.emitWarning;
+  process.emitWarning = (w, ...a) => (String(w).includes('SQLite') ? undefined : warn.call(process, w, ...a));
+  try {
+    // eslint-disable-next-line no-undef
+    const { DatabaseSync } = globalThis.process.getBuiltinModule('node:sqlite');
+    return new DatabaseSync(file, { readOnly: true });
+  } catch { return null; } finally { process.emitWarning = warn; }
+}
+
+/** The remote-control daemon is up: its control socket's target exists. */
+function daemonUp() {
+  try { return fs.statSync(path.join(CODEX, 'app-server-control', 'app-server-control.sock')).isSocket(); } catch { return false; }
+}
+
+/**
+ * Codex's chats active since `since` (ms): { agent: 'codex', id, name, title, cwd, lastActive, state: idle | not
+ * running, remote, chat, url }.
+ */
+export function list({ since = 0 } = {}) {
+  const d = db();
+  if (!d) return [];
+  try {
+    const host = d.prepare('select environment_id from remote_control_enrollments where environment_id is not null order by updated_at desc limit 1').get()?.environment_id ?? null;
+    const rows = d.prepare(`select id, cwd, name, title, first_user_message, updated_at_ms, originator, thread_source
+      from threads where archived = 0 and updated_at_ms >= ? order by updated_at_ms desc limit 200`).all(since);
+    const up = daemonUp();
+    return rows.filter(r => (r.thread_source ?? 'user') === 'user' && KINDS.has(r.originator)).map(r => ({
+      agent: 'codex', id: r.id, name: r.name || null,
+      title: (r.title || r.first_user_message || '').split('\n')[0].slice(0, 120) || null,
+      cwd: r.cwd || null, lastActive: Number(r.updated_at_ms) || 0,
+      state: up && host ? 'idle' : 'not running', remote: !!host, chat: r.id,
+      ...(host ? { url: `codex://threads/${r.id}?hostId=${host}` } : {}),
+    }));
+  } catch { return []; } finally { d.close(); }
+}
+
+export async function send() { throw new Error('messages into Codex chats are not supported yet: open the chat in the ChatGPT app'); }
+export async function start() { throw new Error('starting Codex chats is not supported yet: start one from the ChatGPT app'); }

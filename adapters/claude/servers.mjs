@@ -1,0 +1,259 @@
+// Claude Code's Remote Control servers on this machine, for `otto servers` and the app's Chats: list(), start(cwd),
+// stop(cwd). A server is `claude remote-control --spawn=same-dir` in a folder: it makes the folder a device on
+// claude.ai, and each chat there gets a Claude process of its own, in that folder. Everything comes from what Claude
+// Code leaves on disk; Otto keeps no list of its own.
+//
+// - Each folder a server has run in has ~/.claude/projects/<folder, non-alphanumerics as "-">/bridge-pointer.json:
+//   {environmentId (the device), sessionId (its last chat), pid, procStart}. The server is running while that pid is.
+//   The folder's own path is lost in the directory's name, so it's found again from ~/.claude.json's projects and the
+//   transcripts beside the pointer.
+// - Starting writes the pointer back without its pid (the device and the chat to bring back), then runs the server in
+//   tmux session "rcf-<sha1(folder), 10 hex>", so it outlives Otto and can be looked at (tmux attach -t rcf-…). The
+//   same names as the devbox hub's (devbox-hub/hub/sessions.py), so either stops what the other started.
+// - Stopping ends that tmux session (and with it the server and its chats' Claudes), or the server's process when
+//   it was started some other way.
+// Creating a server in a new folder isn't here: that's `claude remote-control` run there once (otto exec does).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { HOME } from '../lib.mjs';
+import { changed, envOf, reconnect } from './claudeai.mjs';
+
+const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
+const PROJECTS = path.join(CLAUDE_DIR, 'projects');
+const SESSIONS = path.join(CLAUDE_DIR, 'sessions');
+const CLAUDE_JSON = process.env.OTTO_CLAUDE_JSON || path.join(HOME, '.claude.json');
+const CLAUDE = process.env.CLAUDE_BIN || path.join(HOME, '.local/bin/claude');
+const START_MS = Number(process.env.OTTO_SERVER_START_MS) || 30_000;
+const OPEN_MS = Number(process.env.OTTO_CHAT_OPEN_MS) || 40_000;
+
+const projectDir = cwd => path.join(PROJECTS, cwd.replace(/[^A-Za-z0-9]/g, '-'));
+const tmuxName = cwd => 'rcf-' + crypto.createHash('sha1').update(cwd).digest('hex').slice(0, 10);
+
+/** The pid runs, and (on Linux, when the record has it) started at procStart: field 22 of /proc/<pid>/stat. */
+export function alive(pid, procStart) {
+  if (!pid) return false;
+  if (process.platform === 'linux') {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      return !procStart || stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19] === String(procStart);
+    } catch { return false; }
+  }
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+/** tmux, wherever it is (a Mac's launchd PATH has no /opt/homebrew/bin). */
+let tmuxBin;
+function tmux() {
+  if (tmuxBin !== undefined) return tmuxBin;
+  for (const p of [...(process.env.PATH ?? '').split(':').filter(Boolean).map(d => path.join(d, 'tmux')), '/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux']) {
+    try { fs.accessSync(p, fs.constants.X_OK); return (tmuxBin = p); } catch {}
+  }
+  return (tmuxBin = null);
+}
+
+function runTmux(...args) {
+  const bin = tmux();
+  if (!bin) throw new Error('tmux is not installed on this machine');
+  // OTTO_TMUX_SOCKET: a tmux server of its own (the tests'), never the user's.
+  const sock = process.env.OTTO_TMUX_SOCKET ? ['-S', process.env.OTTO_TMUX_SOCKET] : [];
+  try { return { ok: true, out: execFileSync(bin, [...sock, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }; }
+  catch (e) { return { ok: false, out: String(e.stdout ?? ''), err: String(e.stderr ?? e.message) }; }
+}
+
+/** The folders Claude knows (their paths), by project directory name. */
+let known = { at: 0, size: 0, map: new Map() };
+function folders() {
+  let st;
+  try { st = fs.statSync(CLAUDE_JSON); } catch { st = null; }
+  if (st && st.mtimeMs === known.at && st.size === known.size) return known.map;
+  const map = new Map();
+  for (const cwd of Object.keys(readJson(CLAUDE_JSON)?.projects ?? {})) map.set(path.basename(projectDir(cwd)), cwd);
+  known = { at: st?.mtimeMs ?? 0, size: st?.size ?? 0, map };
+  return map;
+}
+
+/** A transcript's folder: the first "cwd" in its first lines. */
+function transcriptCwd(file) {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(1 << 16);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      const m = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(buf.subarray(0, n).toString('utf8'));
+      return m ? JSON.parse(`"${m[1]}"`) : null;
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+}
+
+/** A project directory's folder, and when its chats last wrote (ms). */
+function folderOf(dir) {
+  let cwd = folders().get(dir) ?? null, active = 0;
+  let files = [];
+  try { files = fs.readdirSync(path.join(PROJECTS, dir)).filter(f => f.endsWith('.jsonl')); } catch {}
+  for (const f of files) {
+    const file = path.join(PROJECTS, dir, f);
+    try { active = Math.max(active, fs.statSync(file).mtimeMs); } catch {}
+    if (!cwd) {
+      const c = transcriptCwd(file);
+      if (c && path.basename(projectDir(c)) === dir) cwd = c;
+    }
+  }
+  return { cwd, active };
+}
+
+/** The chats a Claude serves now, by folder: their claude.ai ids, and when the folder's last did something. */
+function liveChats() {
+  const live = new Map();
+  let files = [];
+  try { files = fs.readdirSync(SESSIONS).filter(f => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) {
+    const r = readJson(path.join(SESSIONS, f));
+    if (!r?.bridgeSessionId || !r.cwd || !alive(r.pid, r.procStart)) continue;
+    const l = live.get(r.cwd) ?? { chats: [], at: 0 };
+    l.chats.push(r.bridgeSessionId);
+    l.at = Math.max(l.at, Number(r.updatedAt) || 0);
+    live.set(r.cwd, l);
+  }
+  return live;
+}
+
+/**
+ * The servers: every folder a Remote Control server has run in (that still exists), most recently active first.
+ * One per device (env: its environmentId). Each: { cwd, env, running, pid (while running), chats (how many of its chats a Claude
+ * serves now), live (their claude.ai ids), active (ms: its chats' last activity), last (its last chat, session_…),
+ * folders (cwd and the folders its chats ran in) }.
+ */
+export function list() {
+  let dirs = [];
+  try { dirs = fs.readdirSync(PROJECTS); } catch {}
+  const live = liveChats(), out = [];
+  for (const dir of dirs) {
+    const p = readJson(path.join(PROJECTS, dir, 'bridge-pointer.json'));
+    if (!p?.environmentId) continue;
+    const { cwd, active } = folderOf(dir);
+    if (!cwd) continue;
+    try { if (!fs.statSync(cwd).isDirectory()) continue; } catch { continue; }
+    const running = alive(p.pid, p.procStart), l = live.get(cwd);
+    out.push({
+      cwd, env: p.environmentId, running, ...(running ? { pid: p.pid } : {}),
+      chats: l?.chats.length ?? 0, live: l?.chats ?? [],
+      active: Math.max(active, l?.at ?? 0),
+      ...(p.sessionId ? { last: p.sessionId } : {}),
+    });
+  }
+  // A server's chats can run in folders of their own (~/.rc/<id>), each with a copy of its pointer: one device is
+  // one server, listed at its own folder (not a hidden one; else the shortest path).
+  // Its chats and activity are the whole group's; `folders` are all of them, for matching chats to their server.
+  const hidden = cwd => path.relative(HOME, cwd).split(path.sep).some(s => s.startsWith('.'));
+  const groups = new Map();
+  for (const s of out) groups.set(s.env, [...(groups.get(s.env) ?? []), s]);
+  const merged = [...groups.values()].map(g => {
+    const main = g.reduce((a, b) => (hidden(a.cwd) !== hidden(b.cwd) ? (hidden(a.cwd) ? b : a) : (b.cwd.length < a.cwd.length ? b : a)));
+    const live = g.flatMap(x => x.live);
+    return { ...main, running: g.some(x => x.running), chats: live.length, live, active: Math.max(...g.map(x => x.active)), folders: g.map(x => x.cwd) };
+  });
+  return merged.sort((a, b) => Number(b.running) - Number(a.running) || b.active - a.active);
+}
+
+function server(cwd) {
+  const s = list().find(x => x.cwd === cwd || x.folders.includes(cwd));
+  if (!s) throw new Error(`no Remote Control server has run in ${cwd} on this machine (start one there once: claude remote-control)`);
+  return s;
+}
+
+/** Why Claude didn't start in tmux session `name` (its "Error: …" text), and the session gone. */
+function failure(name, what) {
+  const out = runTmux('capture-pane', '-p', '-J', '-S', '-', '-t', `=${name}:`).out;
+  runTmux('kill-session', '-t', `=${name}`);
+  const said = out.split('Error:')[1]?.split('Pane is dead')[0]?.replace(/\s+/g, ' ').trim();
+  return new Error(said || what);
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/**
+ * Starts the folder's server (as its device, bringing back `chat`, else its last chat), unless it runs. Returns its
+ * row.
+ */
+export async function start(cwd, chat) {
+  const s = server(cwd);
+  if (s.running) return s;
+  cwd = s.cwd;
+  const file = path.join(projectDir(cwd), 'bridge-pointer.json');
+  const p = readJson(file);
+  fs.writeFileSync(file, JSON.stringify({ sessionId: chat ?? p.sessionId ?? '', environmentId: p.environmentId, source: 'standalone' }));
+  const name = tmuxName(cwd);
+  runTmux('kill-session', '-t', `=${name}`);
+  // The pane stays if Claude exits at once, so failure() can read why; once it's up, it may go.
+  const made = runTmux('new-session', '-d', '-s', name, '-c', cwd, CLAUDE, 'remote-control', '--spawn=same-dir', ';',
+    'set-option', '-w', '-t', `=${name}:`, 'remain-on-exit', 'on');
+  if (!made.ok) throw new Error(`tmux couldn't start it: ${made.err.trim()}`);
+  const end = Date.now() + START_MS;
+  while (Date.now() < end) {
+    const q = readJson(file);
+    if (q?.pid && q.environmentId && alive(q.pid, q.procStart)) {
+      runTmux('set-option', '-w', '-t', `=${name}:`, 'remain-on-exit', 'off');
+      return server(cwd);
+    }
+    if (runTmux('display-message', '-p', '-t', `=${name}:`, '#{pane_dead}').out.trim() === '1') break;
+    await sleep(400);
+  }
+  throw failure(name, "Claude's Remote Control server didn't start");
+}
+
+/** Stops the folder's server, and its chats' Claudes with it. Returns its row. */
+export async function stop(cwd) {
+  const s = server(cwd);
+  const name = tmuxName(cwd);
+  if (tmux() && runTmux('has-session', '-t', `=${name}`).ok) runTmux('kill-session', '-t', `=${name}`);
+  const p = readJson(path.join(projectDir(cwd), 'bridge-pointer.json'));
+  if (p && alive(p.pid, p.procStart)) {
+    try { process.kill(p.pid, 'SIGTERM'); } catch {}
+  }
+  for (let i = 0; i < 25 && s.pid && alive(s.pid); i++) await sleep(200);
+  return server(cwd);
+}
+
+/** A Claude serving this claude.ai chat now: its session record (status busy | idle), or null. */
+export function liveChat(chat) {
+  let files = [];
+  try { files = fs.readdirSync(SESSIONS).filter(f => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) {
+    const r = readJson(path.join(SESSIONS, f));
+    if (r?.bridgeSessionId === chat && alive(r.pid, r.procStart)) return r;
+  }
+  return null;
+}
+
+/**
+ * Brings a claude.ai chat of one of this machine's servers back, so it answers when opened: its server is asked to
+ * take it back (bridge/reconnect) when it runs, else started with it. Waits until a Claude serves it. Returns
+ * { chat, cwd, url, how: live | reconnected | started }.
+ */
+export async function open(chat) {
+  if (!/^session_[A-Za-z0-9]+$/.test(chat ?? '')) throw new Error('a claude.ai chat id, please (session_…)');
+  const url = `https://claude.ai/code/${chat}`;
+  const now = liveChat(chat);
+  if (now) return { chat, cwd: now.cwd, url, how: 'live' };
+  const env = await envOf(chat);
+  const s = list().find(x => x.env === env);
+  if (!s) throw new Error(`chat ${chat} isn't on a Remote Control server of this machine`);
+  let how;
+  if (s.running) { await reconnect(env, chat); how = 'reconnected'; }
+  else { await start(s.cwd, chat); how = 'started'; }
+  changed();
+  const end = Date.now() + OPEN_MS;
+  while (Date.now() < end) {
+    if (liveChat(chat)) return { chat, cwd: s.cwd, url, how };
+    await sleep(400);
+  }
+  throw new Error(`the server in ${s.cwd} is up, but the chat's Claude didn't start in ${OPEN_MS / 1000} s`);
+}
+
+export const _test = { tmuxName, projectDir };

@@ -265,6 +265,31 @@ test('exec: the command goes to the device, with who asked and a time limit', as
   await wait(300);
 });
 
+test('servers: listed, started and stopped on the device', async () => {
+  const got: any[] = [];
+  const d = new FakeDevice((req, res) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      got.push({ method: req.method, url: req.url, body: body ? JSON.parse(body) : null });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(req.url === '/servers' ? { servers: [{ cwd: '/w', running: false }] } : { cwd: '/w', running: req.url === '/servers/start' }));
+    });
+  });
+  assert.equal(await d.link('alpha', alpha), 'ok');
+  await wait(200);
+  assert.deepEqual((await (await fetch(api + '/devices/alpha/servers')).json()).servers, [{ cwd: '/w', running: false }]);
+  const up = await fetch(api + '/devices/alpha/servers/start', { method: 'POST', body: JSON.stringify({ cwd: '/w', extra: 1 }) });
+  assert.equal((await up.json()).running, true);
+  await fetch(api + '/devices/alpha/servers/stop', { method: 'POST', body: JSON.stringify({ cwd: '/w' }) });
+  assert.deepEqual(got.map(g => [g.method, g.url, g.body]), [
+    ['GET', '/servers', null], ['POST', '/servers/start', { cwd: '/w' }], ['POST', '/servers/stop', { cwd: '/w' }]]);
+  assert.equal((await fetch(api + '/devices/alpha/servers/start')).status, 405);
+  assert.equal((await fetch(api + '/devices/alpha/servers/restart', { method: 'POST' })).status, 404);
+  d.close();
+  await wait(300);
+});
+
 /** A box API pipe for a peer whose link is sock (its lines collected in lines): dial, then connect with the id. */
 function boxPipe(sock: net.Socket, lines: string[], req: string): Promise<net.Socket> {
   return new Promise((resolve, reject) => {

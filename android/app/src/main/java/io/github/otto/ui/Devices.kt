@@ -2,9 +2,22 @@ package io.github.otto.ui
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -31,6 +45,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -41,13 +58,17 @@ import io.github.otto.Clips
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -94,16 +115,26 @@ data class ChatItem(
     val lastActive: Double, val state: String, val remote: Boolean,
     /** Its claude.ai session (session_…), when it has one. */
     val chat: String?,
+    /** A claude.ai chat's Remote Control server on its machine: "running" or "stopped" (null for others). */
+    val server: String? = null,
+    /** What it is a chat of: claude (Claude Code), codex, antigravity. */
+    val agent: String = "claude",
+    val link: String? = null,
 ) {
-    /** A link to it that any app (or the browser) can open; none for a chat that runs only on its machine. */
-    val url get() = chat?.takeIf { it.startsWith("session_") }?.let { "https://claude.ai/code/$it" }
+    /** Where it opens: the link its machine gives (Codex, Antigravity), else a claude.ai chat's; none for a chat that
+     * runs only on its machine. */
+    val url get() = link ?: chat?.takeIf { it.startsWith("session_") }?.let { "https://claude.ai/code/$it" }
 
     val label get() = name.ifEmpty { title }.ifEmpty { "(untitled)" }
+    /** A Claude serves it now: it answers. */
     val running get() = state == "busy" || state == "idle"
+    /** Opening it first brings it back (a Claude Code chat: its server started, or asked to take it back). */
+    val asleep get() = agent == "claude" && url != null && !running
 
     companion object {
         fun parse(device: String, o: JSONObject) = ChatItem(device, o.getString("id"), o.str("name") ?: "", o.str("title") ?: "",
-            o.str("cwd") ?: "", o.optDouble("lastActive", 0.0), o.str("state") ?: "", o.optBoolean("remote"), o.str("chat"))
+            o.str("cwd") ?: "", o.optDouble("lastActive", 0.0), o.str("state") ?: "", o.optBoolean("remote"), o.str("chat"),
+            o.str("server"), o.str("agent") ?: "claude", o.str("url"))
     }
 }
 
@@ -115,9 +146,12 @@ private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() e
 object DevicesApi {
     /** Lists: a slow device mustn't hold things up. */
     private val quick: OkHttpClient by lazy { Clips.client().newBuilder().connectTimeout(5, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build() }
+    /** Bringing a chat back waits for its Claude (a server start can take half a minute). */
+    private val slow: OkHttpClient by lazy { Clips.client().newBuilder().connectTimeout(5, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS).build() }
 
-    private fun call(client: OkHttpClient, method: String, path: String): String {
+    private fun call(client: OkHttpClient, method: String, path: String, body: JSONObject? = null): String {
         val b = Request.Builder().url("${Clips.BASE}$path")
+        if (body != null) b.method(method, body.toString().toRequestBody("application/json".toMediaType()))
         return client.newCall(b.build()).execute().use { r ->
             val text = r.body?.string() ?: ""
             if (!r.isSuccessful) throw java.io.IOException(text.trim().ifEmpty { "the box said ${r.code}" })
@@ -126,7 +160,10 @@ object DevicesApi {
     }
 
     fun list(): String = call(quick, "GET", "/devices")
-    fun chats(device: String, limit: Int = 50): String = call(quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit")
+    fun chats(device: String, limit: Int = 60): String = call(quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit")
+    /** Brings a claude.ai chat back so it answers; its link. */
+    fun open(device: String, chat: String): String =
+        JSONObject(call(slow, "POST", "/devices/${enc(device)}/sessions/open", JSONObject().put("chat", chat))).getString("url")
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -142,8 +179,8 @@ object DevicesApi {
 }
 
 /**
- * The machines (for the sheet; what was known last at once, from Store "devices", then the box's), and the Chats
- * section's machine and its chats, refreshed every 10 s while the section is in view.
+ * The machines (for the sheet; what was known last at once, from Store "devices", then the box's), and every
+ * machine's chats in one list for the Chats section, refreshed every 10 s while it's in view.
  */
 @Stable
 class DevicesModel(private val ctx: Context) {
@@ -152,12 +189,16 @@ class DevicesModel(private val ctx: Context) {
     /** The hub didn't answer the last time it was asked: the machines above are only what was known before. */
     var hubDown by mutableStateOf(false)
         private set
-    /** The Chats section's machine. */
-    var device by mutableStateOf<String?>(null)
-        private set
+    /** Every online machine's chats, in a steady order (see steady()). */
     var chats by mutableStateOf<List<ChatItem>>(emptyList())
         private set
+    /** Why the chats couldn't be listed (the hub), or which machines didn't answer. */
     var chatsError by mutableStateOf<String?>(null)
+        private set
+    var chatsNote by mutableStateOf<String?>(null)
+        private set
+    /** The chats being brought back now, by id. */
+    var opening by mutableStateOf<Set<String>>(emptySet())
         private set
     var fetched by mutableStateOf(false)
         private set
@@ -171,10 +212,7 @@ class DevicesModel(private val ctx: Context) {
 
     init {
         Store.read(ctx, "devices")?.let { runCatching { devices = mark(DevicesApi.parseDevices(it)) } }
-        device = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).getString("chats", null)
     }
-
-    val current get() = devices.firstOrNull { it.name == device }
 
     private val prefs get() = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE)
     @Volatile
@@ -217,21 +255,14 @@ class DevicesModel(private val ctx: Context) {
         }
     }
 
-    /** The Chats section shows this machine's chats. */
-    fun open(name: String) {
-        if (name == device) return
-        device = name
-        chats = emptyList()
-        chatsError = null
-        fetched = false
-        ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).edit().putString("chats", name).apply()
-    }
-
-    /** The Chats section came into view (or went): its chats now, and every 10 s while it's there. */
+    /** The Chats section came into view (or went): the chats now, and every 10 s while it's there. */
     fun shown(on: Boolean) {
         loop?.cancel()
         loop = null
-        if (!on) return
+        // The pager says shown/hidden as it moves: the list's order is let go only after a while away.
+        if (!on) { if (hiddenAt == 0L) hiddenAt = System.currentTimeMillis(); return }
+        if (hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 2 * 60_000) order = emptyList()
+        hiddenAt = 0L
         loop = scope.launch {
             while (isActive) {
                 refresh()
@@ -241,18 +272,66 @@ class DevicesModel(private val ctx: Context) {
     }
 
     private suspend fun refresh() {
-        val d = device ?: return
         busy = true
         try {
-            val list = withContext(Dispatchers.IO) { DevicesApi.parseChats(d, DevicesApi.chats(d)) }
-            if (d == device) { chats = list; chatsError = null; fetched = true }
+            val (ds, list, failed) = withContext(Dispatchers.IO) {
+                val ds = mark(DevicesApi.parseDevices(DevicesApi.list()))
+                val machines = ds.filter { it.online && it.isMachine && it.hasChats && "claude" in it.agents }
+                val got = machines.map { d ->
+                    async { d.name to runCatching { DevicesApi.parseChats(d.name, DevicesApi.chats(d.name)) }.getOrNull() }
+                }.awaitAll()
+                Triple(ds, got.flatMap { it.second ?: emptyList() }, got.filter { it.second == null }.map { it.first })
+            }
+            if (ds != devices) devices = ds
+            chats = steady(list)
+            chatsError = null
+            chatsNote = if (failed.isEmpty()) null else "${failed.joinToString()} didn't answer"
+            fetched = true
+            hubDown = false
         } catch (e: Exception) {
-            if (d == device) chatsError = e.message ?: e.toString()
+            chatsError = e.message ?: e.toString()
         } finally {
             busy = false
             pulled = false
         }
     }
+
+    /** The order chats were first shown in, so activity, a refresh or bringing one back doesn't move rows under a finger. */
+    private var order = listOf<String>()
+    private var hiddenAt = 0L
+
+    private fun key(c: ChatItem) = "${c.device}/${c.id}"
+
+    /** Live ones first, then the newest; once shown, a chat keeps its place, and new ones come in at the top. */
+    private fun steady(list: List<ChatItem>): List<ChatItem> {
+        val fresh = list.sortedWith(compareBy<ChatItem>({ if (it.running) 0 else 1 }, { -it.lastActive }))
+        if (order.isEmpty()) { order = fresh.map(::key); return fresh }
+        val at = order.withIndex().associate { it.value to it.index }
+        val sorted = fresh.filter { key(it) !in at } + fresh.filter { key(it) in at }.sortedBy { at[key(it)] }
+        order = sorted.map(::key)
+        return sorted
+    }
+
+    /** Brings a chat back if it's asleep (its server started, or asked to take it back), then go(url); onError why not. */
+    fun open(c: ChatItem, go: (String) -> Unit, onError: (String) -> Unit) {
+        val url = c.url ?: return
+        if (!c.asleep) return go(url) // live, or another agent's chat: its link takes it from there
+        val k = key(c)
+        if (k in opening) return
+        opening = opening + k
+        scope.launch {
+            try {
+                go(withContext(Dispatchers.IO) { DevicesApi.open(c.device, c.chat!!) })
+            } catch (e: Exception) {
+                onError(e.message ?: e.toString())
+            } finally {
+                opening = opening - k
+                refresh()
+            }
+        }
+    }
+
+    fun isOpening(c: ChatItem) = key(c) in opening
 
     fun pull() {
         pulled = true
@@ -263,49 +342,63 @@ class DevicesModel(private val ctx: Context) {
 }
 
 /**
- * The Chats section: one machine's chats (the sheet's Chats row picks the machine), running ones first: each one's
- * state, name and folder. A chat with a claude.ai session is a link to it (https://claude.ai/code/<session>), opened in
- * whichever app the phone gives such links to; one without runs only on its machine, and says so.
+ * The Chats section: every machine's chats in one list (live ones first, then the newest), each with its machine and
+ * folder. A claude.ai chat opens at its link (https://claude.ai/code/<session>), in whichever app the phone gives such
+ * links to; one that's asleep (its Remote Control server stopped, or its Claude gone) is brought back first, and says
+ * "starting…" meanwhile. A chat that runs only on its machine has no link, and says so. New chats: ask the assistant.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsScreen(model: DevicesModel) {
     val cs = MaterialTheme.colorScheme
-    val ops = LocalOps.current
-    val ctx = LocalContext.current
-    val d = model.current
-    val list = model.chats.sortedWith(compareBy<ChatItem>({ if (it.running) 0 else 1 }, { -it.lastActive }))
+    var machine by remember { mutableStateOf<String?>(null) }
+    // Machines that list chats (offline ones dimmed), with how many chats each has
+    val counts = model.chats.groupingBy { it.device }.eachCount()
+    val machines = (model.devices.filter { it.isMachine && it.hasChats && "claude" in it.agents }.map { it.name to it.online } +
+        counts.keys.map { it to true }).distinctBy { it.first }
+    if (machine != null && machines.none { it.first == machine }) machine = null
+    val list = model.chats.filter { machine == null || it.device == machine }
+    val live = list.filter { it.url != null && it.running }
+    val rest = list.filter { it !in live }
+    val startOfYesterday = java.time.LocalDate.now().minusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val recent = rest.filter { it.lastActive >= startOfYesterday }
+    val earlier = rest.filter { it.lastActive < startOfYesterday }
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(2.dp)) {
                 if (model.busy && !model.fetched) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
             PullToRefreshBox(isRefreshing = model.pulled, onRefresh = { model.pull() }, modifier = Modifier.weight(1f)) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+                val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = navBar + 12.dp)) {
+                    if (machines.size > 1) item(key = "filters") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 4.dp)) {
+                            item { FilterChip("All", model.chats.size, machine == null, true) { machine = null } }
+                            items(machines, key = { it.first }) { (m, online) ->
+                                FilterChip(m, counts[m] ?: 0, machine == m, online) { machine = if (machine == m) null else m }
+                            }
+                        }
+                    }
                     when {
-                        d == null && model.device == null -> item { Empty("Pick a machine's Chats in the menu") }
-                        d != null && !d.online -> item { Empty("${d.name} is offline") }
-                        model.chatsError != null -> item { Empty("Couldn't list the chats: ${model.chatsError}") }
-                        model.fetched && list.isEmpty() -> item { Empty("No chats on ${model.device} in the last 3 days") }
+                        model.chatsError != null && list.isEmpty() -> item { Empty("Couldn't list the chats: ${model.chatsError}") }
+                        model.fetched && list.isEmpty() -> item { Empty("No chats in the last 3 days. Ask the assistant to start one.") }
                         !model.fetched && list.isEmpty() -> item { Empty("Loading…") }
                     }
-                    items(list, key = { it.id }) { c ->
-                        val url = c.url
-                        Row(Modifier.fillMaxWidth()
-                            .clickable { if (url != null) ops.openUrl(url) else toast(ctx, "This chat has no link: it runs only on ${c.device}") }
-                            .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            StateDot(c.state)
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(c.label, fontSize = 15.sp, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOfNotNull(shortCwd(c.cwd), if (url == null) "only on ${c.device}" else null).joinToString(" · "),
-                                    fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    model.chatsNote?.let { n ->
+                        item(key = "note") { Text(n, fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) }
+                    }
+                    for ((title, rows) in listOf("Live" to live, "Today & yesterday" to recent, "Earlier" to earlier)) {
+                        if (rows.isEmpty()) continue
+                        item(key = "h:$title") { SectionHeader(title, if (title == "Live") "${rows.size}" else null) }
+                        item(key = "g:$title") {
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerLow)
+                                .border(1.dp, cs.outlineVariant, RoundedCornerShape(14.dp))) {
+                                rows.forEachIndexed { i, c ->
+                                    if (i > 0) HorizontalDivider(Modifier.padding(start = 14.dp), color = cs.outlineVariant)
+                                    ChatRow(c, model, showDevice = machine == null)
+                                }
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Text(when (c.state) { "busy" -> "working"; "idle" -> "idle"; else -> ago(c.lastActive / 1000) },
-                                fontSize = 12.sp, color = if (c.state == "busy") cs.primary else cs.onSurfaceVariant)
                         }
-                        HorizontalDivider(color = cs.outlineVariant)
                     }
                 }
             }
@@ -314,14 +407,125 @@ fun ChatsScreen(model: DevicesModel) {
 }
 
 @Composable
-private fun StateDot(state: String) {
+private fun SectionHeader(title: String, sub: String?) {
     val cs = MaterialTheme.colorScheme
-    val m = Modifier.size(9.dp).clip(CircleShape)
-    when (state) {
-        "busy" -> Box(m.background(cs.primary))
-        "idle" -> Box(m.background(cs.onSurfaceVariant))
-        else -> Box(m.border(1.5.dp, cs.onSurfaceVariant.copy(alpha = 0.6f), CircleShape))
+    Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 16.dp, bottom = 7.dp), verticalAlignment = Alignment.Bottom) {
+        Text(title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = cs.onSurfaceVariant)
+        if (sub != null) Text(sub, fontSize = 12.sp, color = cs.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.padding(start = 8.dp))
     }
 }
 
-private fun shortCwd(p: String) = p.replace(Regex("^/home/[^/]+"), "~").replace(Regex("^/Users/[^/]+"), "~")
+/** A machine to show the chats of (tapped again: all of them). */
+@Composable
+private fun FilterChip(name: String, count: Int, on: Boolean, online: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.clip(shape).background(if (on) cs.onSurface else cs.surfaceContainerLow)
+        .border(1.dp, if (on) cs.onSurface else cs.outlineVariant, shape).clickable(onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 6.dp).alpha(if (online || on) 1f else 0.55f), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, fontSize = 13.sp, color = if (on) cs.surface else cs.onSurfaceVariant)
+        if (count > 0) Text("$count", fontSize = 12.sp, color = (if (on) cs.surface else cs.onSurfaceVariant).copy(alpha = 0.6f),
+            modifier = Modifier.padding(start = 5.dp))
+    }
+}
+
+private val AGENTS = mapOf("claude" to "Claude Code", "codex" to "Codex", "antigravity" to "Antigravity")
+
+/** Each agent's tint (dark theme, light theme). */
+private val TINTS = mapOf(
+    "claude" to (Color(0xFFE08A6A) to Color(0xFFB9583A)),
+    "codex" to (Color(0xFFC9C9CF) to Color(0xFF3A3B40)),
+    "antigravity" to (Color(0xFF8AA9FF) to Color(0xFF3A6FE8)),
+)
+
+/** A scheduled run's chat ("schedule <name>: …"): the schedule's name. */
+private val SCHEDULED = Regex("^schedule ([^:\\s]+):")
+
+/** A chat: its name and status, then labels for its agent, folder and machine; tapping opens it (bringing it back first). */
+@Composable
+private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val ops = LocalOps.current
+    val ctx = LocalContext.current
+    val dark = cs.surface.luminance() < 0.5f
+    val scheduled = SCHEDULED.find(c.label)?.groupValues?.get(1)
+    val awake = c.url != null && c.running
+    Column(Modifier.fillMaxWidth()
+        .clickable {
+            if (c.url == null) toast(ctx, "This chat has no link: it runs only on ${c.device}")
+            else model.open(c, go = { ops.openUrl(it) }, onError = { toast(ctx, "Couldn't open it: $it") })
+        }
+        .alpha(if (c.url == null) 0.7f else 1f)
+        .padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(scheduled ?: c.label, fontSize = 15.sp, fontWeight = if (awake) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (awake) cs.onSurface else cs.onSurface.copy(alpha = 0.82f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(10.dp))
+            StatusPill(c, model.isOpening(c))
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            val tint = TINTS[c.agent]?.let { if (dark) it.first else it.second } ?: cs.onSurfaceVariant
+            Label(AGENTS[c.agent] ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
+            folderName(c.cwd)?.let { Label(it, cs.onSurfaceVariant, cs.surfaceContainerHighest, Modifier.weight(1f, fill = false)) }
+            if (showDevice) Label(c.device, cs.onSurfaceVariant, cs.surfaceContainerHighest)
+            if (scheduled != null) Label("scheduled", cs.onSurfaceVariant.copy(alpha = 0.75f), null)
+        }
+    }
+}
+
+/** A small label under a chat's name: filled, or outlined when it has no fill. */
+@Composable
+private fun Label(text: String, color: Color, fill: Color?, modifier: Modifier = Modifier, bold: Boolean = false) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(6.dp)
+    Text(text, fontSize = 11.5.sp, lineHeight = 13.sp, color = color, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = modifier.clip(shape).then(if (fill != null) Modifier.background(fill) else Modifier.border(1.dp, cs.outlineVariant, shape))
+            .padding(horizontal = 7.dp, vertical = 3.dp))
+}
+
+/** Where a chat stands, as a label like the ones under its name: Working, Live, Waking (being brought back),
+ * Local only (no link), else when it was last active. */
+@Composable
+private fun StatusPill(c: ChatItem, opening: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val green = if (cs.surface.luminance() < 0.5f) Color(0xFF3FB27F) else Color(0xFF1F8A58)
+    val shape = RoundedCornerShape(6.dp)
+    @Composable
+    fun Tag(text: String, color: Color, fill: Color?, lead: @Composable (() -> Unit)? = null) {
+        Row(Modifier.clip(shape).then(if (fill != null) Modifier.background(fill) else Modifier.border(1.dp, cs.outlineVariant, shape))
+            .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (lead != null) { lead(); Spacer(Modifier.width(5.dp)) }
+            Text(text, fontSize = 11.5.sp, lineHeight = 13.sp, color = color, fontWeight = if (fill != null) FontWeight.SemiBold else FontWeight.Normal)
+        }
+    }
+    when {
+        opening -> Tag("Waking", cs.primary, cs.primary.copy(alpha = 0.16f)) {
+            CircularProgressIndicator(Modifier.size(9.dp), strokeWidth = 1.5.dp, color = cs.primary)
+        }
+        c.url == null -> Tag("Local only", cs.onSurfaceVariant.copy(alpha = 0.8f), null)
+        c.state == "busy" -> {
+            val pulse by rememberInfiniteTransition(label = "busy").animateFloat(1f, 0.3f,
+                infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
+            Tag("Working", cs.primary, cs.primary.copy(alpha = 0.16f)) {
+                Box(Modifier.size(6.dp).alpha(pulse).clip(CircleShape).background(cs.primary))
+            }
+        }
+        c.state == "idle" -> Tag("Live", green, green.copy(alpha = 0.15f)) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(green))
+        }
+        else -> Tag(ago(c.lastActive / 1000), cs.onSurfaceVariant, null)
+    }
+}
+
+/** The folder a chat runs in, by its last part ("home" for the home folder, "scratch" for the desktop app's scratch folders). */
+private fun folderName(p: String): String? {
+    val t = p.trimEnd('/')
+    return when {
+        t.isEmpty() -> null
+        t == "~" || Regex("^/(home|Users)/[^/]+$").matches(t) -> "home"
+        else -> t.substringAfterLast('/').let { if (Regex("^scratch-\\d{4}-.*").matches(it)) "scratch" else it }
+    }
+}

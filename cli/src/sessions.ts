@@ -1,6 +1,6 @@
 // `otto sessions list|send`: the user's agent sessions on this box, and a message into one of them. Each agent's
-// adapter (adapters/<agent>/sessions.mjs) knows its own sessions and has list() and send(id, text); Claude Code's is
-// the only one so far. Otto's own bots' sessions are left out: they're Otto, not the user's chats.
+// adapter (adapters/<agent>/sessions.mjs) knows its own sessions and has list() and send(id, text): Claude Code's,
+// Codex's and Antigravity's (those two list only, with a link to each chat). Otto's own bots' sessions are left out: they're Otto, not the user's chats.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,20 +22,22 @@ export interface AgentSession {
   lastActive: number;
   state: 'busy' | 'idle' | 'not running';
   remote: boolean;
-  chat?: string; // a Claude app chat's own id (session_…), while it runs
+  chat?: string; // a Claude app chat's own id (session_…)
+  server?: 'running' | 'stopped'; // a Remote Control chat's server
+  url?: string; // where it opens (a Codex or Antigravity chat; a Claude one's is its claude.ai link)
   pid?: number;
 }
 
 export interface Started { id: string; name: string; cwd: string; how: 'started'; detail: string }
 
 interface Adapter {
-  list(o: { since: number }): AgentSession[];
+  list(o: { since: number }): AgentSession[] | Promise<AgentSession[]>;
   send(id: string, text: string): Promise<{ how: 'live' | 'resumed'; detail: string }>;
   start(o: { text: string; cwd: string; name: string; model?: string; permissionMode?: string }): Promise<Started>;
 }
 
 const ADAPTERS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../adapters');
-const AGENTS = ['claude'];
+const AGENTS = ['claude', 'codex', 'antigravity'];
 const adapter = (agent: string): Promise<Adapter> => import(pathToFileURL(path.join(ADAPTERS, agent, 'sessions.mjs')).href);
 
 /** What the default list covers: running sessions, and those active in the last few days. */
@@ -55,7 +57,8 @@ function botSessions(): Set<string> {
 /** Every agent's sessions (running, or active since `since`), newest activity first. */
 export async function listSessions(since: number): Promise<AgentSession[]> {
   const bots = botSessions();
-  const all = (await Promise.all(AGENTS.map(async a => (await adapter(a)).list({ since })))).flat();
+  // An agent that isn't on this machine (or whose adapter fails) adds nothing.
+  const all = (await Promise.all(AGENTS.map(async a => { try { return await (await adapter(a)).list({ since }); } catch { return []; } }))).flat();
   return all.filter(s => !bots.has(s.id)).sort((a, b) => b.lastActive - a.lastActive);
 }
 
@@ -69,7 +72,7 @@ function ago(ms: number): string {
 
 function table(list: (AgentSession & { device?: string })[]): string {
   const withDevice = list.some(s => s.device);
-  const rows = list.map(s => [...(withDevice ? [s.device ?? ''] : []), s.id.slice(0, 8), label(s).slice(0, 60), folder(s.cwd), ago(s.lastActive), s.state, s.remote ? 'remote' : '']);
+  const rows = list.map(s => [...(withDevice ? [s.device ?? ''] : []), (s.id.startsWith('session_') ? s.id : s.id.slice(0, 8)), s.agent, label(s).slice(0, 60), folder(s.cwd), ago(s.lastActive), s.state, s.remote ? 'remote' : '']);
   const width = rows.reduce((w, r) => w.map((n, i) => Math.max(n, r[i].length)), rows[0]?.map(() => 0) ?? []);
   return rows.map(r => r.map((c, i) => i < r.length - 1 ? c.padEnd(width[i]) : c).join('  ').trimEnd()).join('\n');
 }
@@ -122,6 +125,32 @@ export async function startSession(o: { text: string; cwd: string; name?: string
   const name = o.name || `otto ${new Date().toISOString().slice(5, 16).replace('T', ' ')}`;
   return (await adapter(o.agent ?? 'claude')).start({ text: o.text, cwd, name, model: o.model, permissionMode: o.permissionMode ?? 'auto' });
 }
+
+/** A Remote Control server (adapters/claude/servers.mjs): a folder that is a device on claude.ai, for its chats. */
+export interface Server {
+  cwd: string; running: boolean; pid?: number; chats: number; live: string[]; active: number; last?: string; folders: string[];
+}
+
+interface ServerAdapter {
+  list(): Server[];
+  start(cwd: string): Promise<Server>;
+  stop(cwd: string): Promise<Server>;
+}
+
+const servers = (): Promise<ServerAdapter> => import(pathToFileURL(path.join(ADAPTERS, 'claude', 'servers.mjs')).href);
+const home = (cwd: string) => cwd.replace(/^~(?=\/|$)/, os.homedir());
+
+/** This machine's Remote Control servers, running first, then most recently active. */
+export async function listServers(): Promise<Server[]> { return (await servers()).list(); }
+/** Starts one (its folder, or a folder one of its chats ran in), bringing back its last chat. */
+export async function startServer(cwd: string): Promise<Server> { return (await servers()).start(home(cwd)); }
+/** Brings a claude.ai chat back (its server started, or asked to take it back) and waits until it answers. */
+export async function openChat(chat: string): Promise<{ chat: string; cwd: string; url: string; how: string }> {
+  return (await (servers() as Promise<any>)).open(chat);
+}
+
+/** Stops one, and its chats' Claudes with it. */
+export async function stopServer(cwd: string): Promise<Server> { return (await servers()).stop(home(cwd)); }
 
 /** A device's chats, through the hub. */
 async function remoteList(config: Config, device: string, a: Args): Promise<AgentSession[]> {
@@ -177,6 +206,15 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       if (a.json) return out(JSON.stringify({ id: r.session.id, name: r.session.name, title: r.session.title, how: r.how, detail: r.detail }));
       return out(`sent to ${where}, ${r.how === 'live' ? 'live' : 'resumed'}: ${r.detail}`);
     }
+    case 'open': {
+      const [chat] = a._;
+      if (!chat) throw new OttoError('which chat? otto sessions open [--device D] <session_…>');
+      const r = device && device !== config.device
+        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/open`, { chat })).json()
+        : await openChat(chat).catch((e: any) => { throw new OttoError(e.message); });
+      if (a.json) return out(JSON.stringify(r));
+      return out(`${r.url} (${r.how}${r.cwd ? `, ${folder(r.cwd)}` : ''})`);
+    }
     case 'start': case 'new': {
       const text = a._.length ? a._.join(' ') : readStdin().trim();
       if (!text) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--cwd DIR] [--name N] "text"');
@@ -188,5 +226,52 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out(`started "${r.name}" (${String(r.id).slice(0, 8)}) in ${folder(r.cwd)}${device ? ` on ${device}` : ''}: ${r.detail}`);
     }
   }
-  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text]');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text] | otto sessions open [--device D] <session_…>');
+}
+
+/** A device's servers, through the hub. */
+async function remoteServers(config: Config, device: string): Promise<Server[]> {
+  return (await (await relay(config, 'GET', `/devices/${encodeURIComponent(device)}/servers`)).json()).servers;
+}
+
+function serverTable(list: (Server & { device?: string })[]): string {
+  return list.map(s => [
+    s.running ? 'running' : 'stopped',
+    s.running ? `${s.chats} chat${s.chats === 1 ? '' : 's'}` : '',
+    ...(list.some(x => x.device) ? [s.device ?? ''] : []),
+    folder(s.cwd),
+    s.active ? ago(s.active) : '',
+  ]).map((r, _, all) => r.map((c, i) => c.padEnd(Math.max(...all.map(x => x[i].length)))).join('  ').trimEnd()).join('\n');
+}
+
+/** `otto servers [list] [--device D|all] [--json]`, `otto servers start|stop [--device D] <folder>`. */
+export async function serversCommand(config: Config, cmd: string | undefined, a: Args, out: Out) {
+  const device: string | undefined = a.device;
+  const remote = device && device !== config.device && device !== 'all';
+  switch (cmd) {
+    case undefined: case 'list': case 'ls': {
+      if (device === 'all') {
+        const up = (await listDevices(config)).filter(d => d.state === 'online');
+        const lists = await Promise.all(up.map(async d => {
+          try { return (await remoteServers(config, d.name)).map(s => ({ ...s, device: d.name })); } catch { return []; }
+        }));
+        const all = lists.flat();
+        if (a.json) return out(JSON.stringify(all, null, 2));
+        return out(all.length ? serverTable(all) : 'no Remote Control servers on any device');
+      }
+      const list = remote ? await remoteServers(config, device) : await listServers();
+      if (a.json) return out(JSON.stringify(list, null, 2));
+      return out(list.length ? serverTable(list) : `no Remote Control servers${device ? ` on ${device}` : ''}`);
+    }
+    case 'start': case 'stop': {
+      const [dir] = a._;
+      if (!dir) throw new OttoError(`which folder's server? otto servers ${cmd} [--device D] <folder>`);
+      const s: Server = remote
+        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/servers/${cmd}`, { cwd: dir })).json()
+        : await (cmd === 'start' ? startServer : stopServer)(path.resolve(home(dir))).catch((e: any) => { throw new OttoError(e.message); });
+      if (a.json) return out(JSON.stringify(s));
+      return out(`${folder(s.cwd)}${device ? ` on ${device}` : ''}: ${s.running ? `running${s.chats ? `, ${s.chats} chat${s.chats === 1 ? '' : 's'}` : ''}` : 'stopped'}`);
+    }
+  }
+  throw new OttoError('otto servers [list] [--device D|all] [--json] | otto servers start|stop [--device D] <folder>');
 }

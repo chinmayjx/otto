@@ -20,9 +20,12 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { HOME, titleOf } from '../lib.mjs';
+import { chats as claudeChats } from './claudeai.mjs';
+import { alive, list as listServers } from './servers.mjs';
 
-const SESSIONS = path.join(HOME, '.claude/sessions');
-const PROJECTS = path.join(HOME, '.claude/projects');
+const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
+const SESSIONS = path.join(CLAUDE_DIR, 'sessions');
+const PROJECTS = path.join(CLAUDE_DIR, 'projects');
 const CLAUDE = process.env.CLAUDE_BIN || path.join(HOME, '.local/bin/claude');
 
 /** The running sessions' records whose process is still the one that wrote them, by session id. */
@@ -40,14 +43,6 @@ function running() {
   return live;
 }
 
-/** The pid is running, and (when the record has it) started at procStart: field 22 of /proc/<pid>/stat. */
-function alive(pid, procStart) {
-  if (!pid) return false;
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    return !procStart || stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19] === String(procStart);
-  } catch { return false; }
-}
 
 /** Every transcript, by session id (the newest, when copies sit in more than one folder). */
 function transcripts() {
@@ -150,12 +145,39 @@ export function title(id) {
 }
 
 /**
- * Claude Code's sessions: the running ones, and those whose transcript changed since `since` (ms; 0 for all).
- * Headless runs that aren't running now are left out. Each: { agent, id, name, title, cwd, lastActive (ms),
- * state: busy | idle | not running, remote (a chat in the Claude app), chat (its claude.ai session, while running),
- * pid (while running) }.
+ * Claude Code's sessions: the running ones, and those active since `since` (ms; 0 for all). Headless runs that aren't
+ * running now are left out. The Remote Control servers' chats come from claude.ai (id: their session_…, title:
+ * claude.ai's), the others from their transcripts. Each: { agent, id, name, title, cwd, lastActive (ms), state: busy |
+ * idle | not running, remote (a chat in the Claude app), chat (its claude.ai session), server (a Remote Control chat's:
+ * running | stopped), pid (while running) }.
  */
-export function list({ since = 0 } = {}) {
+export async function list({ since = 0 } = {}) {
+  const local = listLocal({ since });
+  // The Remote Control servers' chats, from claude.ai: every one of them (not only those that ran lately on this
+  // machine), with its title and link, and the state of its server; a running one's process adds its state.
+  const servers = listServers(), byEnv = new Map(servers.map(sv => [sv.env, sv]));
+  const serverOf = cwd => servers.find(sv => sv.folders.includes(cwd));
+  const rows = byEnv.size ? await claudeChats() : null;
+  if (!rows) return local.map(x => (x.remote && serverOf(x.cwd) ? { ...x, server: serverOf(x.cwd).running ? 'running' : 'stopped' } : x));
+  const byChat = new Map(local.filter(x => x.chat).map(x => [x.chat, x]));
+  const out = [];
+  for (const c of rows) {
+    const sv = byEnv.get(c.env), l = byChat.get(c.id);
+    if (!sv || (!l && c.updated < since)) continue;
+    out.push({
+      agent: 'claude', id: c.id, name: null, title: c.title ?? l?.title ?? null, cwd: sv.cwd,
+      lastActive: Math.max(c.updated, l?.lastActive ?? 0), state: l?.state ?? 'not running', remote: true, chat: c.id,
+      server: sv.running ? 'running' : 'stopped', ...(l?.pid ? { pid: l.pid } : {}),
+    });
+  }
+  const listed = new Set(out.map(x => x.chat));
+  // Besides: the chats that run only here, and a running claude.ai chat older than the newest 100 claude.ai gives.
+  for (const x of local) if (!x.remote || (x.chat && !listed.has(x.chat))) out.push(x);
+  return out;
+}
+
+/** The sessions from what's on disk alone (see list()). */
+function listLocal({ since = 0 } = {}) {
   const live = running(), files = transcripts(), out = [];
   for (const id of new Set([...live.keys(), ...files.keys()])) {
     const r = live.get(id), t = files.get(id);

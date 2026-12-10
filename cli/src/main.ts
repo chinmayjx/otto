@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { bot } from './bots.js';
 import { channel, schedule, send } from './schedules.js';
-import { sessions } from './sessions.js';
+import { serversCommand, sessions } from './sessions.js';
 import { exec } from './exec.js';
 import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
@@ -119,6 +119,15 @@ Sessions (the user's Claude Code sessions, read from what Claude Code keeps on d
   otto sessions start [--device D] [--cwd DIR] [--name N] [--model M] [text]
                                            a new chat in the background there (claude --bg, never Remote Control),
                                            headed like a message; --cwd is a folder on that machine
+  otto sessions open [--device D] <session_…>
+                                           brings a claude.ai chat back so it answers (its Remote Control server
+                                           started, or asked to take it back), then prints its link
+  otto servers [list] [--device D|all] [--json]
+                                           the Remote Control servers (claude remote-control in a folder: a device
+                                           on claude.ai for that folder's chats), running first: chats, folder
+  otto servers start|stop [--device D] <folder>
+                                           starts one (in tmux "rcf-…", bringing back its last chat) or stops it
+                                           with its chats. A new one: run "claude remote-control" in the folder once
 
 Another machine:
   otto exec --device D [--cwd DIR] [--timeout S] -- <command>
@@ -329,6 +338,10 @@ async function main(argv: string[]) {
 
     case 'sessions': case 'session':
       return sessions(config, cmd, a, out);
+
+    case 'servers': case 'server':
+      // `otto servers --device D` lists: the flags start at the second word.
+      return cmd?.startsWith('-') ? serversCommand(config, undefined, parseArgs([cmd, ...rest]), out) : serversCommand(config, cmd, a, out);
 
     case 'devices': case 'device':
       return devices(config, cmd, a, out);

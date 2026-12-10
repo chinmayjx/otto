@@ -1,0 +1,136 @@
+// Remote Control servers (adapters/claude/servers.mjs): listed from Claude Code's pointers, started in tmux and
+// stopped. A fake `claude` stands in (it records itself in the pointer and sleeps), on a tmux server of the test's own.
+import assert from 'node:assert/strict';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-servers-'));
+const claudeDir = path.join(root, 'claude');
+const folder = path.join(root, 'work', 'proj');
+const other = path.join(root, 'work', 'gone');
+const dirName = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-');
+const pointer = (cwd: string) => path.join(claudeDir, 'projects', dirName(cwd), 'bridge-pointer.json');
+const hasTmux = (() => { try { execFileSync('tmux', ['-V']); return true; } catch { return false; } })();
+// The test's own tmux server, on a socket in its temp folder.
+const sock = path.join(root, 'tmux.sock');
+const tmux = (...args: string[]) => execFileSync('tmux', ['-S', sock, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+
+let servers: typeof import('@otto/cli/sessions');
+let api: http.Server;
+const calls: string[] = [];
+const sleepers: ChildProcess[] = [];
+
+before(async () => {
+  fs.mkdirSync(folder, { recursive: true });
+  for (const cwd of [folder, other]) fs.mkdirSync(path.dirname(pointer(cwd)), { recursive: true });
+  fs.writeFileSync(pointer(folder), JSON.stringify({ sessionId: 'session_01Last', environmentId: 'env_1', source: 'standalone', pid: 999999 }));
+  fs.writeFileSync(pointer(other), JSON.stringify({ sessionId: 'session_02', environmentId: 'env_2', source: 'standalone' }));
+  fs.writeFileSync(path.join(root, 'claude.json'), JSON.stringify({ projects: { [folder]: {}, [other]: {} } }));
+  // The fake: records its pid (and, on Linux, its start time) in its folder's pointer, as the real server does.
+  const fake = path.join(root, 'fake-claude');
+  fs.writeFileSync(fake, `#!/bin/sh
+[ "$1" = remote-control ] || exit 2
+f="${claudeDir}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')/bridge-pointer.json"
+[ -n "$FAKE_FAIL" ] && { echo "Error: not signed in"; exit 1; }
+start=$( [ -r /proc/$$/stat ] && awk '{print $22}' /proc/$$/stat || echo "")
+env=$(sed 's/.*"environmentId":"\\([^"]*\\)".*/\\1/' "$f")
+chat=$(sed 's/.*"sessionId":"\\([^"]*\\)".*/\\1/' "$f")
+printf '{"sessionId":"%s","environmentId":"%s","source":"standalone","pid":%s,"procStart":"%s"}' "$chat" "$env" $$ "$start" > "$f"
+# The chat it brings back gets its Claude (here: this same process, recorded as the chat's).
+mkdir -p "${claudeDir}/sessions"
+printf '{"pid":%s,"procStart":"%s","sessionId":"u-1","bridgeSessionId":"%s","cwd":"%s","status":"idle"}' $$ "$start" "$chat" "$(pwd)" > "${claudeDir}/sessions/$$.json"
+exec sleep 600
+`, { mode: 0o755 });
+  // A fake claude.ai: the chats, one chat's device, and taking a chat back (which gives it a Claude: a sleep).
+  fs.mkdirSync(claudeDir, { recursive: true });
+  fs.writeFileSync(path.join(claudeDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 't0k' } }));
+  api = http.createServer((req, res) => {
+    calls.push(`${req.method} ${req.url} ${req.headers.authorization}`);
+    const json = (b: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
+    if (req.url?.startsWith('/v1/sessions?')) return json({ data: [
+      { id: 'session_01Last', title: 'Ship it', environment_id: 'env_1', session_status: 'idle', updated_at: new Date().toISOString() },
+      { id: 'session_09Other', title: 'Elsewhere', environment_id: 'env_9', updated_at: new Date().toISOString() }] });
+    if (req.url === '/v1/sessions/session_01Last') return json({ environment_id: 'env_1' });
+    if (req.url === '/v1/environments/env_1/bridge/reconnect') {
+      const child = spawn('sleep', ['600'], { stdio: 'ignore', detached: true });
+      sleepers.push(child);
+      const st = fs.existsSync(`/proc/${child.pid}/stat`) ? fs.readFileSync(`/proc/${child.pid}/stat`, 'utf8') : '';
+      const procStart = st ? st.slice(st.lastIndexOf(') ') + 2).split(' ')[19] : '';
+      fs.writeFileSync(path.join(claudeDir, 'sessions', `${child.pid}.json`),
+        JSON.stringify({ pid: child.pid, procStart, sessionId: 'u-2', bridgeSessionId: 'session_01Last', cwd: folder, status: 'idle' }));
+      return json({});
+    }
+    res.writeHead(404); res.end('{}');
+  });
+  await new Promise<void>(r => api.listen(0, '127.0.0.1', r));
+  Object.assign(process.env, {
+    OTTO_CLAUDE_DIR: claudeDir, OTTO_CLAUDE_JSON: path.join(root, 'claude.json'), CLAUDE_BIN: fake,
+    OTTO_TMUX_SOCKET: sock, OTTO_SERVER_START_MS: '5000', OTTO_CHAT_OPEN_MS: '5000',
+    OTTO_CLAUDE_API: `http://127.0.0.1:${(api.address() as any).port}`,
+  });
+  servers = await import('@otto/cli/sessions');
+});
+
+after(() => {
+  try { tmux('kill-server'); } catch {}
+  for (const c of sleepers) c.kill();
+  api?.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('lists the folders that had a server, leaving out ones that are gone', async () => {
+  const list = await servers.listServers();
+  assert.deepEqual(list.map(s => s.cwd), [folder]);
+  assert.equal(list[0].running, false);
+  assert.equal(list[0].last, 'session_01Last');
+});
+
+test('starts a server in tmux as its device, and stops it', { skip: !hasTmux && 'no tmux' }, async () => {
+  const up = await servers.startServer(folder);
+  assert.equal(up.running, true);
+  const p = JSON.parse(fs.readFileSync(pointer(folder), 'utf8'));
+  assert.equal(p.environmentId, 'env_1');
+  const name = tmux('ls', '-F', '#{session_name}').trim();
+  assert.match(name, /^rcf-[0-9a-f]{10}$/);
+  assert.equal((await servers.startServer(folder)).pid, up.pid, 'starting a running one leaves it be');
+  const down = await servers.stopServer(folder);
+  assert.equal(down.running, false);
+});
+
+test("says why a server didn't start", { skip: !hasTmux && 'no tmux' }, async () => {
+  process.env.FAKE_FAIL = '1';
+  try {
+    await assert.rejects(servers.startServer(folder), /not signed in/);
+  } finally {
+    delete process.env.FAKE_FAIL;
+  }
+});
+
+test('an unknown folder is refused', async () => {
+  await assert.rejects(servers.startServer(path.join(root, 'nowhere')), /no Remote Control server has run/);
+});
+
+test("a chat is brought back: its stopped server started with it, then asked to take it back", { skip: !hasTmux && 'no tmux' }, async () => {
+  const up = await servers.openChat('session_01Last');
+  assert.deepEqual([up.how, up.url], ['started', 'https://claude.ai/code/session_01Last']);
+  assert.equal(JSON.parse(fs.readFileSync(pointer(folder), 'utf8')).sessionId, 'session_01Last');
+  assert.equal((await servers.openChat('session_01Last')).how, 'live', 'a live chat is left as it is');
+  // Its Claude gone, the server still up: claude.ai is asked to give the chat back to the server.
+  for (const f of fs.readdirSync(path.join(claudeDir, 'sessions'))) fs.rmSync(path.join(claudeDir, 'sessions', f));
+  assert.equal((await servers.openChat('session_01Last')).how, 'reconnected');
+  assert.ok(calls.some(c => c.startsWith('POST /v1/environments/env_1/bridge/reconnect') && c.endsWith('Bearer t0k')));
+  // In the list: claude.ai's title, its server's state; another machine's chat isn't here.
+  const list = await servers.listSessions(0);
+  const c = list.find(x => x.id === 'session_01Last');
+  assert.deepEqual([c?.title, c?.server, c?.state, c?.cwd], ['Ship it', 'running', 'idle', folder]);
+  assert.ok(!list.some(x => x.id === 'session_09Other'));
+  await servers.stopServer(folder);
+});
+
+test('a chat of no server here is refused', async () => {
+  await assert.rejects(servers.openChat('nope'), /a claude.ai chat id/);
+});
