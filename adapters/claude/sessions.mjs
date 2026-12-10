@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { HOME, titleOf } from '../lib.mjs';
 import { chats as claudeChats } from './claudeai.mjs';
-import { alive, list as listServers } from './servers.mjs';
+import { alive, list as listServers, open as openChat } from './servers.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
 const SESSIONS = path.join(CLAUDE_DIR, 'sessions');
@@ -212,6 +212,24 @@ export async function send(id, text) {
     await inbox(r, text);
     return { how: 'live', detail: `into the running session (pid ${r.pid}, ${r.status === 'busy' ? 'busy: it reads it next' : 'idle'})` };
   }
+  // A claude.ai chat that's asleep: brought back as opening it does (its server started, or asked to take it back),
+  // then the message goes in, so nothing has to keep servers running in case a message comes.
+  if (/^session_[A-Za-z0-9]+$/.test(id)) {
+    const o = await openChat(id);
+    // A Claude just started sets up its inbox (socket and key) a moment after it's listed: wait for it.
+    const end = Date.now() + 30_000;
+    for (;;) {
+      const w = [...running().values()].find(x => x.bridgeSessionId === id);
+      try {
+        if (!w) throw new Error(`chat ${id} came back (${o.how}) but its Claude isn't listed as running yet`);
+        await inbox(w, text);
+        return { how: 'woken', detail: `brought back (${o.how}, in ${o.cwd}), then into it (pid ${w.pid})` };
+      } catch (e) {
+        if (Date.now() > end || !/no inbox|isn't listed|takes no messages|ENOENT|ECONNREFUSED/.test(String(e?.message ?? e))) throw e;
+        await new Promise(res => setTimeout(res, 500));
+      }
+    }
+  }
   const t = transcripts().get(id);
   const cwd = t && readHead(t.file).cwd;
   if (!cwd) throw new Error(`no transcript with a folder for Claude session ${id}`);
@@ -259,11 +277,18 @@ export async function start({ text, cwd, name, model, permissionMode = 'auto' })
 function inbox(r, text) {
   const sock = r.messagingSocketPath;
   if (!sock || !r.peerProtocol) throw new Error(`session ${r.sessionId} (pid ${r.pid}) takes no messages: it has no inbox`);
+  // The key file is named by a hash of the socket's path: as Claude wrote it (macOS keeps /tmp/…, a link to
+  // /private/tmp/…), or resolved.
   let token;
-  try {
-    const key = crypto.createHash('sha256').update(fs.realpathSync(sock)).digest('hex');
-    token = JSON.parse(fs.readFileSync(path.join(SESSIONS, `${r.pid}.${key}.key`), 'utf8')).peerToken;
-  } catch {}
+  let real = sock;
+  try { real = fs.realpathSync(sock); } catch {}
+  for (const p of new Set([sock, real])) {
+    try {
+      const key = crypto.createHash('sha256').update(p).digest('hex');
+      token = JSON.parse(fs.readFileSync(path.join(SESSIONS, `${r.pid}.${key}.key`), 'utf8')).peerToken;
+      if (token) break;
+    } catch {}
+  }
   if (!token) throw new Error(`no inbox key for session ${r.sessionId} (pid ${r.pid})`);
   const message = { msg_id: crypto.randomUUID(), type: 'user', message: { role: 'user', content: text }, priority: 'next' };
   return new Promise((resolve, reject) => {
