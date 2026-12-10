@@ -181,7 +181,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     private val editList = LinearLayout(ctx)
     private var typed: String? = null // what's typed in the tab menu's address bar, while it's a query (then the list suggests)
     private var suggestSeq = 0
-    private var tab = ARTIFACTS
+    private var tab = CHATS
     private val replies = Messenger(Handler(Looper.getMainLooper(), ::onReply))
     private var service: Messenger? = null
     private var attached = false
@@ -282,7 +282,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         titleText = titleLabel()
         titleText.visibility = View.GONE
         title.addView(titleText)
-        titleIcon = icon(ICONS[ARTIFACTS], BrowserService.TEXT)
+        titleIcon = icon(ICONS[CHATS], BrowserService.TEXT)
         title.addView(titleIcon, LinearLayout.LayoutParams(dp(22), dp(22)))
         titleDevice = line(13f, BrowserService.MUTED)
         titleDevice.setPadding(dp(7), 0, 0, 0)
@@ -446,7 +446,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         bar.addView(filesButtons, LinearLayout.LayoutParams(0, dp(40), 1f))
         body.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BAR_DP)))
         showTabs()
-        select(ARTIFACTS)
+        select(CHATS)
 
         // The window lies under the system bars and the keyboard; the screen keeps its content clear of them.
         root.setOnApplyWindowInsetsListener { _, insets ->
