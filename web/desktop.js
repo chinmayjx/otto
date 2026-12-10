@@ -34,6 +34,11 @@ import { app, deviceLock, deviceRtc, deviceSocket, deviceUnlock, esc, hubRoundTr
 const NOVNC = './vendor/novnc';
 
 export async function desktop({ device = '', box = '' } = {}) {
+  // What this page sets going, undone when it's left for another (ide.js route): a desktop left running would keep
+  // its connection and reconnect on its own, and the machine takes one viewer at a time.
+  let gone = false;
+  const stop = new AbortController(), on = { signal: stop.signal }, timers = [];
+  const every = (fn, ms) => { timers.push(setInterval(fn, ms)); };
   const root = app;
   root.className = 'desktop';
   root.innerHTML = `
@@ -99,13 +104,14 @@ export async function desktop({ device = '', box = '' } = {}) {
   // direct). Frames drawn are counted for the info sheet.
   let path = null, attempt = 0, frames = 0;
   async function connect() {
+    if (gone) return;
     if (rfb && rfb._rfbConnectionState !== 'disconnected') { rfb.dropped = true; rfb.disconnect(); }
     $('target').replaceChildren(); // one canvas only: a leftover one would show unscaled over the live one
     $('status').textContent = 'Connecting…';
     $('status').hidden = false;
     const mine = ++attempt;
     const direct = await deviceRtc(device, 'desktop');
-    if (mine !== attempt) { direct.pc?.close(); return; } // another attempt started meanwhile
+    if (mine !== attempt || gone) { direct.pc?.close(); return; } // another attempt started meanwhile, or the page left
     path = direct.channel ? { via: 'direct', pc: direct.pc } : { via: 'hub', why: direct.why };
     showPath();
     const r = rfb = new RFB($('target'), direct.channel ?? deviceSocket(device, 'desktop'), { shared: true });
@@ -120,7 +126,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     let opened = false;
     r.addEventListener('connect', () => { opened = true; });
     r.addEventListener('disconnect', async () => {
-      if (r.dropped || r !== rfb) return;
+      if (r.dropped || r !== rfb || gone) return;
       $('status').hidden = false;
       $('status').textContent = 'Reconnecting…';
       const why = opened ? null : await whyNot(device);
@@ -144,9 +150,9 @@ export async function desktop({ device = '', box = '' } = {}) {
   // neither counts as a new lock, or it would ask again and again. A check with no answer changes nothing.
   let asked = false, unlocking = false, failed = false;
   async function checkLock() {
-    if (document.hidden || unlocking) return;
+    if (document.hidden || unlocking || gone) return;
     const l = await deviceLock(device);
-    if (unlocking || !l) return;
+    if (unlocking || !l || gone) return;
     if (!l.locked) { $('lock').hidden = true; asked = false; failed = false; return; }
     if (!failed) $('locktext').textContent = `${device} is locked`;
     $('lock').hidden = false;
@@ -158,14 +164,15 @@ export async function desktop({ device = '', box = '' } = {}) {
     $('locktext').textContent = 'Unlocking…';
     const r = await deviceUnlock(device);
     unlocking = false;
+    if (gone) return;
     $('unlock').disabled = false;
     if (r.status === 200) { $('lock').hidden = true; failed = false; return; }
     failed = r.status !== 499;
     $('locktext').textContent = !failed ? `${device} is locked` : String(r.text).trim() || `Couldn't unlock (${r.status || 'no answer'})`;
   }
   $('unlock').addEventListener('click', unlock);
-  setInterval(checkLock, 5000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLock(); });
+  every(checkLock, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLock(); }, on);
 
   connect();
 
@@ -246,19 +253,20 @@ export async function desktop({ device = '', box = '' } = {}) {
     if (h < fullH - 150) kbUp = true;
     else if (kbUp && h > fullH - 60) { ime.blur(); stopTyping(); }
   };
-  addEventListener('resize', watchKeyboard);
-  visualViewport?.addEventListener('resize', watchKeyboard);
-  new ResizeObserver(() => {
+  addEventListener('resize', watchKeyboard, on);
+  visualViewport?.addEventListener('resize', watchKeyboard, on);
+  const resized = new ResizeObserver(() => {
     layout();
     const now = view.clientWidth > 0 && view.clientHeight > 0;
     if (now && !shown) setTimeout(requestSize, 300); // back from another tab: the desktop may have been resized meanwhile
     // The view resized (not by the keyboard): ask for a desktop that fits it, once it has settled.
     else if (now && !typing()) { clearTimeout(resizeSoon); resizeSoon = setTimeout(requestSize, 400); }
     shown = now;
-  }).observe(view);
-  setInterval(() => { const c = $('target').querySelector('canvas'); if (c && (c !== canvas || c.width !== fbW || c.height !== fbH || !c.style.transform)) layout(); }, 300);
+  });
+  resized.observe(view);
+  every(() => { const c = $('target').querySelector('canvas'); if (c && (c !== canvas || c.width !== fbW || c.height !== fbH || !c.style.transform)) layout(); }, 300);
   // Back from another app: lay out again and ask for the size that fits now (the page may have been frozen).
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => { layout(); requestSize(); }, 300); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => { layout(); requestSize(); }, 300); }, on);
 
   // The scroll pad (keyboard up): drag the thumb, or touch anywhere on the pad to bring the thumb there.
   const pad = $('pad'), padThumb = $('padthumb'), PAD_H = 104;
@@ -305,7 +313,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     win.style.width = `${Math.min(fbW, view.clientWidth / scale) * k}px`;
     win.style.height = `${Math.min(fbH, view.clientHeight / scale) * k}px`;
   }
-  setInterval(() => {
+  every(() => {
     if (!canvas || !fbW || !root.classList.contains('mini') || typing() || document.hidden) return;
     const w = minicv.clientWidth * devicePixelRatio, h = Math.round(w * fbH / fbW);
     if (minicv.width !== w || minicv.height !== h) { minicv.width = w; minicv.height = h; minicv.style.aspectRatio = `${fbW} / ${fbH}`; }
@@ -595,6 +603,15 @@ export async function desktop({ device = '', box = '' } = {}) {
     b.addEventListener('pointerdown', e => e.preventDefault());
     b.addEventListener('click', () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'));
   }
+
+  return () => {
+    gone = true;
+    stop.abort();
+    timers.forEach(clearInterval);
+    clearInterval(sheetTimer);
+    resized.disconnect();
+    if (rfb) { rfb.dropped = true; try { rfb.disconnect(); } catch {} }
+  };
 }
 
 /**

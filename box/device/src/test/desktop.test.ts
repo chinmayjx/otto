@@ -92,12 +92,13 @@ test('a second viewer gets the warm session: one login to the server', async () 
     assert.equal(b.width, 1080);
     assert.deepEqual(b.rect, [0, 0, 1, 1]);
     assert.equal(vnc.logins(), 1);
-    // A third viewer while the second watches takes it over.
+    // A third viewer while the second watches gets a session of its own; neither is cut off.
     const c = await view(url);
     await new Promise(r => setTimeout(r, 100));
-    assert.equal(b.ws.readyState, WebSocket.CLOSED);
-    assert.equal(vnc.logins(), 1);
+    assert.equal(b.ws.readyState, WebSocket.OPEN);
+    assert.equal(vnc.logins(), 2);
     c.ws.close();
+    b.ws.close();
   } finally {
     wss.close();
     vnc.server.close();

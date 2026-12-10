@@ -17,8 +17,9 @@
 //
 // With a display (a Mac), the session with the server outlives the app's connection: kept warm for WARM_MS after the
 // app leaves, so coming back to the desktop skips the login and Screen Sharing's slow start (its first frames are black
-// for a few seconds). While no one watches, nothing is asked of the server, so it sends nothing. One viewer at a time:
-// a new one takes the session over. The session is also what unlock.ts types the password into, at the lock screen.
+// for a few seconds). While no one watches, nothing is asked of the server, so it sends nothing. One viewer per
+// session: one that comes while the warm session has a viewer gets a session of its own, ended when it leaves (as
+// every viewer had before warm sessions). The warm session is also what unlock.ts types the password into.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -212,6 +213,18 @@ export function endSession(why = 'closed') {
 }
 
 function attachWarm(ws: WebSocket, c: DesktopConfig, log: (s: string) => void) {
+  if (current && !current.dead && current.viewer) {
+    // Someone watches already (another page, another phone): a session of this viewer's own.
+    Session.open(c, 'own', log).then(s => {
+      ws.on('close', () => s.end('its viewer left'));
+      if (ws.readyState !== ws.OPEN) return s.end('its viewer left');
+      return s.attach(ws);
+    }).catch((e: Error) => {
+      log(`desktop: ${c.vnc}: ${e.message}`);
+      if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) ws.close(1011, e.message.slice(0, 120));
+    });
+    return;
+  }
   const warm = !!current && !current.dead;
   session(c, log).then(s => {
     if (warm) log('desktop: the warm session');
