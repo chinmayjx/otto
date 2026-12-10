@@ -216,10 +216,19 @@ export async function send(id, text) {
   // then the message goes in, so nothing has to keep servers running in case a message comes.
   if (/^session_[A-Za-z0-9]+$/.test(id)) {
     const o = await openChat(id);
-    const w = [...running().values()].find(x => x.bridgeSessionId === id);
-    if (!w) throw new Error(`chat ${id} came back (${o.how}) but its Claude isn't listed as running yet; send again`);
-    await inbox(w, text);
-    return { how: 'woken', detail: `brought back (${o.how}, in ${o.cwd}), then into it (pid ${w.pid})` };
+    // A Claude just started sets up its inbox (socket and key) a moment after it's listed: wait for it.
+    const end = Date.now() + 30_000;
+    for (;;) {
+      const w = [...running().values()].find(x => x.bridgeSessionId === id);
+      try {
+        if (!w) throw new Error(`chat ${id} came back (${o.how}) but its Claude isn't listed as running yet`);
+        await inbox(w, text);
+        return { how: 'woken', detail: `brought back (${o.how}, in ${o.cwd}), then into it (pid ${w.pid})` };
+      } catch (e) {
+        if (Date.now() > end || !/no inbox|isn't listed|takes no messages|ENOENT|ECONNREFUSED/.test(String(e?.message ?? e))) throw e;
+        await new Promise(res => setTimeout(res, 500));
+      }
+    }
   }
   const t = transcripts().get(id);
   const cwd = t && readHead(t.file).cwd;
