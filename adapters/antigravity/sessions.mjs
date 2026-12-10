@@ -5,13 +5,25 @@
 //   remote control connection") and the conversation it's on ("Created/Streaming conversation <id>"). A running
 //   `agy --remote-control` gives its conversation a link, https://antigravity.google.com/r/<id>-v2, that takes it
 //   over; `agy remote-control serve` (the machine's instance) gives the others the instance's own link.
+// - antigravity-oauth-token: only its id_token_email, the account the links name (see LINK).
 // Which log a process writes is read from its open files (/proc/<pid>/fd; Linux only for now).
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOME } from '../lib.mjs';
 
 const DIR = process.env.OTTO_AGY_DIR || path.join(HOME, '.gemini/antigravity-cli');
-const LINK = id => `https://antigravity.google.com/r/${id}`;
+/**
+ * A conversation's link: the remote-control session's /r/<id> with the conversation as ?p=c/<conversation> (what the
+ * web app itself writes), and the Google account agy uses as authuser. Without it, a phone signed in to several
+ * accounts may pick another, where the session is "unavailable".
+ */
+const LINK = (id, conversation, email) => `https://antigravity.google.com/r/${id}?p=c/${conversation}` +
+  (email ? `&authuser=${encodeURIComponent(email)}` : '');
+
+/** The Google account agy is signed in with (id_token_email in its token file; the token itself is not read). */
+function account() {
+  try { return JSON.parse(fs.readFileSync(path.join(DIR, 'antigravity-oauth-token'), 'utf8')).id_token_email || null; } catch { return null; }
+}
 
 function db() {
   const file = path.join(DIR, 'conversation_summaries.db');
@@ -79,6 +91,7 @@ export function list({ since = 0 } = {}) {
     const procs = running();
     const live = new Map(procs.filter(p => !p.serve && p.conversation && p.link).map(p => [p.conversation, p.link]));
     const instance = procs.find(p => p.serve && p.link)?.link ?? null;
+    const email = account();
     const rows = d.prepare(`select conversation_id, title, preview, last_modified_time, workspace_uris, status from conversation_summaries
       where parent_conversation_id = '' and killed = 0 order by last_modified_time desc limit 200`).all();
     return rows.filter(r => live.has(r.conversation_id) || when(r.last_modified_time) >= since).map(r => {
@@ -91,7 +104,7 @@ export function list({ since = 0 } = {}) {
         cwd, lastActive: when(r.last_modified_time),
         state: link ? (/RUNNING/.test(r.status) ? 'busy' : 'idle') : 'not running',
         remote: !!(link || instance), chat: r.conversation_id,
-        ...(link || instance ? { url: LINK(link ?? instance) } : {}),
+        ...(link || instance ? { url: LINK(link ?? instance, r.conversation_id, email) } : {}),
       };
     });
   } catch { return []; } finally { d.close(); }
