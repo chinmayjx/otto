@@ -258,6 +258,10 @@ export class Cropper {
    * ZRLE: 64x64 tiles, each solid (one CPIXEL) or raw (CPIXELs), CPIXELs being the 3 colour bytes of each 32-bit pixel
    * (little-endian, as the app's pixel format is), all through one zlib stream; the rect's compressed bytes with their
    * length first.
+   *
+   * Not ZRLE's palette or run-length tiles: tried (2026-12-10), they made full frames 0-35% smaller on the wire (zlib
+   * already does most of it; nothing for photos), but noVNC 1.3 decodes them a byte at a time (an inflate call for each)
+   * where a raw tile is one: the phone took 1.5-8x longer per frame. Raw tiles it is, unless the app's decoder changes.
    */
   private zrleRect(deflate: zlib.Deflate, px: Buffer, w: number, h: number): Promise<Buffer> {
     const parts: Buffer[] = [];
