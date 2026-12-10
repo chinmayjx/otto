@@ -33,6 +33,7 @@
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <!-- CC Wrapper's own link for a claude.ai chat (ui/Devices.kt: chatLink) -->
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="ccm" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="ccm-dev" /></intent>
     </queries>
 
     <application
