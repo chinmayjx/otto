@@ -245,8 +245,8 @@ Built phase by phase on the dev setup; each phase ships to production on its own
    use them through its pipes (the tailnet addresses as a fallback while a hub doesn't offer them). Pairing carries
    the door and the token only. The relay drops `web_port`.
 2. **`otto exec` between machines, allowed per machine.** The relay tells the target who is asking (the phone, or
-   which machine); a machine's `exec_from` lists the machines it takes commands from (the phone and itself always).
-   A new machine takes none; a refusal says which setting to change. Asking on the phone comes later.
+   which machine); any of the owner's machines may (the per-machine `exec_from` list was dropped: the assistant
+   needs every machine, and can start a chat on any of them anyway). Asking on the phone comes later.
 3. **Service tokens at the door.** `otto-device` and the app send Access's service-token headers when they have
    them. Then: tokens to every client, then Access on the door, then every machine checked.
 4. **The gateway verifies Access.** A checker behind the edge's Caddy (forward_auth) verifies Access's JWT and
@@ -271,7 +271,7 @@ What each phase needed, as built:
 | Phase | Built | Tested | For production |
 |---|---|---|---|
 | 1. App off the tailnet | relay `fwd`, device forwards, the app's `*.otto-relay` origins and fetch shim, pairing without URLs | emulator: artifacts list, viewer, PDF and image, share on and off, devbox Status, the machine menu | the hub-host device on the deploy box (`otto-hubhost.service`, joined once with an invite); then the relay without `web_port` and the tailnet's :8465 serve gone |
-| 2. `exec_from` | device check, refusal names the setting | unit tests; the dev hub | `exec_from = ["devbox"]` on lenovo and the Mac **before** their otto-device updates, or agents lose `otto exec` there. The Mac ran commands on the devbox twice: add `clpt2401` to the devbox's if wanted |
+| 2. `exec_from` (since dropped) | device check, refusal names the setting | unit tests; the dev hub | `exec_from = ["devbox"]` on lenovo and the Mac **before** their otto-device updates, or agents lose `otto exec` there. The Mac ran commands on the devbox twice: add `clpt2401` to the devbox's if wanted |
 | 3. Service tokens | devices, `otto setup`, the app (pairing `access_id`/`access_secret`) | headers checked against a local server | tokens made in Cloudflare (devbox, lenovo, clpt2401, phone; a year) and kept in `~/.secrets/cloudflare/door-access/`. Then: each machine's `~/.config/otto/door-access`, the phone re-paired with `[phone] door_access_file`, all updated; only then an Access application on `door.<domain>` (Service Auth, these tokens) |
 | 4. Gateway check | `access-check` (Node, no dependencies) in its own gVisor container; the edge snippet | unit tests; Access's real keys and a real login | artifacts checks Access itself already; garden and investing trust it. Install, then `import access-check <app>` on each public listener (investing's MCP paths and its tailnet listener stay outside) |
 | 5. The phone's key | Keystore P-256 key, challenge, enrollment, `require_key` | relay tests; emulator enrolled and signed in, also under `require_key` | the relay and app updated; once the phone has enrolled, `require_key = true`, then a new token |

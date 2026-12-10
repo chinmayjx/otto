@@ -11,9 +11,6 @@
 //   cwd          where chats it's asked to start begin, when no folder is given (~/code, or ~ without it)
 //   chats        false: this machine has no chats to serve (the assistant's container)
 //   exec         false: the hub can't run commands here (otto exec); on by default
-//   exec_from    the machines this one takes commands from (otto exec --device <this>), by their names on the hub;
-//                "hub" is the hub's own CLI. It always takes its own (and the hub's, when it is the hub: no local_port).
-//                None by default: a machine joins taking no one's commands.
 //   files        false: the app can't see this machine's files; on by default
 //   terminal     false: no terminal for the app (it needs tmux and python3); on by default
 //   terminal_session   the tmux session the app's terminal attaches to ("phone")
@@ -49,7 +46,6 @@ export interface DeviceConfig {
   cwd: string;
   chats: boolean;
   exec: boolean;
-  execFrom: string[];
   files: boolean;
   terminal: boolean;
   terminalSession: string;
@@ -100,7 +96,6 @@ export function loadConfig(file = configPath()): DeviceConfig {
     cwd: expand(d.cwd ?? (fs.existsSync(code) ? code : home)),
     chats: d.chats ?? true,
     exec: d.exec ?? true,
-    execFrom: names(d.exec_from, file),
     files: d.files ?? true,
     terminal: d.terminal ?? true,
     terminalSession: d.terminal_session ?? 'phone',
@@ -114,13 +109,6 @@ export function loadConfig(file = configPath()): DeviceConfig {
   };
 }
 
-function names(v: unknown, file: string): string[] {
-  if (v === undefined) return [];
-  if (!Array.isArray(v) || !v.every(n => typeof n === 'string' && /^[\w.-]{1,64}$/.test(n))) {
-    throw new Error(`[device] exec_from in ${file} should be a list of machine names, like ["devbox"]`);
-  }
-  return v.map(n => n.toLowerCase());
-}
 
 function forwards(t: Record<string, any>): Record<string, Forward> {
   const out: Record<string, Forward> = {};

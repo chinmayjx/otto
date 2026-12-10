@@ -145,8 +145,8 @@ Exposed ports (a port on this machine at a web address of its own, through the h
 Another machine:
   otto exec --device D [--cwd DIR] [--timeout S] -- <command>
                                            runs it there (bash -lc; 60 s, up to 600), its output here, its exit
-                                           code otto's; the machine logs each run, and takes commands only from
-                                           itself and the machines in its [device] exec_from.
+                                           code otto's; the machine logs each run ([device] exec = false
+                                           there turns this off)
                                            Quote the command as one string: '~' and '$…' are then that machine's
 
 Bots (chat bots, each one long-running agent conversation on this box; the otto-bots service runs them):
