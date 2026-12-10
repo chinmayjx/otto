@@ -5,7 +5,8 @@
 //
 // The relay says who asks (x-otto-from: phone, a machine's name, or hub). The app reaches everything; a machine (or
 // the hub's CLI) only what the service's `machines` lists: "METHOD /path" each, * standing for one path segment, e.g.
-// machines = ["GET /api/artifacts", "POST /api/artifacts", "PATCH /api/artifacts/*"] (otto artifact). None by default.
+// machines = ["GET /api/artifacts", "POST /api/artifacts", "PATCH /api/artifacts/*"] (otto artifact), plus
+// "GET /api/artifacts/*/versions/*" and "GET /a/*/*/download" for otto artifact get. None by default.
 import http from 'node:http';
 import https from 'node:https';
 

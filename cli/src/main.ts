@@ -66,6 +66,9 @@ The second screen and status:
   otto artifact publish <file> [--title T] [--description D] [--artifact ID] [--note N]
                                            publish a file for the user (or the next version of one) through the
                                            hub; prints its markdown link. Also: list [query], share|unshare <id>, rm <id>
+  otto artifact get <id|link> [--version N] [--out PATH|-] [--force]
+                                           download an artifact's file (latest version, or the one asked or
+                                           linked) into this folder under its own name; prints its path
 
 Clips (what the user collected on the phone for you: text, screenshots, notes on an artifact):
   otto clip <id>                           the clip: its text, its source, and the paths of its images
@@ -164,7 +167,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };
@@ -369,7 +372,7 @@ async function main(argv: string[]) {
       return setup(config, parseArgs(argv.slice(1)), out);
 
     case 'artifact': {
-      const short: Record<string, string> = { '-t': '--title', '-d': '--description', '-a': '--artifact', '-n': '--note' };
+      const short: Record<string, string> = { '-t': '--title', '-d': '--description', '-a': '--artifact', '-n': '--note', '-o': '--out', '-f': '--force' };
       try {
         return await artifact(config, parseArgs(argv.slice(1).map(x => short[x] ?? x)), out);
       } catch (e: any) {

@@ -4,6 +4,7 @@
 //
 //   otto artifact publish <file> [--title T] [--description D]   a new artifact; prints its markdown link
 //   otto artifact publish <file> --artifact <id> [--note N]       the next version of one
+//   otto artifact get <id|link> [--version N] [--out PATH|-] [--force]   download a version's file (one per version)
 //   otto artifact list [query]
 //   otto artifact share <id> | unshare <id>
 //   otto artifact rm <id>
@@ -16,7 +17,16 @@ type Args = Record<string, any> & { _: string[] };
 type Out = (s: string) => void;
 
 const USAGE = `otto artifact publish <file> [--title T] [--description D] [--artifact ID] [--note N]
+otto artifact get <id|link> [--version N] [--out PATH|-] [--force]
 otto artifact list [query] | share <id> | unshare <id> | rm <id>`;
+
+/** An artifact id, or a link to one (…/a/<id> or …/a/<id>/v<n>): its id and the version the link pins, if any. */
+export function artifactRef(s: string): { id: string; version?: number } {
+  const m = s.match(/\/a\/([A-Za-z0-9_-]+)(?:\/v(\d+))?\/?(?:[?#].*)?$/);
+  if (m) return { id: m[1], version: m[2] ? Number(m[2]) : undefined };
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) throw new OttoError(`not an artifact id or link: ${s}`);
+  return { id: s };
+}
 
 /** The machine that serves the artifact hub, online: its fwd path. */
 async function base(config: Config): Promise<string> {
@@ -27,7 +37,7 @@ async function base(config: Config): Promise<string> {
   return `/devices/${encodeURIComponent(d.name)}/fwd/artifacts`;
 }
 
-async function call(config: Config, method: string, p: string, init: { body?: BodyInit; type?: string } = {}): Promise<any> {
+async function send(config: Config, method: string, p: string, init: { body?: BodyInit; type?: string } = {}): Promise<Response> {
   const at = await base(config);
   let r: Response;
   try {
@@ -38,8 +48,13 @@ async function call(config: Config, method: string, p: string, init: { body?: Bo
   } catch (e: any) {
     throw new OttoError(`can't reach the hub (${config.relay}): ${e.message}`);
   }
+  if (!r.ok) throw new OttoError(`artifact: ${method} ${p}: ${r.status} ${(await r.text()).trim().slice(0, 300)}`);
+  return r;
+}
+
+async function call(config: Config, method: string, p: string, init: { body?: BodyInit; type?: string } = {}): Promise<any> {
+  const r = await send(config, method, p, init);
   const text = await r.text();
-  if (!r.ok) throw new OttoError(`artifact: ${method} ${p}: ${r.status} ${text.trim().slice(0, 300)}`);
   return text ? JSON.parse(text) : null;
 }
 
@@ -63,6 +78,30 @@ export async function artifact(config: Config, a: Args, out: Out) {
       if (r.preview === 'failed') process.stderr.write('warning: no preview (rendering service unreachable); the file is published\n');
       out(r.markdown);
       process.stderr.write(`artifact_id: ${r.artifact_id}  (pass --artifact ${r.artifact_id} to publish the next version)\n`);
+      return;
+    }
+    case 'get': {
+      if (!arg) throw new OttoError(USAGE);
+      const ref = artifactRef(arg);
+      const n = a.version ?? ref.version;
+      if (n !== undefined && !/^\d+$/.test(String(n))) throw new OttoError(`--version: a number, not ${n}`);
+      const id = encodeURIComponent(ref.id);
+      const v = await call(config, 'GET', `/api/artifacts/${id}/versions/${n ?? 'latest'}`);
+      const body = Buffer.from(await (await send(config, 'GET', `/a/${id}/v${v.version}/download`)).arrayBuffer());
+      const label = `${v.title} · ${v.type} · v${v.version} of ${v.versions?.length ?? v.version}`;
+      if (a.out === '-') {
+        process.stdout.write(body);
+        process.stderr.write(`${label}\n`);
+        return;
+      }
+      // The hub's filename, as a name only: never a path of its own.
+      const name = path.basename(String(v.filename || `${ref.id}-v${v.version}`)).replace(/^\.+/, '') || `${ref.id}-v${v.version}`;
+      let file = path.resolve(a.out && a.out !== true ? String(a.out) : name);
+      if (fs.statSync(file, { throwIfNoEntry: false })?.isDirectory()) file = path.join(file, name);
+      if (fs.existsSync(file) && !a.force) throw new OttoError(`${file} exists (--force to overwrite, --out to save elsewhere)`);
+      fs.writeFileSync(file, body);
+      out(file);
+      process.stderr.write(`${label}\n`);
       return;
     }
     case 'list': {
