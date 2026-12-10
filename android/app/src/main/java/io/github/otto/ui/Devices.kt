@@ -269,6 +269,7 @@ class DevicesModel(private val ctx: Context) {
         device = name
         chats = emptyList()
         servers = emptyList()
+        order = emptyList()
         chatsError = null
         fetched = false
         ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE).edit().putString("chats", name).apply()
@@ -278,7 +279,7 @@ class DevicesModel(private val ctx: Context) {
     fun shown(on: Boolean) {
         loop?.cancel()
         loop = null
-        if (!on) return
+        if (!on) { order = emptyList(); return }
         loop = scope.launch {
             while (isActive) {
                 refresh()
@@ -297,13 +298,23 @@ class DevicesModel(private val ctx: Context) {
                 val sv = runCatching { DevicesApi.parseServers(d, DevicesApi.servers(d)) }.getOrNull()
                 l to sv
             }
-            if (d == device) { chats = list; if (srv != null) servers = srv; chatsError = null; fetched = true }
+            if (d == device) { chats = list; if (srv != null) servers = steady(srv); chatsError = null; fetched = true }
         } catch (e: Exception) {
             if (d == device) chatsError = e.message ?: e.toString()
         } finally {
             busy = false
             pulled = false
         }
+    }
+
+    /** The order servers were first shown in, so a start, a stop or a refresh doesn't move rows under a finger. */
+    private var order = listOf<String>()
+
+    private fun steady(list: List<ServerItem>): List<ServerItem> {
+        val at = order.withIndex().associate { it.value to it.index }
+        val sorted = list.sortedBy { at[it.cwd] ?: Int.MAX_VALUE } // new ones after, in the machine's order
+        order = sorted.map { it.cwd }
+        return sorted
     }
 
     /** Starts or stops a server, then lists again; onError with why it didn't. */
@@ -345,7 +356,8 @@ fun ChatsScreen(model: DevicesModel) {
     val d = model.current
     val order = compareBy<ChatItem>({ if (it.running) 0 else 1 }, { -it.lastActive })
     val servers = model.servers
-    val owner = { c: ChatItem -> servers.firstOrNull { c.cwd in it.folders } }
+    // A server holds its folder's claude.ai chats; chats that run only on the machine there are "Other chats".
+    val owner = { c: ChatItem -> if (!c.remote) null else servers.firstOrNull { c.cwd in it.folders } }
     val byServer = model.chats.groupBy { owner(it)?.cwd }
     val others = (byServer[null] ?: emptyList()).sortedWith(order)
     Box(Modifier.fillMaxSize()) {
@@ -368,19 +380,19 @@ fun ChatsScreen(model: DevicesModel) {
                                 ServerRow(sv, sv.cwd in model.acting,
                                     onStart = { model.act(sv, true) { toast(ctx, "Couldn't start it: $it") } },
                                     onStop = {
-                                        val n = if (sv.chats > 0) "Its ${sv.chats} running chat${if (sv.chats == 1) "" else "s"} stop too. " else ""
+                                        val n = if (sv.chats > 0) if (sv.chats == 1) "Its running chat stops too. " else "Its ${sv.chats} running chats stop too. " else ""
                                         sheets.ask("Stop the server in ${shortCwd(sv.cwd)}?", "${n}Start brings back its last chat.", "Stop") {
                                             model.act(sv, false) { toast(ctx, "Couldn't stop it: $it") }
                                         }
                                     })
                             }
-                            items((byServer[sv.cwd] ?: emptyList()).sortedWith(order), key = { it.id }) { c -> ChatRow(c, under = true) }
+                            items((byServer[sv.cwd] ?: emptyList()).sortedWith(order), key = { it.id }) { c -> ChatRow(c, server = sv) }
                         }
                         if (others.isNotEmpty() && servers.isNotEmpty()) item(key = "others") {
                             Text("Other chats", fontSize = 12.sp, color = cs.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp))
                         }
-                        items(others, key = { it.id }) { c -> ChatRow(c, under = false) }
+                        items(others, key = { it.id }) { c -> ChatRow(c, server = null) }
                     }
                 }
             }
@@ -406,7 +418,7 @@ private fun ServerRow(sv: ServerItem, acting: Boolean, onStart: () -> Unit, onSt
                 sv.running -> if (sv.chats == 0) "running" else "running · ${sv.chats} chat${if (sv.chats == 1) "" else "s"}"
                 else -> "stopped" + if (sv.active > 0) " · ${ago(sv.active / 1000)}" else ""
             }
-            Text("${shortCwd(sv.cwd)} · $state", fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$state · ${shortCwd(sv.cwd)}", fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))
         Box(Modifier.width(84.dp), contentAlignment = Alignment.CenterEnd) {
@@ -420,21 +432,31 @@ private fun ServerRow(sv: ServerItem, acting: Boolean, onStart: () -> Unit, onSt
     HorizontalDivider(color = cs.outlineVariant)
 }
 
-/** A chat: its state, name and (when not under its server) folder; a link to it on claude.ai when it has one. */
+/**
+ * A chat: its state, name and (when not under its server) folder; a link to it on claude.ai when it has one. A chat of
+ * a stopped server has no link until the server is started again.
+ */
 @Composable
-private fun ChatRow(c: ChatItem, under: Boolean) {
+private fun ChatRow(c: ChatItem, server: ServerItem?) {
     val cs = MaterialTheme.colorScheme
     val ops = LocalOps.current
     val ctx = LocalContext.current
     val url = c.url
+    val under = server != null
     Row(Modifier.fillMaxWidth()
-        .clickable { if (url != null) ops.openUrl(url) else toast(ctx, "This chat has no link: it runs only on ${c.device}") }
+        .clickable {
+            when {
+                url != null -> ops.openUrl(url)
+                server != null && !server.running -> toast(ctx, "Its server is stopped: Start it to open this chat")
+                else -> toast(ctx, "This chat has no link: it runs only on ${c.device}")
+            }
+        }
         .padding(start = if (under) 40.dp else 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         StateDot(c.state)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(c.label, fontSize = 15.sp, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sub = listOfNotNull(if (under) null else shortCwd(c.cwd), if (url == null) "only on ${c.device}" else null).joinToString(" · ")
+            val sub = listOfNotNull(if (under) null else shortCwd(c.cwd), if (url == null && !under) "only on ${c.device}" else null).joinToString(" · ")
             if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))

@@ -337,7 +337,8 @@ async function main(argv: string[]) {
       return sessions(config, cmd, a, out);
 
     case 'servers': case 'server':
-      return serversCommand(config, cmd, a, out);
+      // `otto servers --device D` lists: the flags start at the second word.
+      return cmd?.startsWith('-') ? serversCommand(config, undefined, parseArgs([cmd, ...rest]), out) : serversCommand(config, cmd, a, out);
 
     case 'devices': case 'device':
       return devices(config, cmd, a, out);
