@@ -9,7 +9,7 @@ import { attachDesktop, endSession } from '../desktop.js';
 
 /** A VNC server enough for this: no security, a 2000x2160 framebuffer, a 1x1 raw rect for every update request. */
 function fakeVnc() {
-  let logins = 0;
+  let logins = 0, mute = false;
   const server = net.createServer(sock => {
     let buf = Buffer.alloc(0), stage = 0;
     sock.write('RFB 003.008\n');
@@ -31,7 +31,7 @@ function fakeVnc() {
           const len = ({ 0: 20, 3: 10, 4: 8, 5: 6 } as Record<number, number>)[buf[0]];
           if (buf[0] === 2) { if (buf.length < 4) break; const n = buf.readUInt16BE(2); if (buf.length < 4 + 4 * n) break; buf = buf.subarray(4 + 4 * n); continue; }
           if (!len || buf.length < len) break;
-          if (buf[0] === 3) { // one red pixel at the display's top-left (x 920: the rightmost 1080 columns)
+          if (buf[0] === 3 && !mute) { // one red pixel at the display's top-left (x 920: the rightmost 1080 columns)
             const m = Buffer.alloc(4 + 12 + 4);
             m.writeUInt16BE(1, 2); m.writeUInt16BE(920, 4); m.writeUInt16BE(0, 6); m.writeUInt16BE(1, 8); m.writeUInt16BE(1, 10);
             m.writeInt32BE(0, 12); m[18] = 255;
@@ -45,7 +45,7 @@ function fakeVnc() {
     });
     sock.on('error', () => {});
   });
-  return { server, logins: () => logins };
+  return { server, logins: () => logins, mute: (m: boolean) => { mute = m; } };
 }
 
 /** A viewer: the handshake with the device, ServerInit's width, then one update request answered. */
@@ -100,6 +100,48 @@ test('a second viewer gets the warm session: one login to the server', async () 
     c.ws.close();
     b.ws.close();
   } finally {
+    wss.close();
+    vnc.server.close();
+    endSession();
+  }
+});
+
+test('a warm session that stopped answering is dropped, and the next viewer logs in afresh', async () => {
+  process.env.OTTO_DESKTOP_STALE_MS = '300';
+  const vnc = fakeVnc();
+  await new Promise<void>(r => vnc.server.listen(0, '127.0.0.1', r));
+  const vncPort = (vnc.server.address() as AddressInfo).port;
+  const wss = new WebSocketServer({ port: 0 });
+  wss.on('connection', ws => attachDesktop(ws, `127.0.0.1:${vncPort}`, null, null, { w: 1080, h: 2160 }, () => {}));
+  await new Promise(r => wss.once('listening', r));
+  const url = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`;
+  try {
+    (await view(url)).ws.close();
+    await new Promise(r => setTimeout(r, 100));
+    vnc.mute(true); // the Mac's session gone quiet (the lid)
+    const stuck = new WebSocket(url);
+    stuck.binaryType = 'nodebuffer';
+    let got = Buffer.alloc(0);
+    stuck.on('message', (d: Buffer) => {
+      got = Buffer.concat([got, d]);
+      if (got.length === 12) stuck.send(Buffer.from('RFB 003.008\n'));
+      else if (got.length === 14) stuck.send(Buffer.from([1]));
+      else if (got.length === 18) {
+        stuck.send(Buffer.from([1]));
+        const req = Buffer.alloc(10);
+        req[0] = 3; req.writeUInt16BE(1080, 6); req.writeUInt16BE(2160, 8);
+        setTimeout(() => stuck.send(req), 50);
+      }
+    });
+    const closed = await new Promise<boolean>(r => { stuck.once('close', () => r(true)); setTimeout(() => r(false), 2000); });
+    assert.equal(closed, true, 'the viewer of a silent session is let go');
+    vnc.mute(false);
+    const fresh = await view(url);
+    assert.deepEqual(fresh.rect, [0, 0, 1, 1]);
+    assert.equal(vnc.logins(), 2);
+    fresh.ws.close();
+  } finally {
+    delete process.env.OTTO_DESKTOP_STALE_MS;
     wss.close();
     vnc.server.close();
     endSession();
