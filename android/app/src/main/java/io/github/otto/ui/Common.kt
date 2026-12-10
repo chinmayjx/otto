@@ -227,4 +227,4 @@ fun size(n: Long?): String = when {
     else -> "%.1f GB".format(n / 1073741824.0)
 }
 
-fun unreachable(what: String) = "Can't reach $what. Is Tailscale on?"
+fun unreachable(what: String) = "Can't reach $what. Is the phone online, and the handle on?"

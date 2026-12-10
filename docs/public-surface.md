@@ -236,8 +236,14 @@ Then, designed first: previews, `otto deploy`, Otto's own sign-in.
 
 ### Where it stands (10 Dec 2026)
 
-All six are built on branch `tailnet-off` (otto, and Ubun2 for the deploy box) and tested on the dev hub; none is
-in production yet.
+In production, with Tailscale still on (stable 66): phases 1, 2, 3, 4, 5 and 6. The door is behind Cloudflare Access
+(the app "Otto door": Service Auth, one token per machine and one for the phone); garden and investing are behind the
+gateway check (investing's MCP connector paths excepted; its tailnet listener, which its Android app uses, unchanged);
+the artifact hub checks Access itself. The relay requires the phone's key (`require_key`), and the pairing token was
+changed (it only lets a new phone enroll). Left: the Claude Code app, and the garden and investing Android apps, stay
+on Tailscale for now (their apps load from tailnet listeners the gateway doesn't check); previews later.
+
+What each phase needed, as built:
 
 | Phase | Built | Tested | For production |
 |---|---|---|---|

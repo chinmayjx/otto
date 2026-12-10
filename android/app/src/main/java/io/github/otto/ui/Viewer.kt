@@ -494,7 +494,7 @@ private fun VersionsSheet(v: ArtifactVersion, sheets: Sheets, go: (Target) -> Un
 private fun artifactActions(ctx: Context, scope: CoroutineScope, ops: ScreenOps, sheets: Sheets, v: ArtifactVersion, onPublic: (Boolean) -> Unit): List<ViewerAction> {
     val n = v.versions.size
     val pub = publicArtifactsBase(ctx)
-    fun failed() = toast(ctx, "That didn't work. Is Tailscale on?")
+    fun failed() = toast(ctx, "That didn't work. Is the phone online?")
     val list = mutableListOf<ViewerAction>()
     fun share() = scope.launch {
         try {
