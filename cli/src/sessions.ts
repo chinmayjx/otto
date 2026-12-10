@@ -70,7 +70,7 @@ function ago(ms: number): string {
 
 function table(list: (AgentSession & { device?: string })[]): string {
   const withDevice = list.some(s => s.device);
-  const rows = list.map(s => [...(withDevice ? [s.device ?? ''] : []), s.id.slice(0, 8), label(s).slice(0, 60), folder(s.cwd), ago(s.lastActive), s.state, s.remote ? 'remote' : '']);
+  const rows = list.map(s => [...(withDevice ? [s.device ?? ''] : []), (s.id.startsWith('session_') ? s.id : s.id.slice(0, 8)), label(s).slice(0, 60), folder(s.cwd), ago(s.lastActive), s.state, s.remote ? 'remote' : '']);
   const width = rows.reduce((w, r) => w.map((n, i) => Math.max(n, r[i].length)), rows[0]?.map(() => 0) ?? []);
   return rows.map(r => r.map((c, i) => i < r.length - 1 ? c.padEnd(width[i]) : c).join('  ').trimEnd()).join('\n');
 }
