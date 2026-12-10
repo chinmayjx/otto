@@ -116,7 +116,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     r.clipViewport = false;
     r.resizeSession = false;
     r.focusOnClick = false;
-    r.addEventListener('connect', () => { $('status').hidden = true; sizeTries = 0; setTimeout(requestSize, 300); lockSeen = false; checkLock(); });
+    r.addEventListener('connect', () => { $('status').hidden = true; sizeTries = 0; setTimeout(requestSize, 300); checkLock(); });
     let opened = false;
     r.addEventListener('connect', () => { opened = true; });
     r.addEventListener('disconnect', async () => {
@@ -138,17 +138,19 @@ export async function desktop({ device = '', box = '' } = {}) {
     }, () => {});
   }
   // A Mac's lock screen: unlocked with the owner's fingerprint (the app asks for it; the Mac types its own password:
-  // box/device/src/unlock.ts). Looked at on each connection, on coming back to the page and every 5 s while it's shown;
-  // the first time it's seen locked after that, the fingerprint is asked for at once, then there's the Unlock button.
-  let lockSeen = false, unlocking = false;
+  // box/device/src/unlock.ts). Looked at on each connection, on coming back to the page and every 5 s while it's shown.
+  // The fingerprint is asked for on its own once per lock, the first time it's seen locked; after that (a cancel, a
+  // failure) only the Unlock button asks. The prompt hides this page while it's up, and the page reconnects after:
+  // neither counts as a new lock, or it would ask again and again. A check with no answer changes nothing.
+  let asked = false, unlocking = false, failed = false;
   async function checkLock() {
     if (document.hidden || unlocking) return;
     const l = await deviceLock(device);
-    if (unlocking) return;
-    $('lock').hidden = !l?.locked;
-    if (!l?.locked) { lockSeen = false; return; }
-    $('locktext').textContent = `${device} is locked`;
-    if (!lockSeen) { lockSeen = true; unlock(); }
+    if (unlocking || !l) return;
+    if (!l.locked) { $('lock').hidden = true; asked = false; failed = false; return; }
+    if (!failed) $('locktext').textContent = `${device} is locked`;
+    $('lock').hidden = false;
+    if (!asked) { asked = true; unlock(); }
   }
   async function unlock() {
     unlocking = true;
@@ -157,12 +159,13 @@ export async function desktop({ device = '', box = '' } = {}) {
     const r = await deviceUnlock(device);
     unlocking = false;
     $('unlock').disabled = false;
-    if (r.status === 200) { $('lock').hidden = true; return; }
-    $('locktext').textContent = r.status === 499 ? `${device} is locked` : String(r.text).trim() || `Couldn't unlock (${r.status || 'no answer'})`;
+    if (r.status === 200) { $('lock').hidden = true; failed = false; return; }
+    failed = r.status !== 499;
+    $('locktext').textContent = !failed ? `${device} is locked` : String(r.text).trim() || `Couldn't unlock (${r.status || 'no answer'})`;
   }
   $('unlock').addEventListener('click', unlock);
   setInterval(checkLock, 5000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { lockSeen = false; checkLock(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLock(); });
 
   connect();
 

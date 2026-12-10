@@ -136,8 +136,11 @@ class UnlockActivity : Activity() {
             waiting?.invoke(Result.failure(Cancelled("another unlock started")))
             waiting = answer
             text = what
-            ctx.startActivity(Intent(ctx, UnlockActivity::class.java).putExtra("title", title)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            // On top of the second screen, in its task: see-through, so the screen stays up (and the desktop connected)
+            // behind the prompt rather than going to the background.
+            val intent = Intent(ctx, UnlockActivity::class.java).putExtra("title", title).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            val host = ScreenActivity.current?.takeUnless { it.isFinishing || it.isDestroyed }
+            if (host != null) host.startActivity(intent) else ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 }

@@ -133,7 +133,7 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
-            android:taskAffinity="io.github.otto.unlock" />
+            android:taskAffinity="io.github.otto.screen" />
 
         <!-- A page's file input asks another app for files through this (see Pickers), in the browser's process. -->
         <activity
