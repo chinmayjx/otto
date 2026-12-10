@@ -233,3 +233,17 @@ Built phase by phase on the dev setup; each phase ships to production on its own
 6. **`otto artifact` through the hub,** so machines need nothing but their link to publish.
 
 Then, designed first: previews, `otto deploy`, Otto's own sign-in.
+
+### Where it stands (10 Dec 2026)
+
+All six are built on branch `tailnet-off` (otto, and Ubun2 for the deploy box) and tested on the dev hub; none is
+in production yet.
+
+| Phase | Built | Tested | For production |
+|---|---|---|---|
+| 1. App off the tailnet | relay `fwd`, device forwards, the app's `*.otto-relay` origins and fetch shim, pairing without URLs | emulator: artifacts list, viewer, PDF and image, share on and off, devbox Status, the machine menu | the hub-host device on the deploy box (`otto-hubhost.service`, joined once with an invite); then the relay without `web_port` and the tailnet's :8465 serve gone |
+| 2. `exec_from` | device check, refusal names the setting | unit tests; the dev hub | `exec_from = ["devbox"]` on lenovo and the Mac **before** their otto-device updates, or agents lose `otto exec` there. The Mac ran commands on the devbox twice: add `clpt2401` to the devbox's if wanted |
+| 3. Service tokens | devices, `otto setup`, the app (pairing `access_id`/`access_secret`) | headers checked against a local server | tokens made in Cloudflare (devbox, lenovo, clpt2401, phone; a year) and kept in `~/.secrets/cloudflare/door-access/`. Then: each machine's `~/.config/otto/door-access`, the phone re-paired with `[phone] door_access_file`, all updated; only then an Access application on `door.<domain>` (Service Auth, these tokens) |
+| 4. Gateway check | `access-check` (Node, no dependencies) in its own gVisor container; the edge snippet | unit tests; Access's real keys and a real login | artifacts checks Access itself already; garden and investing trust it. Install, then `import access-check <app>` on each public listener (investing's MCP paths and its tailnet listener stay outside) |
+| 5. The phone's key | Keystore P-256 key, challenge, enrollment, `require_key` | relay tests; emulator enrolled and signed in, also under `require_key` | the relay and app updated; once the phone has enrolled, `require_key = true`, then a new token |
+| 6. `otto artifact` | through the machine serving artifacts (`machines` allow list); `otto clip` images fetched to the machine | publish, next version, share, unshare, list, rm on the dev hub; a refused path | with phase 1's hub-host device; until then it falls back to the old tailnet CLI |
