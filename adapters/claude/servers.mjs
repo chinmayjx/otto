@@ -4,9 +4,9 @@
 // Code leaves on disk; Otto keeps no list of its own.
 //
 // - Each folder a server has run in has ~/.claude/projects/<folder, non-alphanumerics as "-">/bridge-pointer.json:
-//   {environmentId (the device), sessionId (its last chat), pid, procStart}. The server is running while that pid is.
-//   The folder's own path is lost in the directory's name, so it's found again from ~/.claude.json's projects and the
-//   transcripts beside the pointer.
+//   {environmentId (the device), sessionId (its last chat), pid, procStart, dir}. The server is running while that pid
+//   is. Its folder is the pointer's dir; a pointer without one (older, or Otto's own) has it found again from
+//   ~/.claude.json's projects and the transcripts beside it (the directory's name loses the path).
 // - Starting writes the pointer back without its pid (the device and the chat to bring back), then runs the server in
 //   tmux session "rcf-<sha1(folder), 10 hex>", so it outlives Otto and can be looked at (tmux attach -t rcf-…). The
 //   same names as the devbox hub's (devbox-hub/hub/sessions.py), so either stops what the other started.
@@ -136,7 +136,10 @@ export function list() {
   for (const dir of dirs) {
     const p = readJson(path.join(PROJECTS, dir, 'bridge-pointer.json'));
     if (!p?.environmentId) continue;
-    const { cwd, active } = folderOf(dir);
+    // The folder: the pointer's own (Claude writes it there), else ~/.claude.json's projects or a transcript's
+    const found = folderOf(dir);
+    const own = typeof p.dir === 'string' && path.basename(projectDir(p.dir)) === dir ? p.dir : null;
+    const cwd = own ?? found.cwd, active = found.active;
     if (!cwd) continue;
     try { if (!fs.statSync(cwd).isDirectory()) continue; } catch { continue; }
     const running = alive(p.pid, p.procStart), l = live.get(cwd);
