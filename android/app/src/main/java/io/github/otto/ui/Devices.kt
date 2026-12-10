@@ -367,24 +367,6 @@ fun ChatsScreen(model: DevicesModel) {
 
 private val AGENTS = mapOf("claude" to "Claude Code", "codex" to "Codex", "antigravity" to "Antigravity")
 
-/**
- * Where a chat opens: CC Wrapper, when it takes it, by its own link: a claude.ai chat as ccm://session/<id> (the Claude
- * app holds claude.ai's verified links, so a claude.ai URL would always go there), an Antigravity one as
- * <scheme>://open?url=<link> (in a view of its own there; ccm, else the dev build's ccm-dev). Else the link itself.
- */
-private fun chatLink(ctx: Context, url: String): String {
-    val takes = { link: String ->
-        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).resolveActivity(ctx.packageManager) != null
-    }
-    val id = url.substringAfterLast('/').takeIf { url.startsWith("https://claude.ai/") && it.startsWith("session_") }
-    if (id != null) return "ccm://session/$id".takeIf(takes) ?: url
-    if (url.startsWith("https://antigravity.google.com/")) {
-        val q = android.net.Uri.encode(url)
-        return listOf("ccm://open?url=$q", "ccm-dev://open?url=$q").firstOrNull(takes) ?: url
-    }
-    return url
-}
-
 /** A chat: whether it answers now, its name, its machine, folder and kind; tapping opens it (bringing it back first). */
 @Composable
 private fun ChatRow(c: ChatItem, model: DevicesModel) {
@@ -395,7 +377,7 @@ private fun ChatRow(c: ChatItem, model: DevicesModel) {
     Row(Modifier.fillMaxWidth()
         .clickable {
             if (c.url == null) toast(ctx, "This chat has no link: it runs only on ${c.device}")
-            else model.open(c, go = { ops.openUrl(chatLink(ctx, it)) }, onError = { toast(ctx, "Couldn't open it: $it") })
+            else model.open(c, go = { ops.openUrl(it) }, onError = { toast(ctx, "Couldn't open it: $it") })
         }
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         StateDot(if (opening) "busy" else c.state)
