@@ -105,6 +105,78 @@ The phone's token is a bearer secret: whoever copies it is the phone. A key in t
 be copied off the phone, signs the relay's challenge as machines' keys do. Not about Tailscale, but the door is
 the only way in after steps 1 to 3, so it matters more.
 
+## The gateway: sign in with Otto
+
+Decided: Otto owns the gate in front of everything a browser or an app reaches, instead of Cloudflare Access, which
+can't let the Otto app through without a hole. At first it has no user management: Sign in with Google, accepting
+the owner's Google account only.
+
+- **One public face.** One gateway container is the only thing with a public address: a reverse proxy (Caddy), the
+  sign-in service and the tunnel to the edge. Everything behind it (the relay, the artifact hub, previews, deployed
+  projects) takes traffic only from the gateway, which tells each one who is calling (`X-Otto-User`). Nothing
+  behind it carries auth code of its own.
+- **Sign in once, the same for everyone.** Google sign-in, scopes `openid email profile` only (no Google review
+  needed); the session's length is the gateway's, not Google's. A browser keeps a session cookie, one per app's
+  hostname, set by a redirect from the sign-in page and stripped by the gateway before the request goes on (never
+  a cookie on the parent domain, which every app would receive).
+- **Devices stay signed in with a key.** The Otto app signs in the same way on first open (a browser tab, OAuth
+  with PKCE), then registers a key it keeps in the Android Keystore; from then on it signs the relay's challenge
+  with that key. This replaces the pairing link and the phone's token. A machine joins the same way: `otto setup`
+  shows a code, the owner signs in anywhere and approves it (as `gh auth login` does), and the machine keeps its
+  Ed25519 key.
+- **Apps built with Otto sign in with Otto.** An Android app does the same browser sign-in and gets a token for
+  that app only; with the Otto app installed, the Otto app can hand it one. The gateway checks the token on every
+  call.
+- **What stays public is declared.** Webhooks, share links, a landing page: each app lists its public paths, as the
+  artifact hub's `/p/*` is now, and this doc lists them. Everything else needs a signed-in caller.
+- **WebSockets go through it; WebRTC doesn't.** A WebSocket starts as an HTTP request, so the gateway passes it on
+  like any other. The desktop's WebRTC stream goes straight between the phone and the machine: only its setup (the
+  `/rtc` offer) passes through the gateway, authenticated, and it carries the keys of the stream's end-to-end
+  encryption, so no one else can join. A TURN relay, if added, needs a UDP port of its own (or a hosted TURN):
+  an HTTP edge tunnel doesn't carry UDP.
+- **The edge is a hosting choice.** Self-hosting documents a Cloudflare Tunnel in front of the gateway; Otto doesn't
+  depend on it. A managed Otto would give you the public address itself.
+
+To set it up: a Google Cloud OAuth client (web) with the gateway's callback as its redirect URI; its ID and secret
+as the gateway's secrets; the owner's email as the only account allowed.
+
+Later, when an app is shared with family or friends: accounts, and an allow-list per app (people added by email).
+
+## Projects on the hub: `otto deploy`
+
+The user's own projects are a separate concern from Otto's services, but Otto can host them at personal scale, the
+way the artifact hub hosts artifacts: an assistant that builds an Android app will build its backend too.
+
+- **Two tiers.** Installable artifacts (front end only, with the artifact hub's SQLite) cover small tools. A
+  deployment is for what needs server code: a backend, webhooks, scheduled jobs, calls to outside APIs with secret
+  keys (an artifact can't keep a secret).
+- **The package: a Dockerfile and an `otto.toml`.** The port; what it needs (`database = "sqlite"` or
+  `"postgres"`, files, cache); its secrets' names; scheduled jobs; its public paths. Strict is fine: an agent writes
+  it. It is also the way out: a container and environment variables, as other hosts take them.
+- **Small first, the same shape at scale.** The database comes as `DATABASE_URL`: an SQLite file in the project's
+  folder by default, Postgres when it asks (one shared server, a database and a login per project). Files a folder,
+  later S3-compatible storage; cache in memory or a file, later Redis. With an ORM the switch is a connection
+  string; raw SQL differs in places (types, dates, JSON).
+- **Each project in its own sandbox** (gVisor, memory and CPU limits), on a network only the gateway reaches. A
+  badly written project can hurt itself, not the others or the hub.
+- **Built on the machine, run on the hub.** `otto deploy` builds the image where the code is (the hub is small) and
+  sends it over the machine's link; the hub runs it with a restart policy, keeps the last few images for rollback.
+  `otto deployments`, `otto deploy logs <app>`.
+- **Secrets** with `otto deploy secrets set <app> KEY=…`: kept on the hub, given to the container at start as
+  environment variables (or files under /run/secrets), never in the image, not readable back. Otto sets
+  `DATABASE_URL` itself.
+- **Previews** are the same route to a machine instead of a container: the gateway, then the relay, then the
+  machine's link (it dials out), not a forwarder on the hub host.
+
+## Order of work
+
+1. The gateway with Sign in with Google, owner only; artifacts behind it in place of Cloudflare Access.
+2. The app and machines signing in through it, keeping keys (replaces pairing and the phone's token).
+3. The app off the tailnet (steps 1 to 3 above).
+4. Previews through the gateway.
+5. `otto deploy`.
+6. Sharing apps with other people: accounts and allow-lists.
+
 ## Public and private: what to settle
 
 - **Shares on their own hostname?** Today share links (`/p/*`), MCP and OAuth skip the login on the owner's
@@ -123,5 +195,4 @@ the only way in after steps 1 to 3, so it matters more.
 
 ## Order
 
-1, 2 and 3 together (the app off the tailnet). Then the decisions for 4 and 5, then 6. Shares on their own hostname
-can go with 1 or later.
+See "Order of work" above.
