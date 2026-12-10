@@ -1,6 +1,6 @@
 // `otto sessions list|send`: the user's agent sessions on this box, and a message into one of them. Each agent's
-// adapter (adapters/<agent>/sessions.mjs) knows its own sessions and has list() and send(id, text); Claude Code's is
-// the only one so far. Otto's own bots' sessions are left out: they're Otto, not the user's chats.
+// adapter (adapters/<agent>/sessions.mjs) knows its own sessions and has list() and send(id, text): Claude Code's,
+// Codex's and Antigravity's (those two list only, with a link to each chat). Otto's own bots' sessions are left out: they're Otto, not the user's chats.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,7 @@ export interface AgentSession {
   remote: boolean;
   chat?: string; // a Claude app chat's own id (session_…)
   server?: 'running' | 'stopped'; // a Remote Control chat's server
+  url?: string; // where it opens (a Codex or Antigravity chat; a Claude one's is its claude.ai link)
   pid?: number;
 }
 
@@ -36,7 +37,7 @@ interface Adapter {
 }
 
 const ADAPTERS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../adapters');
-const AGENTS = ['claude'];
+const AGENTS = ['claude', 'codex', 'antigravity'];
 const adapter = (agent: string): Promise<Adapter> => import(pathToFileURL(path.join(ADAPTERS, agent, 'sessions.mjs')).href);
 
 /** What the default list covers: running sessions, and those active in the last few days. */
@@ -56,7 +57,8 @@ function botSessions(): Set<string> {
 /** Every agent's sessions (running, or active since `since`), newest activity first. */
 export async function listSessions(since: number): Promise<AgentSession[]> {
   const bots = botSessions();
-  const all = (await Promise.all(AGENTS.map(async a => (await adapter(a)).list({ since })))).flat();
+  // An agent that isn't on this machine (or whose adapter fails) adds nothing.
+  const all = (await Promise.all(AGENTS.map(async a => { try { return await (await adapter(a)).list({ since }); } catch { return []; } }))).flat();
   return all.filter(s => !bots.has(s.id)).sort((a, b) => b.lastActive - a.lastActive);
 }
 
@@ -70,7 +72,7 @@ function ago(ms: number): string {
 
 function table(list: (AgentSession & { device?: string })[]): string {
   const withDevice = list.some(s => s.device);
-  const rows = list.map(s => [...(withDevice ? [s.device ?? ''] : []), (s.id.startsWith('session_') ? s.id : s.id.slice(0, 8)), label(s).slice(0, 60), folder(s.cwd), ago(s.lastActive), s.state, s.remote ? 'remote' : '']);
+  const rows = list.map(s => [...(withDevice ? [s.device ?? ''] : []), (s.id.startsWith('session_') ? s.id : s.id.slice(0, 8)), s.agent, label(s).slice(0, 60), folder(s.cwd), ago(s.lastActive), s.state, s.remote ? 'remote' : '']);
   const width = rows.reduce((w, r) => w.map((n, i) => Math.max(n, r[i].length)), rows[0]?.map(() => 0) ?? []);
   return rows.map(r => r.map((c, i) => i < r.length - 1 ? c.padEnd(width[i]) : c).join('  ').trimEnd()).join('\n');
 }

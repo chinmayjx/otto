@@ -107,22 +107,24 @@ data class ChatItem(
     val chat: String?,
     /** A claude.ai chat's Remote Control server on its machine: "running" or "stopped" (null for others). */
     val server: String? = null,
-    /** What it is a chat of: claude (Claude Code), … */
+    /** What it is a chat of: claude (Claude Code), codex, antigravity. */
     val agent: String = "claude",
+    val link: String? = null,
 ) {
-    /** A link to it that any app (or the browser) can open; none for a chat that runs only on its machine. */
-    val url get() = chat?.takeIf { it.startsWith("session_") }?.let { "https://claude.ai/code/$it" }
+    /** Where it opens: the link its machine gives (Codex, Antigravity), else a claude.ai chat's; none for a chat that
+     * runs only on its machine. */
+    val url get() = link ?: chat?.takeIf { it.startsWith("session_") }?.let { "https://claude.ai/code/$it" }
 
     val label get() = name.ifEmpty { title }.ifEmpty { "(untitled)" }
     /** A Claude serves it now: it answers. */
     val running get() = state == "busy" || state == "idle"
-    /** Opening it first brings it back (its server started, or asked to take it back). */
-    val asleep get() = url != null && !running
+    /** Opening it first brings it back (a Claude Code chat: its server started, or asked to take it back). */
+    val asleep get() = agent == "claude" && url != null && !running
 
     companion object {
         fun parse(device: String, o: JSONObject) = ChatItem(device, o.getString("id"), o.str("name") ?: "", o.str("title") ?: "",
             o.str("cwd") ?: "", o.optDouble("lastActive", 0.0), o.str("state") ?: "", o.optBoolean("remote"), o.str("chat"),
-            o.str("server"), o.str("agent") ?: "claude")
+            o.str("server"), o.str("agent") ?: "claude", o.str("url"))
     }
 }
 
@@ -303,7 +305,7 @@ class DevicesModel(private val ctx: Context) {
     /** Brings a chat back if it's asleep (its server started, or asked to take it back), then go(url); onError why not. */
     fun open(c: ChatItem, go: (String) -> Unit, onError: (String) -> Unit) {
         val url = c.url ?: return
-        if (c.running) return go(url)
+        if (!c.asleep) return go(url) // live, or another agent's chat: its link takes it from there
         val k = key(c)
         if (k in opening) return
         opening = opening + k
@@ -363,7 +365,7 @@ fun ChatsScreen(model: DevicesModel) {
     }
 }
 
-private val AGENTS = mapOf("claude" to "Claude Code", "codex" to "Codex")
+private val AGENTS = mapOf("claude" to "Claude Code", "codex" to "Codex", "antigravity" to "Antigravity")
 
 /**
  * Where a claude.ai chat opens: CC Wrapper, when it's installed, by its own link (ccm://session/<id>); the Claude app
