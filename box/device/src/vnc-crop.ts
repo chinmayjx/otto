@@ -58,6 +58,7 @@ export class Cropper {
   private asked = false; // a resize the app asked for, not yet seen
 
   private head = Buffer.alloc(24); // the server's ServerInit, without its name; its pixel format as last set
+  updates = 0; // FramebufferUpdates read from the server: how a session shows it's still answering
   private gen = 0; // which viewer: an update read while the viewer changed isn't sent (its zlib stream was the old one's)
 
   constructor(private want: { w: number; h: number }, private up: net.Socket, private ws: WebSocket | null, private log: (s: string) => void) {}
@@ -209,6 +210,7 @@ export class Cropper {
   }
 
   private async update(r: Take) {
+    this.updates++;
     const n = (await r.take(3)).readUInt16BE(1);
     const gen = this.gen, zrle = this.zrle, deflate = this.deflate;
     const out: Buffer[] = [];

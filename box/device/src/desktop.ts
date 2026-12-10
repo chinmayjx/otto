@@ -31,6 +31,13 @@ import { Cropper, displaySize } from './vnc-crop.js';
 
 /** How long the Mac's session is kept after the app leaves the desktop. */
 const WARM_MS = Number(process.env.OTTO_DESKTOP_WARM_MS) || 10 * 60_000;
+/**
+ * How long a viewer waits for the session's first update before the session is taken for stale and ended (the viewer
+ * with it; the app reconnects, to a new one). The app's first request is for the whole display, which a live server
+ * always answers; one that doesn't (the Mac's displays changed under it, the lid) would otherwise freeze every
+ * reconnect.
+ */
+const staleMs = () => Number(process.env.OTTO_DESKTOP_STALE_MS) || 5000;
 
 export interface DesktopConfig {
   vnc: string;
@@ -154,6 +161,10 @@ export class Session {
     this.viewer = ws;
     ws.send(this.crop.serverInit(this.name), { binary: true });
     this.crop.attach(ws);
+    const seen = this.crop.updates;
+    setTimeout(() => {
+      if (!this.dead && this.viewer === ws && this.crop.updates === seen) this.end('the Mac stopped answering');
+    }, staleMs()).unref();
     if (this.fresh) {
       this.fresh = false;
       // Screen Sharing's first full frame is black (its capture is still starting), and after it only what changes is
