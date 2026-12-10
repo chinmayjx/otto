@@ -42,7 +42,11 @@ export async function desktop({ device = '', box = '' } = {}) {
       <div id="touch"></div>
       <div id="status">Connecting…</div>
       <div id="down"></div>
-      <div id="lock" hidden><span id="locktext"></span><button id="unlock">Unlock</button></div>
+      <div id="lock" hidden>
+        <svg class="padlock" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+        <span id="locktext"></span>
+        <button id="unlock"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M7.2 5.6A8 8 0 0 1 19.5 10"/><path d="M4.6 9.3A8 8 0 0 0 4.3 14"/><path d="M8.3 18.6c1-1.6 1.6-3.5 1.6-5.6a2.1 2.1 0 0 1 4.2 0c0 1.2-.1 2.4-.4 3.5"/><path d="M12 13c0 3-1 5.6-2.7 7.6"/><path d="M6.6 12.6a5.4 5.4 0 0 1 10.8.2c0 2.6-.5 5-1.5 7.2"/></svg>Unlock</button>
+      </div>
       <div id="ptr"></div>
       <canvas id="trail"></canvas>
       <div id="pad"><div id="padthumb"></div></div>
