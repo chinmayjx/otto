@@ -142,7 +142,7 @@ class DeviceSheet(
             val head = LinearLayout(ctx)
             head.gravity = Gravity.CENTER_VERTICAL
             head.setPadding(dp(2), dp(12), dp(2), if (opens.any { it }) dp(7) else 0)
-            head.addView(text(d.name, 12f, BrowserService.MUTED).apply { typeface = MEDIUM; letterSpacing = 0.02f },
+            head.addView(text(d.title, 12f, BrowserService.MUTED).apply { typeface = MEDIUM; letterSpacing = 0.02f },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (!d.online) head.addView(text(listOfNotNull("offline", d.lastSeen?.let { ago(it) }).joinToString(" · "), 11f, BrowserService.MUTED))
             block.addView(head)
@@ -152,7 +152,7 @@ class DeviceSheet(
                     val t = tile(r)
                     if (opens[i]) {
                         t.isClickable = true
-                        t.contentDescription = "${r.name} on ${d.name}"
+                        t.contentDescription = "${r.name} on ${d.title}"
                         t.setOnClickListener { pick(r.id, d) }
                         cells[t] = i to j
                         paintTile(t, false)

@@ -85,7 +85,11 @@ data class DeviceItem(
     val panelBox: Boolean? = null,
     /** When the hub last heard from it (seconds), for "offline · 3h ago". */
     val lastSeen: Double? = null,
+    /** The name to show for it, when its config gives one ([device] label); else its name, which stays its id. */
+    val label: String? = null,
 ) {
+    val title get() = label ?: name
+
     /** It has chats (the assistant's container has none: it serves otto-bots only). */
     val hasChats get() = serves?.contains("sessions") ?: true
 
@@ -106,6 +110,7 @@ data class DeviceItem(
                 o.getString("name"), o.optString("state") == "online", info.str("host") ?: "", info.str("arch") ?: "",
                 info.str("cwd") ?: "~", info.optJSONArray("agents").strings(), info.optBoolean("hub"), info.optJSONArray("serves")?.strings(),
                 lastSeen = o.str("lastSeen")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() / 1000.0 }.getOrNull() },
+                label = info.str("label"),
             )
         }
     }
@@ -313,6 +318,9 @@ class DevicesModel(private val ctx: Context) {
         }
     }
 
+    /** How to show a machine: its label, else its name. */
+    fun title(name: String) = devices.firstOrNull { it.name == name }?.title ?: name
+
     /** The list was scrolled to its end: the next page of older chats, when there are some. */
     fun loadMore() {
         if (!more || busy) return
@@ -405,7 +413,7 @@ fun ChatsScreen(model: DevicesModel) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 4.dp)) {
                             item { FilterChip("All", model.chats.size, machine == null, true) { machine = null } }
                             items(machines, key = { it.first }) { (m, online) ->
-                                FilterChip(m, counts[m] ?: 0, machine == m, online) { machine = if (machine == m) null else m }
+                                FilterChip(model.title(m), counts[m] ?: 0, machine == m, online) { machine = if (machine == m) null else m }
                             }
                         }
                     }
@@ -495,7 +503,7 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
     val awake = c.url != null && c.running
     Column(Modifier.fillMaxWidth()
         .clickable {
-            if (c.url == null) toast(ctx, "This chat has no link: it runs only on ${c.device}")
+            if (c.url == null) toast(ctx, "This chat has no link: it runs only on ${model.title(c.device)}")
             else model.open(c, go = { ops.openUrl(it) }, onError = { toast(ctx, "Couldn't open it: $it") })
         }
         .alpha(if (c.url == null) 0.7f else 1f)
@@ -512,7 +520,7 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
             val tint = TINTS[c.agent]?.let { if (dark) it.first else it.second } ?: cs.onSurfaceVariant
             Label(AGENTS[c.agent] ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
             folderName(c.cwd)?.let { Label(it, cs.onSurfaceVariant, cs.surfaceContainerHighest, Modifier.weight(1f, fill = false)) }
-            if (showDevice) Label(c.device, cs.onSurfaceVariant, cs.surfaceContainerHighest)
+            if (showDevice) Label(model.title(c.device), cs.onSurfaceVariant, cs.surfaceContainerHighest)
             if (scheduled != null) Label("scheduled", cs.onSurfaceVariant.copy(alpha = 0.75f), null)
         }
     }
