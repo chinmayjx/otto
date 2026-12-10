@@ -1552,6 +1552,12 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         }
     }
 
+    /** In, on Chats (the handle's long press, or the tray's Chats). */
+    fun openChats() {
+        openSection(CHATS)
+        open()
+    }
+
     /** A section, from the menu: the viewer parked (or closed, in its own section) as the menu did. */
     private fun openSection(i: Int) {
         val p = parked

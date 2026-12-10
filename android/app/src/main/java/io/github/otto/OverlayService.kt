@@ -29,8 +29,8 @@ import kotlin.math.roundToInt
 
 /**
  * Keeps the second screen at hand over every app: a handle on the right edge (an overlay window, so it stays
- * above the screen too; a tap fades the screen in and out, a swipe in opens its tray (the lens, the assistant), a long
- * press does what the user chose (the assistant, the lens, or nothing: HandleSettings), and the screen itself
+ * above the screen too; a tap fades the screen in and out, a swipe in opens its tray (Chats, the assistant, the lens, turn off), a long
+ * press does what the user chose (Chats, the assistant, the lens, or nothing: HandleSettings), and the screen itself
  * (Screen), which lives here and is shown in ScreenActivity while it's in. A foreground service, so Android keeps all of it, the browser's tabs
  * included, while other apps are in front.
  *
@@ -170,9 +170,9 @@ class OverlayService : Service(), Screen.Host {
     /**
      * The one handle, on the right edge, over the screen too: a tap fades the screen in, the next fades it out. A
      * drag up or down moves it along the edge. A swipe in (leftwards) opens the tray (Tray) beside it, and the same
-     * finger goes on onto the lens (Lens) or the assistant (VoiceService) and lifts there to pick one. A long press
-     * does what the user set (HandleSettings): calls the assistant (or, during a call, hangs up), opens the lens, or
-     * nothing (it's a tap). With the lens or the tray open, a tap closes it.
+     * finger goes on onto Chats, the assistant (VoiceService), the lens (Lens) or Turn off and lifts there to pick one.
+     * A long press does what the user set (HandleSettings): opens Chats, calls the assistant (or, during a call, hangs
+     * up), opens the lens, or nothing (it's a tap). With the lens or the tray open, a tap closes it.
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun addRightHandle() {
@@ -275,6 +275,7 @@ class OverlayService : Service(), Screen.Host {
     /** A long press on the handle, as the user set it (HandleSettings). */
     private fun longPressed() {
         when (HandleSettings.longPress(this)) {
+            HandleSettings.CHATS -> chats()
             HandleSettings.LENS -> lens()
             HandleSettings.ASSISTANT -> {
                 val screen = screen
@@ -292,9 +293,11 @@ class OverlayService : Service(), Screen.Host {
         val screen = screen
         if (screen == null || screen.isClosed) ScreenActivity.current?.leave() // brought up for this touch, not shown
         morphPill(true)
+        // Nearest the handle first: what's used most.
         Tray(this, listOf(
-            Tray.Item(R.drawable.ccm_lens, "Lens") { lens() },
+            Tray.Item(R.drawable.ccm_tab_chats, "Chats") { chats() },
             Tray.Item(R.drawable.ccm_wave, "Assistant") { VoiceService.start(this) },
+            Tray.Item(R.drawable.ccm_lens, "Lens") { lens() },
             Tray.Item(R.drawable.ccm_power, "Turn off") { turnOff() },
         ), HANDLE) { morphPill(false) }.show(rightLp.y + (dp(HANDLE_H) - dp(Tray.SLAB_H)) / 2)
     }
@@ -351,6 +354,13 @@ class OverlayService : Service(), Screen.Host {
         val screen = screen
         if (screen == null || screen.isClosed) ScreenActivity.current?.leave() // brought up for this touch, not shown
         Lens.open(this, { shown -> right?.visibility = if (shown) View.VISIBLE else View.INVISIBLE }) {}
+    }
+
+    /** The second screen, in on Chats. */
+    private fun chats() {
+        val screen = screen ?: return
+        bringScreen()
+        screen.openChats()
     }
 
     private fun toggle() {
