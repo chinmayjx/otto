@@ -170,7 +170,7 @@ function forAgents(out: Out) {
 
 export async function setup(config: Config, a: Args, out: Out) {
   const hub = a.hub;
-  if (!hub) throw new OttoError('otto setup --hub <hub> [--code <invite code>] [--name N] [--port 9401] [--pipe-port 9402] [--local-port 9334] [--no-service]');
+  if (!hub) throw new OttoError('otto setup --hub <hub> [--code <invite code>] [--name N] [--port 9401] [--pipe-port 9402] [--local-port 9334] [--no-service] [--no-agents]');
   const name = String(a.name ?? tailnetName() ?? os.hostname()).toLowerCase();
   if (!/^[\w.-]{1,64}$/.test(name)) throw new OttoError(`"${name}" can't be a device's name: letters, digits, . _ - only`);
   const port = Number(a.port ?? 9401), pipePort = Number(a['pipe-port'] ?? port + 1);
@@ -201,7 +201,8 @@ export async function setup(config: Config, a: Args, out: Out) {
   fs.writeFileSync(file, withSection(text, section));
   out(`joined ${hub} as "${name}"; [device] written to ${file}, the key in ${keyFile}`);
 
-  forAgents(out);
+  // A machine with no agents of its own (the hub's host, serving artifacts and panel) leaves them alone.
+  if (!a['no-agents']) forAgents(out);
   const main = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../box/device/dist/main.js');
   if (a['no-service']) return out(`start the link with: node ${main}`);
   const unit = [

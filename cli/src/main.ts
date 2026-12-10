@@ -100,7 +100,8 @@ Devices (the user's machines on the Otto hub, each linked to it by otto-device):
                                            code, or once you approve it on the phone), write [device] into the
                                            config, and run otto-device as a service (again: joins again, with a new
                                            key). Options: --name N --port 9401 --pipe-port 9402 --local-port 9334
-                                           --no-service
+                                           --no-service --no-agents (leave this machine's agents as they are: a
+                                           machine that only serves the hub, or a second device on one machine)
 
 Sessions (the user's Claude Code sessions, read from what Claude Code keeps on disk; --device: on that machine):
   otto sessions list [--device D|all] [--all] [--limit N] [--json]
@@ -139,7 +140,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-wake', 'no-service', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };
