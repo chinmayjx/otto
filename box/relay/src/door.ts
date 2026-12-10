@@ -12,9 +12,14 @@ import http from 'node:http';
 import type net from 'node:net';
 import { WebSocketServer, createWebSocketStream, type WebSocket } from 'ws';
 
+/** A WebSocket silent this long (no pong, no message) is cut. */
+const PONG_MS = Number(process.env.OTTO_DOOR_PONG_MS) || 75_000;
+
 /** A WebSocket as the stream the tunnel's code takes for a socket. Pings every 30 s keep idle pipes open through
- * Cloudflare (it drops a connection quiet for 100 s). */
-export function wsSocket(ws: WebSocket, address: string): net.Socket {
+ * Cloudflare (it drops a connection quiet for 100 s). The stream closes when the WebSocket does (ws's stream only
+ * ends its reading side then, and the tunnel forgets a peer on 'close': a phone gone that way stayed "linked", and
+ * sends to it failed with "WebSocket is not open"), and a WebSocket that answers no ping for 75 s is cut. */
+export function wsSocket(ws: WebSocket, address: string, pongMs = PONG_MS): net.Socket {
   const d = createWebSocketStream(ws) as any;
   d.remoteAddress = address;
   d.setNoDelay = () => d;
@@ -22,9 +27,19 @@ export function wsSocket(ws: WebSocket, address: string): net.Socket {
   d.setTimeout = () => d;
   d.ref = () => d;
   d.unref = () => d;
-  const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); }, 30_000);
+  let heard = Date.now();
+  ws.on('pong', () => { heard = Date.now(); });
+  ws.on('message', () => { heard = Date.now(); });
+  const ping = setInterval(() => {
+    if (ws.readyState !== ws.OPEN) return;
+    if (Date.now() - heard > pongMs) return void ws.terminate();
+    ws.ping();
+  }, Math.min(30_000, pongMs / 2));
   ping.unref();
-  ws.on('close', () => clearInterval(ping));
+  ws.on('close', () => {
+    clearInterval(ping);
+    if (!d.destroyed) d.destroy();
+  });
   d.on('error', () => {});
   return d as net.Socket;
 }
