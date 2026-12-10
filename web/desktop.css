@@ -68,3 +68,16 @@
   #app.desktop #mode { width:40px; padding:0; justify-content:center; }
   #app.desktop #modelabel { display:none; }
 }
+
+/* A Mac's lock screen: a chip at the top, clear of the Mac's own password field, and the button that asks for the
+   owner's fingerprint (desktop.js checkLock). */
+#lock { position:absolute; top:12px; left:50%; transform:translateX(-50%); z-index:5; display:flex; align-items:center; gap:10px;
+  max-width:calc(100% - 24px); height:44px; padding:0 6px 0 12px; box-sizing:border-box; border-radius:12px; background:#1c1c20f2;
+  color:var(--fg); font-size:14px; white-space:nowrap; box-shadow:0 6px 24px #0009; animation:lockin .2s ease-out; }
+#lock[hidden] { display:none; }
+#lock .padlock { flex:none; color:#9a9ba3; }
+#lock span { overflow:hidden; text-overflow:ellipsis; }
+#lock button { flex:none; display:flex; align-items:center; gap:6px; height:32px; padding:0 12px 0 10px; border:0; border-radius:8px;
+  background:var(--accent); color:var(--on-accent); font:inherit; font-weight:600; }
+#lock button:disabled { opacity:.45; }
+@keyframes lockin { from { opacity:0; transform:translate(-50%, -6px); } }

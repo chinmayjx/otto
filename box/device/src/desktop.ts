@@ -14,6 +14,12 @@
 // a password, VNC authentication ("VNC viewers may control screen with password"), which macOS answers with a login
 // screen of its own for every viewer. Either way the device logs in itself and offers the app no security at all: the
 // password never leaves this machine.
+//
+// With a display (a Mac), the session with the server outlives the app's connection: kept warm for WARM_MS after the
+// app leaves, so coming back to the desktop skips the login and Screen Sharing's slow start (its first frames are black
+// for a few seconds). While no one watches, nothing is asked of the server, so it sends nothing. One viewer per
+// session: one that comes while the warm session has a viewer gets a session of its own, ended when it leaves (as
+// every viewer had before warm sessions). The warm session is also what unlock.ts types the password into.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -23,18 +29,27 @@ import type { WebSocket } from 'ws';
 import { expand } from './config.js';
 import { Cropper, displaySize } from './vnc-crop.js';
 
+/** How long the Mac's session is kept after the app leaves the desktop. */
+const WARM_MS = Number(process.env.OTTO_DESKTOP_WARM_MS) || 10 * 60_000;
+
+export interface DesktopConfig {
+  vnc: string;
+  passwordFile: string | null;
+  user: string | null;
+  display: { w: number; h: number } | null;
+}
+
 export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string | null, user: string | null,
                               display: { w: number; h: number } | null, log = console.log) {
-  const at = vnc.lastIndexOf(':');
-  const [host, port] = at >= 0 ? [vnc.slice(0, at) || '127.0.0.1', Number(vnc.slice(at + 1))] : ['127.0.0.1', Number(vnc)];
-  const up = net.connect(port, host);
-  up.setNoDelay(true);
+  const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); }, 30_000);
+  ws.on('close', () => clearInterval(ping));
+  if (display) return void attachWarm(ws, { vnc, passwordFile, user, display }, log);
+
+  const up = connect(vnc);
   const fail = (why: string) => { log(`desktop: ${vnc}: ${why}`); ws.close(1011, why.slice(0, 120)); up.destroy(); };
   up.on('error', e => fail(e.message));
   up.on('close', () => ws.close());
   ws.on('close', () => up.destroy());
-  const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); }, 30_000);
-  ws.on('close', () => clearInterval(ping));
 
   const bridge = (fromUp: Buffer[] = [], fromWs: Buffer[] = []) => {
     for (const b of fromUp) send(ws, up, b);
@@ -43,15 +58,13 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
     ws.on('message', (d: Buffer) => up.write(d));
   };
 
-  if (!passwordFile && !display) return bridge();
-  let password: string | null = null;
-  if (passwordFile) {
-    try { password = fs.readFileSync(expand(passwordFile), 'utf8').replace(/\r?\n$/, ''); } catch (e: any) { return fail(`no VNC password: ${e.message}`); }
-  }
+  if (!passwordFile) return bridge();
+  let password: string;
+  try { password = readPassword(passwordFile); } catch (e: any) { return fail(`no VNC password: ${e.message}`); }
   let closed = false;
   ws.on('close', () => { closed = true; });
   up.on('close', () => { closed = true; });
-  // Both handshakes, then the bytes as they come (or, cropping, every message read here).
+  // Both handshakes, then the bytes as they come.
   const fromUp = new Reader(), fromWs = new Reader();
   const onUp = (d: Buffer) => fromUp.push(d), onWs = (d: Buffer) => fromWs.push(d);
   up.on('data', onUp);
@@ -61,18 +74,10 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
   (async () => {
     await loginUpstream(up, fromUp, password, user);
     await greetApp(ws, fromWs);
-    // ClientInit and ServerInit pass through here, for the desktop's size.
+    // ClientInit and ServerInit pass through here.
     up.write(await fromWs.take(1));
     const head = await fromUp.take(24);
     const name = await fromUp.take(head.readUInt32BE(20));
-    if (display) {
-      const crop = new Cropper(displaySize() ?? display, up, ws, log);
-      ws.send(crop.serverInit(head, name), { binary: true });
-      // As below: Screen Sharing's first frame is black.
-      for (const ms of [1200, 3500]) setTimeout(() => { if (!up.destroyed) up.write(crop.request(false)); }, ms).unref();
-      await Promise.all([crop.fromApp(fromWs), crop.fromServer(fromUp)]);
-      return;
-    }
     ws.send(Buffer.concat([head, name]), { binary: true });
     up.off('data', onUp);
     ws.off('message', onWs);
@@ -86,6 +91,148 @@ export function attachDesktop(ws: WebSocket, vnc: string, passwordFile: string |
     full.writeUInt16BE(h, 8);
     for (const ms of [1200, 3500]) setTimeout(() => { if (!up.destroyed) up.write(full); }, ms).unref();
   })().catch((e: Error) => { if (!closed) fail(e.message); });
+}
+
+function connect(vnc: string): net.Socket {
+  const at = vnc.lastIndexOf(':');
+  const [host, port] = at >= 0 ? [vnc.slice(0, at) || '127.0.0.1', Number(vnc.slice(at + 1))] : ['127.0.0.1', Number(vnc)];
+  const up = net.connect(port, host);
+  up.setNoDelay(true);
+  up.setKeepAlive(true, 30_000);
+  return up;
+}
+
+function readPassword(file: string): string {
+  return fs.readFileSync(expand(file), 'utf8').replace(/\r?\n$/, '');
+}
+
+/** The Mac's session: logged in, its display cut out (Cropper), and the viewer it's showing, if any. */
+export class Session {
+  viewer: WebSocket | null = null;
+  private idle: NodeJS.Timeout | null = null;
+  private fresh = true; // no one has watched yet: Screen Sharing's first frames are black
+  dead = false;
+
+  private constructor(readonly key: string, readonly up: net.Socket, readonly crop: Cropper, private name: Buffer,
+                      private log: (s: string) => void) {}
+
+  /** Logs in to the server and starts reading it. Throws when it can't. */
+  static async open(c: DesktopConfig, key: string, log: (s: string) => void): Promise<Session> {
+    const password = c.passwordFile ? readPassword(c.passwordFile) : null;
+    const up = connect(c.vnc);
+    const fromUp = new Reader();
+    up.on('data', d => fromUp.push(d));
+    up.on('close', () => fromUp.end());
+    up.on('error', () => {});
+    try {
+      await loginUpstream(up, fromUp, password, c.user);
+      up.write(Buffer.from([1])); // ClientInit: shared, so the Mac's own Screen Sharing viewers stay on
+      const head = await fromUp.take(24);
+      const name = await fromUp.take(head.readUInt32BE(20));
+      const crop = new Cropper(displaySize() ?? c.display!, up, null, log);
+      crop.init(head);
+      const s = new Session(key, up, crop, name, log);
+      up.on('close', () => s.end('the VNC server closed the session'));
+      crop.fromServer(fromUp).catch((e: Error) => s.end(e.message));
+      return s;
+    } catch (e) {
+      up.destroy();
+      throw e;
+    }
+  }
+
+  /** A viewer from the app: its handshake, then its messages, until it goes. */
+  async attach(ws: WebSocket) {
+    const fromWs = new Reader();
+    ws.on('message', (d: Buffer) => fromWs.push(d));
+    ws.on('close', () => fromWs.end());
+    await greetApp(ws, fromWs);
+    await fromWs.take(1); // the app's ClientInit: the session is shared already
+    if (this.dead || ws.readyState !== ws.OPEN) return;
+    if (this.viewer && this.viewer !== ws) this.viewer.close(1000, 'the desktop was opened somewhere else');
+    if (this.idle) { clearTimeout(this.idle); this.idle = null; }
+    this.viewer = ws;
+    ws.send(this.crop.serverInit(this.name), { binary: true });
+    this.crop.attach(ws);
+    if (this.fresh) {
+      this.fresh = false;
+      // Screen Sharing's first full frame is black (its capture is still starting), and after it only what changes is
+      // sent: on a still screen the viewer stays black. Whole frames asked for again, a moment later, fix that.
+      for (const ms of [1200, 3500]) setTimeout(() => { if (!this.dead && this.viewer === ws) this.up.write(this.crop.request(false)); }, ms).unref();
+    }
+    ws.on('close', () => this.leave(ws));
+    await this.crop.fromApp(fromWs).catch(() => {});
+  }
+
+  private leave(ws: WebSocket) {
+    if (this.viewer !== ws) return;
+    this.viewer = null;
+    this.crop.attach(null);
+    this.keepWarm();
+  }
+
+  /** Kept for WARM_MS from now unless someone watches meanwhile (also after the unlock typed into it). */
+  keepWarm() {
+    if (this.viewer || this.dead) return;
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.end('nobody watched for a while'), WARM_MS);
+    this.idle.unref();
+  }
+
+  end(why: string) {
+    if (this.dead) return;
+    this.dead = true;
+    if (this.idle) clearTimeout(this.idle);
+    if (current === this) current = null;
+    this.log(`desktop: session ended: ${why}`);
+    this.viewer?.close(1011, why.slice(0, 120));
+    this.up.destroy();
+  }
+}
+
+let current: Session | null = null;
+let opening: Promise<Session> | null = null;
+
+/** The Mac's session, the warm one if there is one, otherwise a new one. */
+export async function session(c: DesktopConfig, log: (s: string) => void): Promise<Session> {
+  const key = JSON.stringify([c.vnc, c.user, c.passwordFile]);
+  if (current && !current.dead && current.key === key) return current;
+  if (!opening) {
+    opening = Session.open(c, key, log).then(s => {
+      current?.end('replaced');
+      log('desktop: logged in to the Mac');
+      return (current = s);
+    }).finally(() => { opening = null; });
+  }
+  return opening;
+}
+
+/** Ends the warm session, if any (the device stopping; tests). */
+export function endSession(why = 'closed') {
+  current?.end(why);
+}
+
+function attachWarm(ws: WebSocket, c: DesktopConfig, log: (s: string) => void) {
+  if (current && !current.dead && current.viewer) {
+    // Someone watches already (another page, another phone): a session of this viewer's own.
+    Session.open(c, 'own', log).then(s => {
+      ws.on('close', () => s.end('its viewer left'));
+      if (ws.readyState !== ws.OPEN) return s.end('its viewer left');
+      return s.attach(ws);
+    }).catch((e: Error) => {
+      log(`desktop: ${c.vnc}: ${e.message}`);
+      if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) ws.close(1011, e.message.slice(0, 120));
+    });
+    return;
+  }
+  const warm = !!current && !current.dead;
+  session(c, log).then(s => {
+    if (warm) log('desktop: the warm session');
+    return s.attach(ws);
+  }).catch((e: Error) => {
+    log(`desktop: ${c.vnc}: ${e.message}`);
+    if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) ws.close(1011, e.message.slice(0, 120));
+  });
 }
 
 /** RFB 3.8 with the server, as a client: Apple's authentication as a user, VNC authentication, or none. */

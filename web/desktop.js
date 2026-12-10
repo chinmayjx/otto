@@ -2,7 +2,7 @@
 //
 // The desktop is fitted to the screen's height and cropped in width. Below it, a minimap of the whole desktop
 // marks the slice in view, like a crop box: drag inside the square to pan (or tap elsewhere on the minimap to bring it
-// there), and drag its corners or edges to resize it: smaller zooms in further, larger zooms back out. A double tap
+// there), and drag its corner dots to resize it: smaller zooms in further, larger zooms back out. A double tap
 // on the minimap puts it back to the default: the desktop's full height. While the phone's keyboard is up the zoom stays and the
 // view scrolls instead: to the spot last tapped, or with the scroll pad in the corner.
 // The mode button sets the desktop's own resolution (TigerVNC resizes live): Mobile (the default) is portrait,
@@ -29,11 +29,16 @@
 // (box/device/src/desktop.ts), through the hub.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, deviceRtc, deviceSocket, esc, hubRoundTrip, rtcPath, whyNot } from './ui.js';
+import { app, deviceLock, deviceRtc, deviceSocket, deviceUnlock, esc, hubRoundTrip, rtcPath, whyNot } from './ui.js';
 
 const NOVNC = './vendor/novnc';
 
 export async function desktop({ device = '', box = '' } = {}) {
+  // What this page sets going, undone when it's left for another (ide.js route): a desktop left running would keep
+  // its connection and reconnect on its own, and the machine takes one viewer at a time.
+  let gone = false;
+  const stop = new AbortController(), on = { signal: stop.signal }, timers = [];
+  const every = (fn, ms) => { timers.push(setInterval(fn, ms)); };
   const root = app;
   root.className = 'desktop';
   root.innerHTML = `
@@ -42,6 +47,11 @@ export async function desktop({ device = '', box = '' } = {}) {
       <div id="touch"></div>
       <div id="status">Connecting…</div>
       <div id="down"></div>
+      <div id="lock" hidden>
+        <svg class="padlock" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+        <span id="locktext"></span>
+        <button id="unlock"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M7.2 5.6A8 8 0 0 1 19.5 10"/><path d="M4.6 9.3A8 8 0 0 0 4.3 14"/><path d="M8.3 18.6c1-1.6 1.6-3.5 1.6-5.6a2.1 2.1 0 0 1 4.2 0c0 1.2-.1 2.4-.4 3.5"/><path d="M12 13c0 3-1 5.6-2.7 7.6"/><path d="M6.6 12.6a5.4 5.4 0 0 1 10.8.2c0 2.6-.5 5-1.5 7.2"/></svg>Unlock</button>
+      </div>
       <div id="ptr"></div>
       <canvas id="trail"></canvas>
       <div id="pad"><div id="padthumb"></div></div>
@@ -94,13 +104,14 @@ export async function desktop({ device = '', box = '' } = {}) {
   // direct). Frames drawn are counted for the info sheet.
   let path = null, attempt = 0, frames = 0;
   async function connect() {
+    if (gone) return;
     if (rfb && rfb._rfbConnectionState !== 'disconnected') { rfb.dropped = true; rfb.disconnect(); }
     $('target').replaceChildren(); // one canvas only: a leftover one would show unscaled over the live one
     $('status').textContent = 'Connecting…';
     $('status').hidden = false;
     const mine = ++attempt;
     const direct = await deviceRtc(device, 'desktop');
-    if (mine !== attempt) { direct.pc?.close(); return; } // another attempt started meanwhile
+    if (mine !== attempt || gone) { direct.pc?.close(); return; } // another attempt started meanwhile, or the page left
     path = direct.channel ? { via: 'direct', pc: direct.pc } : { via: 'hub', why: direct.why };
     showPath();
     const r = rfb = new RFB($('target'), direct.channel ?? deviceSocket(device, 'desktop'), { shared: true });
@@ -111,11 +122,11 @@ export async function desktop({ device = '', box = '' } = {}) {
     r.clipViewport = false;
     r.resizeSession = false;
     r.focusOnClick = false;
-    r.addEventListener('connect', () => { $('status').hidden = true; sizeTries = 0; setTimeout(requestSize, 300); });
+    r.addEventListener('connect', () => { $('status').hidden = true; sizeTries = 0; setTimeout(requestSize, 300); checkLock(); });
     let opened = false;
     r.addEventListener('connect', () => { opened = true; });
     r.addEventListener('disconnect', async () => {
-      if (r.dropped || r !== rfb) return;
+      if (r.dropped || r !== rfb || gone) return;
       $('status').hidden = false;
       $('status').textContent = 'Reconnecting…';
       const why = opened ? null : await whyNot(device);
@@ -132,6 +143,37 @@ export async function desktop({ device = '', box = '' } = {}) {
       connect();
     }, () => {});
   }
+  // A Mac's lock screen: unlocked with the owner's fingerprint (the app asks for it; the Mac types its own password:
+  // box/device/src/unlock.ts). Looked at on each connection, on coming back to the page and every 5 s while it's shown.
+  // The fingerprint is asked for on its own once per lock, the first time it's seen locked; after that (a cancel, a
+  // failure) only the Unlock button asks. The prompt hides this page while it's up, and the page reconnects after:
+  // neither counts as a new lock, or it would ask again and again. A check with no answer changes nothing.
+  let asked = false, unlocking = false, failed = false;
+  async function checkLock() {
+    if (document.hidden || unlocking || gone) return;
+    const l = await deviceLock(device);
+    if (unlocking || !l || gone) return;
+    if (!l.locked) { $('lock').hidden = true; asked = false; failed = false; return; }
+    if (!failed) $('locktext').textContent = `${device} is locked`;
+    $('lock').hidden = false;
+    if (!asked) { asked = true; unlock(); }
+  }
+  async function unlock() {
+    unlocking = true;
+    $('unlock').disabled = true;
+    $('locktext').textContent = 'Unlocking…';
+    const r = await deviceUnlock(device);
+    unlocking = false;
+    if (gone) return;
+    $('unlock').disabled = false;
+    if (r.status === 200) { $('lock').hidden = true; failed = false; return; }
+    failed = r.status !== 499;
+    $('locktext').textContent = !failed ? `${device} is locked` : String(r.text).trim() || `Couldn't unlock (${r.status || 'no answer'})`;
+  }
+  $('unlock').addEventListener('click', unlock);
+  every(checkLock, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLock(); }, on);
+
   connect();
 
   // The info button (plain: direct; amber: through the hub) and its sheet, refreshed each second while it's open.
@@ -211,19 +253,20 @@ export async function desktop({ device = '', box = '' } = {}) {
     if (h < fullH - 150) kbUp = true;
     else if (kbUp && h > fullH - 60) { ime.blur(); stopTyping(); }
   };
-  addEventListener('resize', watchKeyboard);
-  visualViewport?.addEventListener('resize', watchKeyboard);
-  new ResizeObserver(() => {
+  addEventListener('resize', watchKeyboard, on);
+  visualViewport?.addEventListener('resize', watchKeyboard, on);
+  const resized = new ResizeObserver(() => {
     layout();
     const now = view.clientWidth > 0 && view.clientHeight > 0;
     if (now && !shown) setTimeout(requestSize, 300); // back from another tab: the desktop may have been resized meanwhile
     // The view resized (not by the keyboard): ask for a desktop that fits it, once it has settled.
     else if (now && !typing()) { clearTimeout(resizeSoon); resizeSoon = setTimeout(requestSize, 400); }
     shown = now;
-  }).observe(view);
-  setInterval(() => { const c = $('target').querySelector('canvas'); if (c && (c !== canvas || c.width !== fbW || c.height !== fbH || !c.style.transform)) layout(); }, 300);
+  });
+  resized.observe(view);
+  every(() => { const c = $('target').querySelector('canvas'); if (c && (c !== canvas || c.width !== fbW || c.height !== fbH || !c.style.transform)) layout(); }, 300);
   // Back from another app: lay out again and ask for the size that fits now (the page may have been frozen).
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => { layout(); requestSize(); }, 300); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => { layout(); requestSize(); }, 300); }, on);
 
   // The scroll pad (keyboard up): drag the thumb, or touch anywhere on the pad to bring the thumb there.
   const pad = $('pad'), padThumb = $('padthumb'), PAD_H = 104;
@@ -270,16 +313,17 @@ export async function desktop({ device = '', box = '' } = {}) {
     win.style.width = `${Math.min(fbW, view.clientWidth / scale) * k}px`;
     win.style.height = `${Math.min(fbH, view.clientHeight / scale) * k}px`;
   }
-  setInterval(() => {
+  every(() => {
     if (!canvas || !fbW || !root.classList.contains('mini') || typing() || document.hidden) return;
     const w = minicv.clientWidth * devicePixelRatio, h = Math.round(w * fbH / fbW);
     if (minicv.width !== w || minicv.height !== h) { minicv.width = w; minicv.height = h; minicv.style.aspectRatio = `${fbW} / ${fbH}`; }
     minicv.getContext('2d').drawImage(canvas, 0, 0, w, h);
     miniWindow();
   }, 400);
-  // The minimap's square as a crop box. Grabbed by a corner or an edge: resized, the opposite corner or edge staying
-  // put (an edge: centred on the other axis), its shape always the view's; smaller zooms in, up to MAX_ZOOM, larger
-  // back out to fitting the height. Grabbed inside: moved. Anywhere else on the minimap: brought there, then moved.
+  // The minimap's square as a crop box. Grabbed by a corner dot: resized, the opposite corner staying put, its shape
+  // always the view's; smaller zooms in, up to MAX_ZOOM, larger back out to fitting the height. Grabbed anywhere else on
+  // it, its edges included (and a finger's width around it): moved, from where it was grabbed. Anywhere else on the
+  // minimap: brought there, then moved. (Edges used to resize too, and taps meant to move it kept landing on them.)
   const mini = $('mini');
   const onMini = (x, y) => { const r = minicv.getBoundingClientRect(), k = r.width / fbW; return [(x - r.left) / k, (y - r.top) / k]; }; // desktop px
   const square = () => ({ l: ox / scale, t: oy / scale, w: Math.min(fbW, view.clientWidth / scale), h: Math.min(fbH, view.clientHeight / scale) }); // desktop px
@@ -289,20 +333,18 @@ export async function desktop({ device = '', box = '' } = {}) {
     if (grab || !fbW) return; // one finger
     mini.setPointerCapture(e.pointerId);
     const w = win.getBoundingClientRect(), x = e.clientX, y = e.clientY;
-    const inside = x >= w.left && x <= w.right && y >= w.top && y <= w.bottom;
-    // How near a side counts: a finger's width outside the square; inside it, less when the square is small, so its
-    // middle can still be grabbed to move it.
-    const near = (d, size) => d < 22 && (!inside || d < Math.max(8, size * 0.28));
-    const nl = near(Math.abs(x - w.left), w.width), nr = !nl && near(Math.abs(x - w.right), w.width);
-    const nt = near(Math.abs(y - w.top), w.height), nb = !nt && near(Math.abs(y - w.bottom), w.height);
-    const spanX = x > w.left - 22 && x < w.right + 22, spanY = y > w.top - 22 && y < w.bottom + 22;
+    // On it: within a finger's width of it. A corner: within reach of its dot, less when the square is small, so
+    // there's still somewhere to grab it to move it.
+    const on = x > w.left - 22 && x < w.right + 22 && y > w.top - 22 && y < w.bottom + 22;
+    const reach = Math.min(26, Math.max(12, Math.min(w.width, w.height) * 0.3));
+    const sx = x - w.left < w.right - x ? -1 : 1, sy = y - w.top < w.bottom - y ? -1 : 1;
+    const corner = Math.hypot(x - (sx < 0 ? w.left : w.right), y - (sy < 0 ? w.top : w.bottom)) < reach;
     const b0 = square();
-    const sx = nl && spanY ? -1 : nr && spanY ? 1 : 0, sy = nt && spanX ? -1 : nb && spanX ? 1 : 0;
-    if (sx || sy) {
+    if (corner) {
       // The side (or corner) that stays: in desktop px.
       grab = { id: e.pointerId, at: [x, y, e.timeStamp], resize: true, sx, sy, ax: sx < 0 ? b0.l + b0.w : b0.l, ay: sy < 0 ? b0.t + b0.h : b0.t, cx: b0.l + b0.w / 2, cy: b0.t + b0.h / 2, base: scale / zoom };
     } else {
-      if (!inside) { const [cx, cy] = onMini(x, y); place(cx - b0.w / 2, cy - b0.h / 2); } // bring it under the finger
+      if (!on) { const [cx, cy] = onMini(x, y); place(cx - b0.w / 2, cy - b0.h / 2); } // bring it under the finger
       const b1 = square(), [fx, fy] = onMini(x, y);
       grab = { id: e.pointerId, at: [x, y, e.timeStamp], resize: false, dx: fx - b1.l, dy: fy - b1.t };
     }
@@ -560,6 +602,15 @@ export async function desktop({ device = '', box = '' } = {}) {
     b.addEventListener('pointerdown', e => e.preventDefault());
     b.addEventListener('click', () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'));
   }
+
+  return () => {
+    gone = true;
+    stop.abort();
+    timers.forEach(clearInterval);
+    clearInterval(sheetTimer);
+    resized.disconnect();
+    if (rfb) { rfb.dropped = true; try { rfb.disconnect(); } catch {} }
+  };
 }
 
 /**

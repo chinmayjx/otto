@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The fingerprint that unlocks a Mac's lock screen from the desktop (Unlock.kt). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Termux's "Run commands in Termux environment" (device/Termux.kt): the user grants it in Otto's permissions. -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -124,6 +126,14 @@
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="The browser the owner's agents on their own machine drive, kept connected while the screen is closed" />
         </service>
+
+        <!-- The fingerprint prompt for unlocking a Mac from the desktop (see Unlock.kt). -->
+        <activity
+            android:name=".UnlockActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:taskAffinity="io.github.otto.screen" />
 
         <!-- A page's file input asks another app for files through this (see Pickers), in the browser's process. -->
         <activity

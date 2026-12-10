@@ -117,7 +117,7 @@ object AppWeb {
                     Log.w(TAG, "bad message: $e")
                 }
             }
-            val sockets = PageSockets()
+            val sockets = PageSockets(ctx.applicationContext)
             pageSockets[web] = sockets
             WebViewCompat.addWebMessageListener(web, "ottoPipe", setOf(ORIGIN)) { _, message, _, isMainFrame, reply ->
                 if (isMainFrame) sockets.handle(message, reply)

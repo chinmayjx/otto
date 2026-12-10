@@ -123,6 +123,19 @@ vnc = "127.0.0.1:5901"
   click, so the device sends 40 for each of the app's, and a pointer within 6 px of an edge goes to the edge (the Dock,
   a full-screen app's menu bar).
 
+  The session with Screen Sharing is kept warm for 10 minutes after the app leaves the desktop
+  (`OTTO_DESKTOP_WARM_MS`), so coming back skips the login and Screen Sharing's black first frames; with no one
+  watching, nothing is asked of the Mac, so it sends nothing. One viewer to a session: a second one at the same time
+  gets a session of its own.
+
+  The Mac's lock screen unlocks with the phone's fingerprint (`box/device/src/unlock.ts`). The desktop page asks
+  `GET /devices/<name>/desktop/lock` (the phone's only: the relay tells the device `x-otto-from: phone`); when the Mac
+  is locked the answer carries a one-time nonce, which the app (`Unlock.kt`) signs with a Keystore key that signs only
+  right after the owner's fingerprint or PIN, and sends to `POST .../desktop/unlock`. The device keeps the first such
+  key it's shown (`~/.config/otto/unlock-key`, beside the config: `dev-unlock-key` for `dev.toml`) and takes only that
+  one, then types the password it already has at the lock screen, through the warm session. The password never leaves
+  the Mac. A new phone or a reinstalled app makes a new key: delete the file on the Mac, then unlock once.
+
   ```toml
   [device.desktop]
   vnc = "127.0.0.1:5900"
