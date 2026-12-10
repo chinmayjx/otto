@@ -7,7 +7,7 @@ otto browser open|snapshot|click|type|screenshot|tabs|eval
 otto phone screenshot|ui|tap|type|key|launch|install|logcat
 otto desktop screenshot
 otto show <url>
-otto artifact publish|list|share
+otto artifact publish|get|list|share
 otto notify <text>
 otto clip <id> | list | rm
 otto status

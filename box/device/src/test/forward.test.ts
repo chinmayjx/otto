@@ -22,6 +22,16 @@ test('machineMay: method and path, * one segment', () => {
   assert.ok(!machineMay(f(['GET /a.b']), 'GET', '/aXb'));
 });
 
+test('machineMay: otto artifact get reads one version and its original file, nothing else', () => {
+  const get = f([...rules, 'GET /api/artifacts/*/versions/*', 'GET /a/*/*/download']);
+  assert.ok(machineMay(get, 'GET', '/api/artifacts/abc/versions/latest'));
+  assert.ok(machineMay(get, 'GET', '/a/abc/v3/download'));
+  assert.ok(!machineMay(get, 'GET', '/api/artifacts/abc'));
+  assert.ok(!machineMay(get, 'GET', '/a/abc/v3'));
+  assert.ok(!machineMay(get, 'GET', '/a/abc/v3/download/x'));
+  assert.ok(!machineMay(get, 'DELETE', '/a/abc/v3/download'));
+});
+
 async function call(machines: string[], from: string | null, method: string, p: string) {
   const svc = http.createServer((req, res) => { res.writeHead(200); res.end(`${req.method} ${req.url} ${req.headers['x-otto-from'] ?? '-'}`); });
   await new Promise<void>(r => svc.listen(0, '127.0.0.1', r));
