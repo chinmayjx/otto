@@ -486,39 +486,37 @@ private fun Label(text: String, color: Color, fill: Color?, modifier: Modifier =
             .padding(horizontal = 7.dp, vertical = 3.dp))
 }
 
-/** Where a chat stands: Working, Live, Waking (being brought back), Local only (no link), else when it was last active. */
+/** Where a chat stands, as a label like the ones under its name: Working, Live, Waking (being brought back),
+ * Local only (no link), else when it was last active. */
 @Composable
 private fun StatusPill(c: ChatItem, opening: Boolean) {
     val cs = MaterialTheme.colorScheme
     val green = if (cs.surface.luminance() < 0.5f) Color(0xFF3FB27F) else Color(0xFF1F8A58)
-    val shape = RoundedCornerShape(50)
-    val base = Modifier.height(24.dp).clip(shape)
+    val shape = RoundedCornerShape(6.dp)
+    @Composable
+    fun Tag(text: String, color: Color, fill: Color?, lead: @Composable (() -> Unit)? = null) {
+        Row(Modifier.clip(shape).then(if (fill != null) Modifier.background(fill) else Modifier.border(1.dp, cs.outlineVariant, shape))
+            .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (lead != null) { lead(); Spacer(Modifier.width(5.dp)) }
+            Text(text, fontSize = 11.5.sp, lineHeight = 13.sp, color = color, fontWeight = if (fill != null) FontWeight.SemiBold else FontWeight.Normal)
+        }
+    }
     when {
-        opening -> Row(base.background(cs.primary.copy(alpha = 0.16f)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 2.dp, color = cs.primary)
-            Spacer(Modifier.width(6.dp))
-            Text("Waking", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = cs.primary)
+        opening -> Tag("Waking", cs.primary, cs.primary.copy(alpha = 0.16f)) {
+            CircularProgressIndicator(Modifier.size(9.dp), strokeWidth = 1.5.dp, color = cs.primary)
         }
-        c.url == null -> Box(base.border(1.dp, cs.outlineVariant, shape).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-            Text("Local only", fontSize = 12.sp, color = cs.onSurfaceVariant.copy(alpha = 0.8f))
-        }
+        c.url == null -> Tag("Local only", cs.onSurfaceVariant.copy(alpha = 0.8f), null)
         c.state == "busy" -> {
             val pulse by rememberInfiniteTransition(label = "busy").animateFloat(1f, 0.3f,
                 infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
-            Row(base.background(cs.primary.copy(alpha = 0.16f)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).alpha(pulse).clip(CircleShape).background(cs.primary))
-                Spacer(Modifier.width(6.dp))
-                Text("Working", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = cs.primary)
+            Tag("Working", cs.primary, cs.primary.copy(alpha = 0.16f)) {
+                Box(Modifier.size(6.dp).alpha(pulse).clip(CircleShape).background(cs.primary))
             }
         }
-        c.state == "idle" -> Row(base.background(green.copy(alpha = 0.15f)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(green))
-            Spacer(Modifier.width(6.dp))
-            Text("Live", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = green)
+        c.state == "idle" -> Tag("Live", green, green.copy(alpha = 0.15f)) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(green))
         }
-        else -> Box(base.border(1.dp, cs.outlineVariant, shape).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-            Text(ago(c.lastActive / 1000), fontSize = 12.sp, color = cs.onSurfaceVariant)
-        }
+        else -> Tag(ago(c.lastActive / 1000), cs.onSurfaceVariant, null)
     }
 }
 
