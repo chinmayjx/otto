@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -160,7 +161,7 @@ object DevicesApi {
     }
 
     fun list(): String = call(quick, "GET", "/devices")
-    fun chats(device: String, limit: Int = 60): String = call(quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit")
+    fun chats(device: String, limit: Int): String = call(quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit&all=1")
     /** Brings a claude.ai chat back so it answers; its link. */
     fun open(device: String, chat: String): String =
         JSONObject(call(slow, "POST", "/devices/${enc(device)}/sessions/open", JSONObject().put("chat", chat))).getString("url")
@@ -176,6 +177,9 @@ object DevicesApi {
         val a = JSONObject(text).getJSONArray("sessions")
         return (0 until a.length()).map { ChatItem.parse(device, a.getJSONObject(it)) }
     }
+
+    /** Whether the machine has older chats than it sent (its answer's "more"). */
+    fun hasMore(text: String) = JSONObject(text).optBoolean("more")
 }
 
 /**
@@ -197,6 +201,11 @@ class DevicesModel(private val ctx: Context) {
         private set
     var chatsNote by mutableStateOf<String?>(null)
         private set
+    /** Some machine has older chats than are listed: scrolling to the end asks for them (loadMore()). */
+    var more by mutableStateOf(false)
+        private set
+    /** How many chats of each agent each machine sends; grows by PAGE as the list is scrolled to its end. */
+    private var limit = PAGE
     /** The chats being brought back now, by id. */
     var opening by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -274,16 +283,19 @@ class DevicesModel(private val ctx: Context) {
     private suspend fun refresh() {
         busy = true
         try {
+            var older = false
             val (ds, list, failed) = withContext(Dispatchers.IO) {
                 val ds = mark(DevicesApi.parseDevices(DevicesApi.list()))
                 val machines = ds.filter { it.online && it.isMachine && it.hasChats && "claude" in it.agents }
                 val got = machines.map { d ->
-                    async { d.name to runCatching { DevicesApi.parseChats(d.name, DevicesApi.chats(d.name)) }.getOrNull() }
+                    async { d.name to runCatching { DevicesApi.chats(d.name, limit).let { DevicesApi.parseChats(d.name, it) to DevicesApi.hasMore(it) } }.getOrNull() }
                 }.awaitAll()
-                Triple(ds, got.flatMap { it.second ?: emptyList() }, got.filter { it.second == null }.map { it.first })
+                older = got.any { it.second?.second == true }
+                Triple(ds, got.flatMap { it.second?.first ?: emptyList() }, got.filter { it.second == null }.map { it.first })
             }
             if (ds != devices) devices = ds
             chats = steady(list)
+            more = older
             chatsError = null
             chatsNote = if (failed.isEmpty()) null else "${failed.joinToString()} didn't answer"
             fetched = true
@@ -296,18 +308,30 @@ class DevicesModel(private val ctx: Context) {
         }
     }
 
+    /** The list was scrolled to its end: the next page of older chats, when there are some. */
+    fun loadMore() {
+        if (!more || busy) return
+        limit += PAGE
+        scope.launch { refresh() }
+    }
+
     /** The order chats were first shown in, so activity, a refresh or bringing one back doesn't move rows under a finger. */
     private var order = listOf<String>()
     private var hiddenAt = 0L
 
     private fun key(c: ChatItem) = "${c.device}/${c.id}"
 
-    /** Live ones first, then the newest; once shown, a chat keeps its place, and new ones come in at the top. */
+    /**
+     * Live ones first, then the newest; once shown, a chat keeps its place. New ones come in at the top, except older
+     * ones than any shown (a next page), which go at the end.
+     */
     private fun steady(list: List<ChatItem>): List<ChatItem> {
         val fresh = list.sortedWith(compareBy<ChatItem>({ if (it.running) 0 else 1 }, { -it.lastActive }))
         if (order.isEmpty()) { order = fresh.map(::key); return fresh }
         val at = order.withIndex().associate { it.value to it.index }
-        val sorted = fresh.filter { key(it) !in at } + fresh.filter { key(it) in at }.sortedBy { at[key(it)] }
+        val oldest = fresh.filter { key(it) in at }.minOfOrNull { it.lastActive } ?: Double.MAX_VALUE
+        val (older, newer) = fresh.filter { key(it) !in at }.partition { !it.running && it.lastActive < oldest }
+        val sorted = newer + fresh.filter { key(it) in at }.sortedBy { at[key(it)] } + older
         order = sorted.map(::key)
         return sorted
     }
@@ -381,7 +405,7 @@ fun ChatsScreen(model: DevicesModel) {
                     }
                     when {
                         model.chatsError != null && list.isEmpty() -> item { Empty("Couldn't list the chats: ${model.chatsError}") }
-                        model.fetched && list.isEmpty() -> item { Empty("No chats in the last 3 days. Ask the assistant to start one.") }
+                        model.fetched && list.isEmpty() -> item { Empty("No chats yet. Ask the assistant to start one.") }
                         !model.fetched && list.isEmpty() -> item { Empty("Loading…") }
                     }
                     model.chatsNote?.let { n ->
@@ -398,6 +422,16 @@ fun ChatsScreen(model: DevicesModel) {
                                     ChatRow(c, model, showDevice = machine == null)
                                 }
                             }
+                        }
+                    }
+                    // The end of the list in view: the next page of older chats (again once it's in, if still in view)
+                    if (model.more && list.isNotEmpty()) item(key = "more") {
+                        LaunchedEffect(model.chats, model.busy) { model.loadMore() }
+                        Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Loading older chats…", fontSize = 12.sp, color = cs.onSurfaceVariant)
                         }
                     }
                 }
@@ -428,6 +462,9 @@ private fun FilterChip(name: String, count: Int, on: Boolean, online: Boolean, o
             modifier = Modifier.padding(start = 5.dp))
     }
 }
+
+/** Chats of each agent per machine in a page of the Chats list. */
+private const val PAGE = 25
 
 private val AGENTS = mapOf("claude" to "Claude Code", "codex" to "Codex", "antigravity" to "Antigravity")
 
