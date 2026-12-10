@@ -516,13 +516,16 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
             StatusPill(c, model.isOpening(c))
         }
         Spacer(Modifier.height(5.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Widest first, like a path: the machine, the folder on it, the agent working there
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Where, on the left (the machine, then the folder on it); the agent on the right, under the status
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showDevice) Label(model.title(c.device), cs.onSurfaceVariant, cs.surfaceContainerHighest)
+                folderName(c.cwd)?.let { Label(it, cs.onSurfaceVariant, cs.surfaceContainerHighest, Modifier.weight(1f, fill = false)) }
+                if (scheduled != null) Label("scheduled", cs.onSurfaceVariant.copy(alpha = 0.75f), null)
+            }
+            Spacer(Modifier.width(10.dp))
             val tint = TINTS[c.agent]?.let { if (dark) it.first else it.second } ?: cs.onSurfaceVariant
-            if (showDevice) Label(model.title(c.device), cs.onSurfaceVariant, cs.surfaceContainerHighest)
-            folderName(c.cwd)?.let { Label(it, cs.onSurfaceVariant, cs.surfaceContainerHighest, Modifier.weight(1f, fill = false)) }
             Label(AGENTS[c.agent] ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
-            if (scheduled != null) Label("scheduled", cs.onSurfaceVariant.copy(alpha = 0.75f), null)
         }
     }
 }
