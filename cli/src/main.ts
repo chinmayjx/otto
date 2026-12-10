@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // otto: the phone, its browser, the box's desktop and artifacts, for agents and people. Run `otto help`.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { bot } from './bots.js';
@@ -311,7 +312,7 @@ async function main(argv: string[]) {
         await relay(config, 'DELETE', `/clips/${encodeURIComponent(need(a._[0], 'a clip id'))}`);
         return out('deleted');
       }
-      return out(clipText(await (await relay(config, 'GET', `/clips/${encodeURIComponent(cmd)}`)).json()));
+      return out(clipText(await localClip(config, await (await relay(config, 'GET', `/clips/${encodeURIComponent(cmd)}`)).json())));
     }
 
     case 'bot': case 'bots':
@@ -353,6 +354,26 @@ async function main(argv: string[]) {
     }
   }
   throw new OttoError(`unknown command: otto ${[group, cmd].filter(Boolean).join(' ')} (see otto help)`);
+}
+
+/**
+ * The clip with its images where this machine can open them: on the hub, its own folder; elsewhere (the folder is
+ * the hub's, not here) copies fetched through the link into ~/.cache/otto/clips/<id>.
+ */
+async function localClip(config: ReturnType<typeof loadConfig>, c: any): Promise<any> {
+  if (!c.images?.length || fs.existsSync(path.join(c.dir, c.images[0].file))) return c;
+  if (!/^[\w-]{1,32}$/.test(String(c.id))) throw new OttoError(`odd clip id from the hub: ${c.id}`);
+  const dir = path.join(os.homedir(), '.cache/otto/clips', c.id);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const i of c.images) {
+    const file = path.basename(String(i.file));
+    const to = path.join(dir, file);
+    if (!fs.existsSync(to)) {
+      const r = await relay(config, 'GET', `/clips/${encodeURIComponent(c.id)}/${encodeURIComponent(file)}`);
+      fs.writeFileSync(to, Buffer.from(await r.arrayBuffer()));
+    }
+  }
+  return { ...c, dir };
 }
 
 /** A clip, as an agent reads it: the text, the artifact and its notes, the images' paths. */
