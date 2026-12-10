@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { HOME, titleOf } from '../lib.mjs';
 import { chats as claudeChats } from './claudeai.mjs';
-import { alive, list as listServers } from './servers.mjs';
+import { alive, list as listServers, open as openChat } from './servers.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
 const SESSIONS = path.join(CLAUDE_DIR, 'sessions');
@@ -211,6 +211,15 @@ export async function send(id, text) {
   if (r) {
     await inbox(r, text);
     return { how: 'live', detail: `into the running session (pid ${r.pid}, ${r.status === 'busy' ? 'busy: it reads it next' : 'idle'})` };
+  }
+  // A claude.ai chat that's asleep: brought back as opening it does (its server started, or asked to take it back),
+  // then the message goes in, so nothing has to keep servers running in case a message comes.
+  if (/^session_[A-Za-z0-9]+$/.test(id)) {
+    const o = await openChat(id);
+    const w = [...running().values()].find(x => x.bridgeSessionId === id);
+    if (!w) throw new Error(`chat ${id} came back (${o.how}) but its Claude isn't listed as running yet; send again`);
+    await inbox(w, text);
+    return { how: 'woken', detail: `brought back (${o.how}, in ${o.cwd}), then into it (pid ${w.pid})` };
   }
   const t = transcripts().get(id);
   const cwd = t && readHead(t.file).cwd;
