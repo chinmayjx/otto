@@ -111,9 +111,13 @@ Decided: one gate in front of everything a browser reaches, owner only, no user 
 
 **For now: Cloudflare Access does the sign-in** (with Google, the owner's account only). The login happens at the
 edge, so a request that hasn't signed in never reaches the host, and there is no sign-in code of Otto's to get
-wrong. The gateway dials out to the edge (no inbound port on the host). The door stays outside Access, as now: it
-isn't web pages, and the relay checks each connection with device keys; the Otto app's own screens ride it, so the
-app never meets a login page.
+wrong. The gateway dials out to the edge (no inbound port on the host). No hostname is left outside Access:
+
+- **Pages for a browser** (artifacts, previews, deployed projects): Access's Google sign-in.
+- **The door** (the app's and the machines' tunnel, a WebSocket): Access's service tokens, a client ID and secret
+  each client sends as headers, no login page. One per machine and one for the phone; they expire (a year at most)
+  and are renewed. Past Access, the relay checks the device key as now: a leaked token alone gets no one in. The
+  Otto app's own screens ride this tunnel, so the app never meets a login page.
 
 - The gateway still verifies Access's signed token (JWT) on every request, rather than trusting that a request came
   through the tunnel, so a wrong bypass rule can't let anything through. It passes the owner's email on as
@@ -185,7 +189,7 @@ way the artifact hub hosts artifacts: an assistant that builds an Android app wi
 ## Order of work
 
 1. The gateway behind Cloudflare Access (Google, owner only), verifying its token and passing `X-Otto-User`; the
-   artifact hub behind it.
+   artifact hub behind it. The door behind Access too, with service tokens (the app and `otto-device` send them).
 2. The phone's key in the Android Keystore (replaces the phone's token); Otto's own sign-in later, with accounts.
 3. The app off the tailnet (steps 1 to 3 above).
 4. Previews through the gateway.
