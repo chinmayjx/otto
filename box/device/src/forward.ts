@@ -30,11 +30,12 @@ export function serveForward(req: http.IncomingMessage, res: http.ServerResponse
   const up = (target.protocol === 'https:' ? https : http).request(target, { method: req.method, headers }, r => {
     const out: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(r.headers)) if (v !== undefined && !DROP.has(k) && k !== 'set-cookie') out[k] = v;
-    // A redirect to the service's own address: as a path, so it stays on the app's way to it.
+    // A redirect within the service: as a path from the service's root, which the app takes as its own address for it
+    // (http://<service>.otto-relay), so it stays on the app's way there.
     const loc = r.headers.location;
     if (loc) try {
       const l = new URL(loc, target);
-      if (l.origin === target.origin) out.location = `/fwd/${m[1]}` + (l.pathname.startsWith(base) ? l.pathname.slice(base.length) : l.pathname) + l.search;
+      if (l.origin === target.origin) out.location = (l.pathname.startsWith(base) ? l.pathname.slice(base.length) || '/' : l.pathname) + l.search;
     } catch {}
     res.writeHead(r.statusCode ?? 502, out);
     r.pipe(res);

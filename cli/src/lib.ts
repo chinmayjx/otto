@@ -52,8 +52,9 @@ export interface Pairing {
   port: number;
   pipePort: number;
   token: string;
-  hub: string;
-  artifacts: string;
+  /** Optional with a door: the app reaches the hub's services through its pipes then. */
+  hub?: string;
+  artifacts?: string;
   publicArtifacts?: string;
   panel?: string;
   /** otto, or otto-dev for the dev app ([box] pair_scheme). */
@@ -84,8 +85,8 @@ export function pairing(box?: string): Pairing {
     port: relay.tunnel_port ?? relay.browser_port ?? 9401,
     pipePort: relay.pipe_port ?? 9402,
     token: token(phone.token_file ?? phone.browser_token_file ?? '~/.config/otto/token'),
-    hub: need(phone.hub_url, '[phone] hub_url'),
-    artifacts: need(phone.artifacts_url, '[phone] artifacts_url'),
+    hub: phone.door_url && !phone.hub_url ? undefined : need(phone.hub_url, '[phone] hub_url'),
+    artifacts: phone.door_url && !phone.artifacts_url ? undefined : need(phone.artifacts_url, '[phone] artifacts_url'),
     publicArtifacts: phone.public_artifacts_url || undefined,
     panel: phone.panel_url || undefined,
     scheme: t.box?.pair_scheme || 'otto',
@@ -100,9 +101,9 @@ export function pairingLink(p: Pairing): string {
     port: String(p.port),
     pipe_port: String(p.pipePort),
     token: p.token,
-    hub: p.hub,
-    artifacts: p.artifacts,
   });
+  if (p.hub) q.set('hub', p.hub);
+  if (p.artifacts) q.set('artifacts', p.artifacts);
   if (p.publicArtifacts) q.set('public_artifacts', p.publicArtifacts);
   if (p.panel) q.set('panel', p.panel);
   if (p.door) q.set('door', p.door);

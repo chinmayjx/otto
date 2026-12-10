@@ -253,7 +253,7 @@ private fun ArtifactViewer(start: Target, hint: ArtifactItem?, sheets: Sheets) {
                 }
                 clip.source = {
                     JSONObject().put("kind", "artifact").put("id", cur.artifactId).put("version", cur.version).put("title", cur.title)
-                        .put("url", "${artifactsBase(ctx)}/a/${cur.artifactId}/v${cur.version}")
+                        .put("url", "${publicArtifactsBase(ctx)}/a/${cur.artifactId}/v${cur.version}")
                 }
             }
         }
@@ -535,7 +535,7 @@ private fun artifactActions(ctx: Context, scope: CoroutineScope, ops: ScreenOps,
     }
     list += ViewerAction(R.drawable.ccm_tab_browser, "Open in Browser") {
         ops.closeViewer()
-        ops.openInBrowser("${artifactsBase(ctx)}/a/${v.artifactId}" + if (v.pinned) "/v${v.version}" else "")
+        ops.openInBrowser("${publicArtifactsBase(ctx)}/a/${v.artifactId}" + if (v.pinned) "/v${v.version}" else "")
     }
     list += ViewerAction(R.drawable.ccm_trash, "Delete") {
         sheets.ask("Delete \"${v.title}\"?", if (n > 1) "All $n versions go, for good." else "It goes for good.", "Delete") {
