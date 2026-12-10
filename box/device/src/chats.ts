@@ -5,7 +5,7 @@
 //   GET  /sessions?since=MS&limit=N   {sessions}: running ones and those active since MS, newest first
 //   POST /sessions                    {text, cwd?, name?, model?}: a new chat, in the background (claude --bg)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
-//   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who
+//   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who (exec_from: who may)
 //   GET  /files/…                     this machine's files (files.ts)
 //   GET  /status                      how it's doing (status.ts)
 //   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
@@ -22,11 +22,14 @@ import { serveFiles } from './files.js';
 import { serveForward } from './forward.js';
 import { status } from './status.js';
 import { attachTerminal } from './terminal.js';
-import type { DeviceConfig } from './config.js';
+import { configPath, type DeviceConfig } from './config.js';
 
 const CACHE_MS = 5000;
 
 export function chatsServer(config: DeviceConfig, log = console.log): http.Server {
+  // Who may run commands here (otto exec): itself, the hub's CLI when this is the hub, and those in exec_from.
+  const takesFrom = (from: string) => !!from && (from === config.name.toLowerCase() || config.execFrom.includes(from)
+    || (from === 'hub' && config.localPort === null));
   let cached: { since: number; at: number; list: any[] } | null = null;
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
@@ -64,7 +67,11 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       if (u.pathname === '/exec') {
         if (!config.exec) return send(403, `${config.name} doesn't take commands from the hub ([device] exec = false)`);
         if (typeof body.command !== 'string' || !body.command.trim()) return send(400, 'command, please');
-        const from = String(req.headers['x-otto-from'] ?? 'hub');
+        const from = String(req.headers['x-otto-from'] ?? '').toLowerCase();
+        if (!takesFrom(from)) {
+          log(`exec: refused ${from || 'someone unnamed'}`);
+          return send(403, `${config.name} doesn't take commands from ${from || 'an unnamed caller'}: on ${config.name}, add "${from}" to exec_from in [device] of ${configPath()}, then restart otto-device`);
+        }
         const r = await run(body.command, body.cwd, Number(body.timeout) || 60, from);
         log(`exec: from ${from}: ${body.command.slice(0, 80)} → ${r.timedOut ? 'timed out' : r.code ?? r.signal} in ${r.ms} ms`);
         return send(200, r);

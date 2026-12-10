@@ -41,8 +41,12 @@ otto exec --device lenovo -- 'ls ~/code'        # a command there: its output he
 `otto exec` runs `bash -lc '<command>'` on that machine (in its home, or `--cwd`), for 60 s unless `--timeout` says
 otherwise (up to 600), and gives back its output (512 KB of each at most) and exit code (124 when it ran out of time).
 Quote the command as one string: `~` and `$…` then mean that machine's, not yours. Each machine logs every run, with
-who asked (a device's name, or `hub` for the relay's own machine), in `~/.local/state/otto/exec.log`; `[device] exec =
-false` in its config turns exec off there. The app can't run commands: only machines can. Claude's own checks apply
+who asked (a device's name, or `hub` for the relay's own machine), in `~/.local/state/otto/exec.log`.
+
+A machine takes commands only from itself and the machines its config names: `exec_from = ["devbox"]` in its
+`[device]` (then restart otto-device). A machine that has just joined takes none, so a leaked key on one machine
+doesn't open the others. The relay tells the machine who is asking; a refusal says which setting to change, and on
+which machine. `[device] exec = false` turns exec off there altogether. The app can't run commands: only machines can. Claude's own checks apply
 to `otto exec` like to any command (the Claude adapter allows only `otto send` without them).
 
 New chats start with `claude --bg`, on that machine only: never Remote Control. On a device, the rest of the CLI
