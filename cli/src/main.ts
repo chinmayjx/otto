@@ -108,7 +108,8 @@ Devices (the user's machines on the Otto hub, each linked to it by otto-device):
                                            --no-service --no-agents (leave this machine's agents as they are: a
                                            machine that only serves the hub, or a second device on one machine)
 
-Sessions (the user's Claude Code sessions, read from what Claude Code keeps on disk; --device: on that machine):
+Sessions (the user's agent chats: Claude Code's, Codex's, Antigravity's, and any [providers.<name>] in the config,
+a command that lists and opens another agent's chats; --device: on that machine):
   otto sessions list [--device D|all] [--all] [--limit N] [--json]
                                            running ones and those active in the last 3 days (--all: every one),
                                            newest first: id, name and title, folder, last active, busy/idle/not
@@ -117,12 +118,13 @@ Sessions (the user's Claude Code sessions, read from what Claude Code keeps on d
                                            a message into that session (text from stdin when not given), headed
                                            with who sent it and how to reply (otto send otto_voice): live into a
                                            running one, else it's continued in the background (claude --bg --resume)
-  otto sessions start [--device D] [--cwd DIR] [--name N] [--model M] [text]
+  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [text]
                                            a new chat in the background there (claude --bg, never Remote Control),
                                            headed like a message; --cwd is a folder on that machine
-  otto sessions open [--device D] <session_…>
+  otto sessions open [--device D] [--agent A] <session_…|id>
                                            brings a claude.ai chat back so it answers (its Remote Control server
-                                           started, or asked to take it back), then prints its link
+                                           started, or asked to take it back), then prints its link; --agent: a
+                                           provider's chat, made ready by its provider (its server started)
   otto servers [list] [--device D|all] [--json]
                                            the Remote Control servers (claude remote-control in a folder: a device
                                            on claude.ai for that folder's chats), running first: chats, folder

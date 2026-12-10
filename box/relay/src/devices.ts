@@ -24,7 +24,7 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
-//   POST   /devices/<name>/sessions/open      {chat}: brings a claude.ai chat back so it answers: {chat, cwd, url, how}
+//   POST   /devices/<name>/sessions/open      {chat, agent?}: brings a chat back so it answers (a provider's, with agent): {chat, cwd, url, how}
 //   GET    /devices/<name>/servers            its Remote Control servers: {servers: [{cwd, running, chats, live,
 //                                             active, last, folders}]}
 //   POST   /devices/<name>/servers/start|stop {cwd}: starts or stops one; its row
@@ -319,7 +319,7 @@ export class Devices implements DeviceCheck {
     } else if (req.method === 'POST') {
       let body: unknown;
       try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
-      r = await this.request(name, 'POST', toChat ? `/sessions${toChat}` : '/sessions', toChat === '/open' ? { chat: (body as any)?.chat } : body, 70_000);
+      r = await this.request(name, 'POST', toChat ? `/sessions${toChat}` : '/sessions', toChat === '/open' ? { chat: (body as any)?.chat, agent: (body as any)?.agent } : body, 70_000);
     } else return send(405, toChat ? 'POST only' : 'GET or POST'), true;
     send(r.status, r.body);
     return true;

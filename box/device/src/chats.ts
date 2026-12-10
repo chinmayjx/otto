@@ -5,9 +5,11 @@
 //   GET  /sessions?since=MS&limit=N   {sessions, more}: running ones and those active since MS, newest first; at most
 //                                     N of each agent's, so one agent's many chats don't push another's out (more: some
 //                                     agent has older ones; ask again with a bigger N for them)
-//   POST /sessions                    {text, cwd?, name?, model?}: a new chat, in the background (claude --bg)
+//   POST /sessions                    {text, cwd?, name?, model?, agent?}: a new chat, in the background (claude --bg;
+//                                     agent: another one, built in or a provider's)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
-//   POST /sessions/open               {chat}: a claude.ai chat brought back (its server started or asked), so it answers
+//   POST /sessions/open               {chat, agent?}: a claude.ai chat brought back (its server started or asked), so it
+//                                     answers; with a provider's agent, that chat (id) made ready by its provider
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
 //   POST /servers/start|stop          {cwd}: starts or stops one; the server's row
 //   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who (exec_from: who may)
@@ -20,7 +22,7 @@
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
-import { deliver, listServers, listSessions, openChat, startServer, startSession, stopServer } from '@otto/cli/sessions';
+import { deliver, listServers, listSessions, openChat, openProvided, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -124,7 +126,8 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         return send(200, r);
       }
       if (u.pathname === '/sessions/open') {
-        const r = await openChat(String(body.chat ?? ''));
+        const agent = body.agent && body.agent !== 'claude' ? String(body.agent) : null;
+        const r = agent ? await openProvided(agent, String(body.chat ?? '')) : await openChat(String(body.chat ?? ''));
         cached = null;
         log(`chats: opened ${r.chat} (${r.how})`);
         return send(200, r);
@@ -138,7 +141,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       }
       if (u.pathname === '/sessions') {
         if (!body.text) return send(400, 'text, please: what the new chat should do');
-        const r = await startSession({ text: String(body.text), cwd: body.cwd ?? config.cwd, name: body.name, model: body.model });
+        const r = await startSession({ text: String(body.text), cwd: body.cwd ?? config.cwd, name: body.name, model: body.model, agent: body.agent || undefined });
         cached = null;
         log(`chats: started ${r.id.slice(0, 8)} in ${r.cwd}`);
         return send(200, r);
@@ -146,7 +149,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       send(404, 'not found');
     } catch (e: any) {
       const m = String(e.message ?? e);
-      send(/^no session matches|^no Remote Control server has run|isn't on a Remote Control server/.test(m) ? 404 : /^a claude.ai chat id/.test(m) ? 400 : /could be any of these/.test(m) ? 409 : 502, m);
+      send(/^no session matches|^no agent "|^no Remote Control server has run|isn't on a Remote Control server/.test(m) ? 404 : /^a claude.ai chat id/.test(m) ? 400 : /could be any of these/.test(m) ? 409 : 502, m);
     }
   });
   // The terminal and the desktop: WebSockets, on pipes the relay opened for them.
