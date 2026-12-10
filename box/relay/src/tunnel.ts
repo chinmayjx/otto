@@ -152,9 +152,12 @@ export class Tunnel extends EventEmitter {
     listenDoor(host, port, s => this.accept(s), s => this.acceptPipe(s), this.log);
   }
 
-  listen(host: string, controlPort: number, pipePort: number) {
-    net.createServer(s => this.accept(s)).listen(controlPort, host, () => this.log(`tunnel on ${host}:${controlPort} (pipes ${pipePort})`));
-    net.createServer(s => this.acceptPipe(s)).listen(pipePort, host);
+  /** Its two servers, the control port's and the pipes' (for a test to close). */
+  listen(host: string, controlPort: number, pipePort: number): net.Server[] {
+    const servers = [
+      net.createServer(s => this.accept(s)).listen(controlPort, host, () => this.log(`tunnel on ${host}:${controlPort} (pipes ${pipePort})`)),
+      net.createServer(s => this.acceptPipe(s)).listen(pipePort, host),
+    ];
     setInterval(() => {
       for (const p of this.phones) this.send(p, 'ping');
       for (const d of this.devices.values()) this.send(d, 'ping');
@@ -166,6 +169,7 @@ export class Tunnel extends EventEmitter {
         d.sock.destroy();
       }
     }, Math.min(15_000, SILENCE_MS / 3)).unref();
+    return servers;
   }
 
   /** Drops a device's link, telling it why. */

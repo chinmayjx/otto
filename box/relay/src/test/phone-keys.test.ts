@@ -12,15 +12,14 @@ import { PhoneKeys } from '../phone-keys.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-phone-keys-'));
 const file = path.join(dir, 'phone-keys.json');
-const tunnels: Tunnel[] = [];
-after(() => { for (const t of tunnels) (t as any).server?.close?.(); fs.rmSync(dir, { recursive: true, force: true }); });
+const servers: net.Server[] = [];
+after(() => { for (const s of servers) s.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 let port = 23000 + Math.floor(Math.random() * 500) * 2;
 function start(requireKey: boolean): number {
   const t = new Tunnel('pair-token', () => {}, null, new PhoneKeys(file), requireKey);
   const p = port; port += 2;
-  t.listen('127.0.0.1', p, p + 1);
-  tunnels.push(t);
+  servers.push(...t.listen('127.0.0.1', p, p + 1));
   return p;
 }
 

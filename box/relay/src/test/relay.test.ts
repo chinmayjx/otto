@@ -1,5 +1,6 @@
 // The relay end to end: a real relay process, a fake phone (headless Chromium as its browser), and Playwright
-// connecting as two agent sessions.
+// connecting as two agent sessions. Like people at a shared browser, each session sees every tab; the tabs it
+// opens go into a group of its own.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -66,31 +67,35 @@ test('a wrong token is refused', async () => {
   bad.stop();
 });
 
-test('each session sees only its own tabs', async () => {
+test('each session sees every tab, and the tabs it opens go into a group of its own', async () => {
   await app.start('127.0.0.1', ports.tunnel, ports.pipe, 'phone-secret');
   await post('/sessions/alpha?title=' + encodeURIComponent('Alpha work'));
 
   const a = await chromium.connectOverCDP(`${api}/s/alpha`);
   const b = await chromium.connectOverCDP(`${api}/s/beta`);
-  const pa = a.contexts()[0].pages(), pb = b.contexts()[0].pages();
-  assert.equal(pa.length, 1, 'alpha has its first tab');
-  assert.equal(pb.length, 1, 'beta has its first tab');
-  await pa[0].goto('data:text/html,<title>A</title>');
-  await pb[0].goto('data:text/html,<title>B</title>');
-  assert.equal(await pa[0].title(), 'A');
-  assert.equal(await pb[0].title(), 'B');
+  // No tab is made for a session until it opens one: both see the browser's own tab, in no group.
+  assert.equal(a.contexts()[0].pages().length, 1, 'alpha sees the user\'s tab');
+  assert.equal(b.contexts()[0].pages().length, 1, 'beta sees the user\'s tab');
+  const pa = await a.contexts()[0].newPage(), pb = await b.contexts()[0].newPage();
+  await pa.goto('data:text/html,<title>A</title>');
+  await pb.goto('data:text/html,<title>B</title>');
+  assert.equal(await pa.title(), 'A');
+  assert.equal(await pb.title(), 'B');
 
-  // A second tab for alpha lands in alpha's group, and beta doesn't see it.
+  // A second tab for alpha lands in alpha's group; beta sees it too.
   const pa2 = await a.contexts()[0].newPage();
   await pa2.goto('data:text/html,<title>A2</title>');
-  assert.equal(a.contexts()[0].pages().length, 2);
-  assert.equal(b.contexts()[0].pages().length, 1);
+  await until(() => b.contexts()[0].pages().length === 4, 'beta sees all four tabs');
+  assert.equal(a.contexts()[0].pages().length, 4);
 
   const s = await (await fetch(api + '/status')).json();
   assert.equal(s.sessions.alpha.title, 'Alpha work');
+  assert.equal(s.sessions.beta.title, '');
   assert.notEqual(s.sessions.alpha.group, s.sessions.beta.group);
+  assert.equal(app.groupTitles.get(s.sessions.alpha.group), 'Alpha work');
   const groups = [...app.tabs.values()].map(t => t.group);
   assert.equal(groups.filter(g => g === s.sessions.alpha.group).length, 2);
+  assert.equal(groups.filter(g => g === s.sessions.beta.group).length, 1);
 
   await a.close();
   await b.close();
@@ -99,8 +104,11 @@ test('each session sees only its own tabs', async () => {
 test('a session comes back to its group', async () => {
   const before = (await (await fetch(api + '/status')).json()).sessions.alpha.group;
   const a = await chromium.connectOverCDP(`${api}/s/alpha`);
-  assert.equal(a.contexts()[0].pages().length, 2, 'its two tabs, woken');
+  assert.equal(a.contexts()[0].pages().length, app.tabs.size, 'every tab, its two woken');
+  const p = await a.contexts()[0].newPage();
+  await p.goto('data:text/html,<title>A3</title>');
   assert.equal((await (await fetch(api + '/status')).json()).sessions.alpha.group, before);
+  assert.equal([...app.tabs.values()].filter(t => t.group === before).length, 3, 'its new tab in its old group');
   await a.close();
 });
 
@@ -203,6 +211,9 @@ test('the otto CLI, against this relay', async () => {
   let r = await otto('browser', 'open', 'data:text/html,<title>CLI</title><a href="/x">Link here</a>');
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /"CLI"/);
+  assert.match(r.out, /name your tab group/); // the session's title isn't its group's name: the session names it
+  r = await otto('browser', 'name', 'Delta', 'task');
+  assert.match(r.out, /now "Delta task"/);
   r = await otto('browser', 'snapshot');
   assert.match(r.out, /link "Link here" \[ref=e\d+\]/);
   r = await otto('browser', 'screenshot');
@@ -222,6 +233,11 @@ test('the otto CLI, against this relay', async () => {
   r = await otto('frobnicate');
   assert.match(r.err, /unknown command/);
 });
+
+/** Waits for a condition (Playwright learns of another session's tab a moment after it opens). */
+async function until(ok: () => boolean, what: string, ms = 5000) {
+  for (const t0 = Date.now(); !ok(); await new Promise(r => setTimeout(r, 50))) if (Date.now() - t0 > ms) assert.fail(`timed out: ${what}`);
+}
 
 /** A PNG of w × h pixels: only its header matters to the relay. */
 function png(w: number, h: number, fill = 0): Buffer {

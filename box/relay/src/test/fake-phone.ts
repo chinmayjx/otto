@@ -1,5 +1,6 @@
 // A stand-in for the Otto app, for tests: it speaks the app's side of the tunnel. Its browser is a headless
 // Chromium, its tab groups are kept here, and its device API is a tiny HTTP server answering a few routes.
+// Its browser lines are the app's (BrowserLink.kt): newtab, wake, waketab, list, name, close, closetab, closegroup.
 import net from 'node:net';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -18,6 +19,8 @@ export class FakePhone {
   private cdpWaiting = new Map<number, (r: any) => void>();
   private control!: net.Socket;
   tabs = new Map<string, { tab: string; group: string | null }>();
+  /** Group titles, as the relay named them (newtab, name). */
+  groupTitles = new Map<string, string>();
   shown: string[] = [];
   closedGroups: string[] = [];
   private nextTab = 1;
@@ -93,6 +96,12 @@ export class FakePhone {
     return new Promise(r => this.cdpWaiting.set(id, r));
   }
 
+  private async closeTarget(target: string) {
+    await this.send('Target.closeTarget', { targetId: target });
+    this.tabs.delete(target);
+    this.control.write(`gone ${target}\n`);
+  }
+
   private announce(target: string, group: string | null) {
     const tab = `t${this.nextTab++}`;
     this.tabs.set(target, { tab, group });
@@ -104,6 +113,8 @@ export class FakePhone {
     switch (w[0]) {
       case 'newtab': {
         const group = w[2] === '-' || ![...this.tabs.values()].some(t => t.group === w[2]) ? `tg${this.nextGroup++}` : w[2];
+        const title = w.slice(3).join(' ');
+        if (!this.groupTitles.has(group)) this.groupTitles.set(group, title === '-' ? '' : title);
         const { result } = await this.send('Target.createTarget', { url: 'about:blank' });
         this.announce(result.targetId, group);
         this.control.write(`made ${w[1]} ${result.targetId} ${group}\n`);
@@ -113,9 +124,31 @@ export class FakePhone {
         this.control.write(`woke ${w[1]} ${[...this.tabs.values()].filter(t => t.group === w[2]).length}\n`);
         break;
       case 'close':
-        await this.send('Target.closeTarget', { targetId: w[1] });
-        this.tabs.delete(w[1]);
-        this.control.write(`gone ${w[1]}\n`);
+        await this.closeTarget(w[1]);
+        break;
+      case 'closetab': {
+        const target = [...this.tabs].find(([, t]) => t.tab === w[1])?.[0];
+        if (target) await this.closeTarget(target);
+        break;
+      }
+      case 'waketab': {
+        // Its tabs are never dormant: the tab's target as it is.
+        const found = [...this.tabs].find(([, t]) => t.tab === w[2]);
+        this.control.write(found ? `made ${w[1]} ${found[0]} ${found[1].group ?? '-'}\n` : `fail ${w[1]}\n`);
+        break;
+      }
+      case 'list': {
+        const { result } = await this.send('Target.getTargets');
+        const info = new Map<string, any>(result.targetInfos.map((t: any) => [t.targetId, t]));
+        const tabs = [...this.tabs].map(([target, t]) => ({
+          id: t.tab, group: t.group ?? '', groupTitle: t.group ? this.groupTitles.get(t.group) ?? '' : '',
+          title: info.get(target)?.title ?? '', url: info.get(target)?.url ?? '', target, current: false,
+        }));
+        this.control.write(`list ${w[1]} ${JSON.stringify(tabs)}\n`);
+        break;
+      }
+      case 'name':
+        this.groupTitles.set(w[1], w.slice(2).join(' '));
         break;
       case 'closegroup':
         this.closedGroups.push(w[1]);
