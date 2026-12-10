@@ -25,6 +25,7 @@ export interface AgentSession {
   chat?: string; // a Claude app chat's own id (session_…)
   server?: 'running' | 'stopped'; // a Remote Control chat's server
   url?: string; // where it opens (a Codex or Antigravity chat; a Claude one's is its claude.ai link)
+  urls?: string[]; // other links that open it just the same, for an app to take in turn (see adapters/codex)
   pid?: number;
 }
 

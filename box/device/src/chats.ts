@@ -2,7 +2,9 @@
 // handed to it, as one more connection. The answers come from the otto CLI's own sessions code (cli/src/sessions.ts),
 // the one implementation of listing, sending and starting.
 //
-//   GET  /sessions?since=MS&limit=N   {sessions}: running ones and those active since MS, newest first
+//   GET  /sessions?since=MS&limit=N   {sessions, more}: running ones and those active since MS, newest first; at most
+//                                     N of each agent's, so one agent's many chats don't push another's out (more: some
+//                                     agent has older ones; ask again with a bigger N for them)
 //   POST /sessions                    {text, cwd?, name?, model?}: a new chat, in the background (claude --bg)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
 //   POST /sessions/open               {chat}: a claude.ai chat brought back (its server started or asked), so it answers
@@ -87,7 +89,15 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         const limit = Number(u.searchParams.get('limit')) || 0;
         // Phones polling the grid shouldn't each rescan every transcript.
         if (!cached || cached.since !== since || Date.now() - cached.at > CACHE_MS) cached = { since, at: Date.now(), list: await listSessions(since) };
-        return send(200, { sessions: limit ? cached.list.slice(0, limit) : cached.list });
+        const taken = new Map<string, number>();
+        let more = false;
+        const sessions = !limit ? cached.list : cached.list.filter(s => {
+          const n = taken.get(s.agent) ?? 0;
+          taken.set(s.agent, n + 1);
+          if (n >= limit) more = true;
+          return n < limit;
+        });
+        return send(200, { sessions, more });
       }
       if (req.method !== 'POST') return send(404, 'not found');
       const body = JSON.parse((await read(req)).toString('utf8') || '{}');
