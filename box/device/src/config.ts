@@ -36,6 +36,8 @@ import type { Forward } from './forward.js';
 
 export interface DeviceConfig {
   name: string;
+  /** How the app shows it ("Mac"); the name stays its id everywhere else. */
+  label?: string | null;
   relay: string;
   port: number;
   pipePort: number;
@@ -87,6 +89,7 @@ export function loadConfig(file = configPath()): DeviceConfig {
   const code = path.join(home, 'code');
   return {
     name: d.name ?? os.hostname(),
+    label: typeof d.label === 'string' && d.label.trim() ? d.label.trim() : null,
     relay: d.relay,
     port: d.port ?? 9401,
     pipePort: d.pipe_port ?? 9402,

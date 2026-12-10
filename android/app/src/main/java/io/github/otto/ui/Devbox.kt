@@ -63,7 +63,12 @@ class DevboxModel(private val ctx: Context) {
         private set
     private var showing = false
 
-    fun machine(name: String, box: Boolean) {
+    /** How to show it (its label, else its name). */
+    var title by mutableStateOf<String?>(null)
+        private set
+
+    fun machine(name: String, box: Boolean, title: String = name) {
+        this.title = title
         if (name == machine && box == panel) return
         machine = name
         panel = box
@@ -178,7 +183,7 @@ fun DevboxScreen(model: DevboxModel) {
                 when {
                     !model.panel -> {
                         val m = model.metrics
-                        MachineHead(model.machine ?: "", m, model.error)
+                        MachineHead(model.title ?: model.machine ?: "", m, model.error)
                         m?.let { Metrics(it, Modifier.alpha(if (model.stale) 0.5f else 1f)) }
                     }
                     s == null && model.error != null -> Empty(model.error!!)

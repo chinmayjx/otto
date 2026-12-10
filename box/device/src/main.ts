@@ -34,6 +34,7 @@ let rtc = false;
 await rtcLib().then(m => { rtc = !!m; });
 
 const info = () => ({
+  ...(config.label ? { label: config.label } : {}), // the name the app shows
   host: os.hostname(),
   os: process.platform,
   arch: process.arch,

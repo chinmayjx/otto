@@ -966,7 +966,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         if (which == CLIPBOARD) clipboardModel.refresh()
         if (which == SCHEDULES) schedulesModel.refresh()
         tab = which
-        if (which == DEVBOX) sectionDevice(DEVBOX)?.let { devboxModel.machine(it, isBoxName(it)) }
+        if (which == DEVBOX) sectionDevice(DEVBOX)?.let { devboxModel.machine(it, isBoxName(it), devicesModel.title(it)) }
         devboxModel.shown(which == DEVBOX && position > 0f)
         devicesModel.shown(which == CHATS && position > 0f)
         syncBar()
@@ -996,7 +996,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         titleIcon.setImageResource(ICONS[section])
         titleIcon.contentDescription = NAMES[section]
         val machine = if (v) null else machineOf(section)
-        titleDevice.text = machine ?: ""
+        titleDevice.text = machine?.let { devicesModel.title(it) } ?: ""
         titleDevice.visibility = if (machine != null) View.VISIBLE else View.GONE
         val browser = !v && tab == BROWSER
         if (!browser && finding) endFind()
@@ -1537,8 +1537,8 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         menu?.dismiss()
         if (d == null) return openSection(id)
         when {
-            !machineOpens(d, id) && !d.online -> toast(ctx, "${d.name} is offline")
-            !machineOpens(d, id) -> toast(ctx, "${d.name} has no ${NAMES[id]} yet")
+            !machineOpens(d, id) && !d.online -> toast(ctx, "${d.title} is offline")
+            !machineOpens(d, id) -> toast(ctx, "${d.title} has no ${NAMES[id]} yet")
             id == FILES -> {
                 filesModel.machine(d.name)
                 openSection(FILES)
@@ -1550,6 +1550,12 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             }
             else -> openSection(id)
         }
+    }
+
+    /** In, on Chats (the handle's long press, or the tray's Chats). */
+    fun openChats() {
+        openSection(CHATS)
+        open()
     }
 
     /** A section, from the menu: the viewer parked (or closed, in its own section) as the menu did. */
