@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
+import androidx.core.graphics.ColorUtils
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -418,7 +419,7 @@ fun ChatsScreen(model: DevicesModel) {
             }
             // The machine filter stays put above the list (it's the main filter), rather than scrolling away under the top bar
             if (machines.size > 1) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)) {
                     item { FilterChip("All", model.chats.size, machine == null, true) { machine = null } }
                     items(machines, key = { it.first }) { (m, online) ->
                         FilterChip(model.title(m), counts[m] ?: 0, machine == m, online) { machine = if (machine == m) null else m }
@@ -498,8 +499,13 @@ private val TINTS = mapOf(
     "claude" to (Color(0xFFE08A6A) to Color(0xFFB9583A)),
     "codex" to (Color(0xFFC9C9CF) to Color(0xFF3A3B40)),
     "antigravity" to (Color(0xFF8AA9FF) to Color(0xFF3A6FE8)),
-    "opencode" to (Color(0xFF7FD3A8) to Color(0xFF1F8A5B)),
 )
+
+/** Any other agent's (a provider's) tint, picked from its name: a hue of its own, at the theme's shade. */
+private fun providerTint(agent: String): Pair<Color, Color> {
+    val hue = ((agent.hashCode() % 360 + 360) % 360).toFloat()
+    return Color(ColorUtils.HSLToColor(floatArrayOf(hue, 0.55f, 0.70f))) to Color(ColorUtils.HSLToColor(floatArrayOf(hue, 0.55f, 0.36f)))
+}
 
 /** A scheduled run's chat ("schedule <name>: …"): the schedule's name. */
 private val SCHEDULED = Regex("^schedule ([^:\\s]+):")
@@ -536,7 +542,7 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
                 if (scheduled != null) Label("scheduled", cs.onSurfaceVariant.copy(alpha = 0.75f), null)
             }
             Spacer(Modifier.width(10.dp))
-            val tint = TINTS[c.agent]?.let { if (dark) it.first else it.second } ?: cs.onSurfaceVariant
+            val tint = (TINTS[c.agent] ?: providerTint(c.agent)).let { if (dark) it.first else it.second }
             Label(AGENTS[c.agent] ?: c.agentLabel ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
         }
     }
