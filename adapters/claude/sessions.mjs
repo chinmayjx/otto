@@ -277,11 +277,18 @@ export async function start({ text, cwd, name, model, permissionMode = 'auto' })
 function inbox(r, text) {
   const sock = r.messagingSocketPath;
   if (!sock || !r.peerProtocol) throw new Error(`session ${r.sessionId} (pid ${r.pid}) takes no messages: it has no inbox`);
+  // The key file is named by a hash of the socket's path: as Claude wrote it (macOS keeps /tmp/…, a link to
+  // /private/tmp/…), or resolved.
   let token;
-  try {
-    const key = crypto.createHash('sha256').update(fs.realpathSync(sock)).digest('hex');
-    token = JSON.parse(fs.readFileSync(path.join(SESSIONS, `${r.pid}.${key}.key`), 'utf8')).peerToken;
-  } catch {}
+  let real = sock;
+  try { real = fs.realpathSync(sock); } catch {}
+  for (const p of new Set([sock, real])) {
+    try {
+      const key = crypto.createHash('sha256').update(p).digest('hex');
+      token = JSON.parse(fs.readFileSync(path.join(SESSIONS, `${r.pid}.${key}.key`), 'utf8')).peerToken;
+      if (token) break;
+    } catch {}
+  }
   if (!token) throw new Error(`no inbox key for session ${r.sessionId} (pid ${r.pid})`);
   const message = { msg_id: crypto.randomUUID(), type: 'user', message: { role: 'user', content: text }, priority: 'next' };
   return new Promise((resolve, reject) => {
