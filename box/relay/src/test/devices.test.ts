@@ -74,7 +74,7 @@ class FakeDevice {
   constructor(handler: http.RequestListener) { this.server = http.createServer(handler); }
 
   /** Links with a key (signing the challenge), or a first line of its own. */
-  link(name: string, k: Keys | string, quiet = false, signAs: Keys | null = null): Promise<string> {
+  link(name: string, k: Keys | string, quiet = false, signAs: Keys | null = null, before = ''): Promise<string> {
     return new Promise(resolve => {
       const first = typeof k === 'string' ? k : `device ${name} - 2 ${pub(k)}`;
       this.sock = net.connect(ports.tunnel, '127.0.0.1', () => this.sock.write(first + '\n'));
@@ -89,7 +89,7 @@ class FakeDevice {
           this.lines.push(line);
           if (waiting && line.startsWith('challenge ')) {
             const signer = signAs ?? (typeof k === 'string' ? null : k);
-            if (signer) this.sock.write(`sig ${sign(signer, name, line.split(' ')[1])}\n`);
+            if (signer) this.sock.write(`${before}sig ${sign(signer, name, line.split(' ')[1])}\n`);
             continue;
           }
           if (waiting) {
@@ -145,6 +145,13 @@ test('the old way in is closed: register, a bad key, an unknown name, a wrong si
   assert.equal(await d.link('alpha', 'device alpha - 1'), 'no this device has a key: update Otto on it');
   d.close();
   assert.equal((await device('alpha')).state, 'offline');
+});
+
+test('a ping sent before the signature is skipped, not taken for a wrong one', async () => {
+  const d = new FakeDevice((_q, r) => r.end());
+  assert.equal(await d.link('alpha', alpha, true, null, 'ping\nping\n'), 'ok');
+  d.close();
+  await wait(200);
 });
 
 test('without a code the owner approves: the hub lists the ask with its six digits, and lets it in', async () => {

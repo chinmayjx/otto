@@ -27,6 +27,11 @@ export function dialDoor(relay: string, path: '/link' | '/pipe'): net.Socket {
   // Cloudflare drops a connection quiet for 100 s: pings keep an idle pipe (a terminal) open.
   const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); }, 30_000);
   ping.unref();
-  ws.on('close', () => clearInterval(ping));
+  // The stream only ends when the WebSocket closes (it never closes on its own unless destroyed), and the link
+  // dials again on 'close': without this, a link the hub ended ("no …", "bye replaced") would never be tried again.
+  ws.on('close', () => {
+    clearInterval(ping);
+    if (!d.destroyed) d.destroy();
+  });
   return d as net.Socket;
 }

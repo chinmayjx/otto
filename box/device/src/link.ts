@@ -43,7 +43,8 @@ export class Link extends EventEmitter {
   constructor(private config: DeviceConfig, private info: () => Record<string, any>, private log = console.log) { super(); }
 
   start() {
-    this.timers.push(setInterval(() => this.write('ping'), PING_MS));
+    // Only on a link that's up: a ping in the middle of the hello would land where the hub waits for the signature
+    this.timers.push(setInterval(() => { if (this.state === 'linked') this.write('ping'); }, PING_MS));
     this.timers.push(setInterval(() => {
       if (this.state === 'linked' && Date.now() - this.heard > SILENCE_MS) {
         this.log(`link: nothing from the relay for ${Math.round(SILENCE_MS / 1000)} s: dialling again`);
