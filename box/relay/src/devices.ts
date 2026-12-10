@@ -24,6 +24,9 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
+//   GET    /devices/<name>/servers            its Remote Control servers: {servers: [{cwd, running, chats, live,
+//                                             active, last, folders}]}
+//   POST   /devices/<name>/servers/start|stop {cwd}: starts or stops one; its row
 //   GET    /devices/<name>/files/<list|info|raw>?path=…   its files (box/device/src/files.ts), streamed; the app only
 //   GET    /devices/<name>/status             how it's doing (box/device/src/status.ts); the app only
 //   GET    /devices/<name>/desktop/lock       whether its (Mac's) screen is locked; POST .../desktop/unlock with the
@@ -263,7 +266,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send)?|\/exec)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -282,6 +285,20 @@ export class Devices implements DeviceCheck {
       return send(405, 'GET or DELETE'), true;
     }
     let r;
+    if (sessions.startsWith('/servers')) {
+      // Its Remote Control servers: listed, started and stopped (box/device/src/chats.ts).
+      if (sessions === '/servers') {
+        if (req.method !== 'GET') return send(405, 'GET only'), true;
+        r = await this.request(name, 'GET', '/servers', undefined, 15_000);
+      } else {
+        if (req.method !== 'POST') return send(405, 'POST only'), true;
+        let body: any;
+        try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
+        r = await this.request(name, 'POST', sessions, { cwd: body.cwd }, 45_000);
+      }
+      send(r.status, r.body);
+      return true;
+    }
     if (sessions === '/exec') {
       if (caller.kind === 'phone') return send(403, 'commands come from your machines, not the app'), true;
       if (req.method !== 'POST') return send(405, 'POST only'), true;

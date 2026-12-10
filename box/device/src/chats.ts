@@ -5,6 +5,8 @@
 //   GET  /sessions?since=MS&limit=N   {sessions}: running ones and those active since MS, newest first
 //   POST /sessions                    {text, cwd?, name?, model?}: a new chat, in the background (claude --bg)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
+//   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
+//   POST /servers/start|stop          {cwd}: starts or stops one; the server's row
 //   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who (exec_from: who may)
 //   GET  /files/…                     this machine's files (files.ts)
 //   GET  /status                      how it's doing (status.ts)
@@ -15,7 +17,7 @@
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
-import { deliver, listSessions, startSession } from '@otto/cli/sessions';
+import { deliver, listServers, listSessions, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -67,7 +69,18 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         log(`desktop: unlocked from the phone: ${ok ? 'unlocked' : 'still locked'}`);
         return ok ? send(200, { unlocked: true }) : send(502, "the password went in, but the Mac is still locked (is it the Mac's login password?)");
       }
-      if (u.pathname.startsWith('/sessions') && !config.chats) return send(404, `${config.name} has no chats`);
+      if ((u.pathname.startsWith('/sessions') || u.pathname.startsWith('/servers')) && !config.chats) return send(404, `${config.name} has no chats`);
+      if (u.pathname === '/servers' && req.method === 'GET') return send(200, { servers: await listServers() });
+      if (u.pathname === '/servers/start' || u.pathname === '/servers/stop') {
+        if (req.method !== 'POST') return send(405, 'POST only');
+        const body = JSON.parse((await read(req)).toString('utf8') || '{}');
+        if (typeof body.cwd !== 'string' || !body.cwd) return send(400, "cwd, please: the server's folder");
+        const start = u.pathname.endsWith('/start');
+        const s = await (start ? startServer : stopServer)(body.cwd);
+        cached = null;
+        log(`servers: ${start ? 'started' : 'stopped'} ${s.cwd}`);
+        return send(200, s);
+      }
       if (u.pathname === '/sessions' && req.method === 'GET') {
         const since = Number(u.searchParams.get('since') ?? 0) || 0;
         const limit = Number(u.searchParams.get('limit')) || 0;
@@ -116,7 +129,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       send(404, 'not found');
     } catch (e: any) {
       const m = String(e.message ?? e);
-      send(/^no session matches/.test(m) ? 404 : /could be any of these/.test(m) ? 409 : 502, m);
+      send(/^no session matches|^no Remote Control server has run/.test(m) ? 404 : /could be any of these/.test(m) ? 409 : 502, m);
     }
   });
   // The terminal and the desktop: WebSockets, on pipes the relay opened for them.

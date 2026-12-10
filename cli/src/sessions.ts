@@ -123,6 +123,27 @@ export async function startSession(o: { text: string; cwd: string; name?: string
   return (await adapter(o.agent ?? 'claude')).start({ text: o.text, cwd, name, model: o.model, permissionMode: o.permissionMode ?? 'auto' });
 }
 
+/** A Remote Control server (adapters/claude/servers.mjs): a folder that is a device on claude.ai, for its chats. */
+export interface Server {
+  cwd: string; running: boolean; pid?: number; chats: number; live: string[]; active: number; last?: string; folders: string[];
+}
+
+interface ServerAdapter {
+  list(): Server[];
+  start(cwd: string): Promise<Server>;
+  stop(cwd: string): Promise<Server>;
+}
+
+const servers = (): Promise<ServerAdapter> => import(pathToFileURL(path.join(ADAPTERS, 'claude', 'servers.mjs')).href);
+const home = (cwd: string) => cwd.replace(/^~(?=\/|$)/, os.homedir());
+
+/** This machine's Remote Control servers, running first, then most recently active. */
+export async function listServers(): Promise<Server[]> { return (await servers()).list(); }
+/** Starts one (its folder, or a folder one of its chats ran in), bringing back its last chat. */
+export async function startServer(cwd: string): Promise<Server> { return (await servers()).start(home(cwd)); }
+/** Stops one, and its chats' Claudes with it. */
+export async function stopServer(cwd: string): Promise<Server> { return (await servers()).stop(home(cwd)); }
+
 /** A device's chats, through the hub. */
 async function remoteList(config: Config, device: string, a: Args): Promise<AgentSession[]> {
   const q = new URLSearchParams();
@@ -189,4 +210,51 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
     }
   }
   throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text]');
+}
+
+/** A device's servers, through the hub. */
+async function remoteServers(config: Config, device: string): Promise<Server[]> {
+  return (await (await relay(config, 'GET', `/devices/${encodeURIComponent(device)}/servers`)).json()).servers;
+}
+
+function serverTable(list: (Server & { device?: string })[]): string {
+  return list.map(s => [
+    s.running ? 'running' : 'stopped',
+    s.running ? `${s.chats} chat${s.chats === 1 ? '' : 's'}` : '',
+    ...(list.some(x => x.device) ? [s.device ?? ''] : []),
+    folder(s.cwd),
+    s.active ? ago(s.active) : '',
+  ]).map((r, _, all) => r.map((c, i) => c.padEnd(Math.max(...all.map(x => x[i].length)))).join('  ').trimEnd()).join('\n');
+}
+
+/** `otto servers [list] [--device D|all] [--json]`, `otto servers start|stop [--device D] <folder>`. */
+export async function serversCommand(config: Config, cmd: string | undefined, a: Args, out: Out) {
+  const device: string | undefined = a.device;
+  const remote = device && device !== config.device && device !== 'all';
+  switch (cmd) {
+    case undefined: case 'list': case 'ls': {
+      if (device === 'all') {
+        const up = (await listDevices(config)).filter(d => d.state === 'online');
+        const lists = await Promise.all(up.map(async d => {
+          try { return (await remoteServers(config, d.name)).map(s => ({ ...s, device: d.name })); } catch { return []; }
+        }));
+        const all = lists.flat();
+        if (a.json) return out(JSON.stringify(all, null, 2));
+        return out(all.length ? serverTable(all) : 'no Remote Control servers on any device');
+      }
+      const list = remote ? await remoteServers(config, device) : await listServers();
+      if (a.json) return out(JSON.stringify(list, null, 2));
+      return out(list.length ? serverTable(list) : `no Remote Control servers${device ? ` on ${device}` : ''}`);
+    }
+    case 'start': case 'stop': {
+      const [dir] = a._;
+      if (!dir) throw new OttoError(`which folder's server? otto servers ${cmd} [--device D] <folder>`);
+      const s: Server = remote
+        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/servers/${cmd}`, { cwd: dir })).json()
+        : await (cmd === 'start' ? startServer : stopServer)(path.resolve(home(dir))).catch((e: any) => { throw new OttoError(e.message); });
+      if (a.json) return out(JSON.stringify(s));
+      return out(`${folder(s.cwd)}${device ? ` on ${device}` : ''}: ${s.running ? `running${s.chats ? `, ${s.chats} chat${s.chats === 1 ? '' : 's'}` : ''}` : 'stopped'}`);
+    }
+  }
+  throw new OttoError('otto servers [list] [--device D|all] [--json] | otto servers start|stop [--device D] <folder>');
 }
