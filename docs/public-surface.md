@@ -212,6 +212,24 @@ way the artifact hub hosts artifacts: an assistant that builds an Android app wi
 - **Machines' own exposure.** With Tailscale gone, a machine listens on nothing for Otto. What it still listens on
   for itself (SSH, Screen Sharing on a Mac, which listens on every network the Mac is on) is the user's to close.
 
-## Order
+## Implementation
 
-See "Order of work" above.
+Built phase by phase on the dev setup; each phase ships to production on its own.
+
+1. **The app off the tailnet.** The relay passes plain HTTP to a machine's other components (`artifacts`, `panel`)
+   as it does for files and status. A device on the hub host serves only those two (no exec, no sessions), passing
+   requests to the artifact hub's owner listener and the panel. The app's Artifacts section and the devbox's Status
+   use them through its pipes (the tailnet addresses as a fallback while a hub doesn't offer them). Pairing carries
+   the door and the token only. The relay drops `web_port`.
+2. **`otto exec` between machines, allowed per machine.** The relay tells the target who is asking (the phone, or
+   which machine); a machine's `exec_from` lists the machines it takes commands from (the phone and itself always).
+   A new machine takes none; a refusal says which setting to change. Asking on the phone comes later.
+3. **Service tokens at the door.** `otto-device` and the app send Access's service-token headers when they have
+   them. Then: tokens to every client, then Access on the door, then every machine checked.
+4. **The gateway verifies Access.** A checker behind the edge's Caddy (forward_auth) verifies Access's JWT and
+   passes `X-Otto-User`; artifacts first.
+5. **The phone's key in the Keystore.** The app makes the key, enrolls it once with its token, and the relay then
+   requires the key; the token goes.
+6. **`otto artifact` through the hub,** so machines need nothing but their link to publish.
+
+Then, designed first: previews, `otto deploy`, Otto's own sign-in.
