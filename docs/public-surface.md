@@ -43,7 +43,7 @@ not Otto and not covered here.
 | The relay's old web address (`[relay] web_port`) | apps older than 61 | machines' files, terminal, desktop before they moved to pipes. Nothing current uses it |
 | The IDE hub (devbox-hub) | the Claude Code app (a separate app) | its chats tray and Connect button (the sessions API) |
 | Pairing | `otto pair`, the app | the pairing link still requires the tailnet hub and artifact addresses, though the tunnel uses the door |
-| Previews of dev servers | not built | opening a server running on a machine from the phone or a laptop |
+| Exposed ports (previews) | built on dev, not live (`otto expose`, step 5) | opening a server running on a machine from the phone or a laptop |
 
 ## The plan
 
@@ -87,17 +87,40 @@ tailnet. Options:
 - The sessions API moves onto the pipes as a component, and the Claude Code app gets a way into the door (its own
   token, or through the Otto app).
 
-### 5. Previews
+### 5. Exposed ports (previews and more): `otto expose`
 
-A dev server on a machine (port 5173, say), opened from the phone or a laptop. The machine dials out with it on its
-link (a component like `desktop`, per port, opened on request), so nothing new listens.
+Built (on dev, not yet live). Any port on a machine, at an address of its own: a dev server's preview, the Kindle
+panel, OpenCode's web UI. Nothing is deployed on the hub; it only passes the traffic to the machine, over the
+machine's own link (it dials out, so nothing new listens on the machine).
 
-To decide:
-- **The address.** A wildcard under its own name (`<port>-<machine>.preview.<domain>`), so a preview's cookies and
-  scripts can't touch the artifact hub's or each other's. One hostname with paths breaks most dev servers.
-- **Who gets in.** In a browser: the owner's login, as for artifacts. In the app: the pipes, no login. Sharing a
-  preview with someone else: a time-limited link, or not at all.
-- **What a machine may expose.** Only ports the user opened (`otto preview 5173`), or any port it listens on.
+- **Names.** `otto expose 8787 --name ink`, run on the machine, asks the hub for `ink`; the hub keeps name →
+  machine and port (box/relay/src/expose.ts, `exposed.json` beside the devices' registry). The first machine to ask
+  gets a name; another is refused, told which machine holds it; the same machine asking again moves it to the new
+  port. Without `--name`: `<machine>-<port>` (`devbox-5173`). The hub's own hostnames (artifacts, door, …) and
+  `[expose] reserved` are refused. `otto unexpose <name>`, `otto expose --list`.
+- **One level under the domain:** `<name>.<domain>`, since the free edge certificate covers `*.<domain>` only. Each
+  name is its own origin: one app can't read another's cookies, and apps work as at the root (paths, WebSockets).
+- **Only what the machine opened.** The hub asks the machine for a `port:<n>` pipe; otto-device connects it to
+  localhost:<n> only if this machine exposed that port (its own list beside its config, `exposed.json`; written by
+  `otto expose` there, never by the hub). The hub can reach nothing else on the machine.
+- **The way in.** `*.<domain>` → the edge → the gateway's Access check (X-Otto-User) → the relay's `[expose] port` →
+  the machine's link. HTTP streamed both ways (event streams, uploads) and WebSockets. On the way the relay sets
+  Host to `localhost:<port>` (dev servers refuse other hosts; X-Forwarded-Host keeps the real one), drops Access's
+  own token and cookie (a credential for the hub, not the app), and passes X-Otto-User. Without X-Otto-User it
+  serves nothing (`require_user`, on unless a dev hub turns it off). An app that wants to know who is signed in
+  reads X-Otto-User, trusting it only from otto-device's connections (the Kindle panel: `KINDLE_AUTH=otto`).
+- **Sharing** with someone else: not built (Access lets only the owner in).
+
+To go live (each one a change outside the code):
+1. The relay's config: `[expose] domain = "<domain>"`, `port = 9406`, `host = "0.0.0.0"`; the relay updated.
+2. The edge: a Caddy site for the gateway's port (8108): `import access-check exposed`, then
+   `reverse_proxy <relay>:9406` with `flush_interval -1`; access-check's apps.json gets `exposed` (the Access
+   application's AUD, the owner's email).
+3. Cloudflare: the tunnel's ingress `*.<domain>` → the gateway's port (after the named hostnames, before the 404);
+   a wildcard DNS record `*` (CNAME to the tunnel); an Access application for `*.<domain>` (Google, owner only).
+   Named hostnames keep their own records and Access applications. A hostname that has its own DNS record (an old
+   `ink`) must have it removed to be served this way.
+4. Each machine: otto-device updated; then `otto expose`.
 
 ### 6. Then: the phone's key
 

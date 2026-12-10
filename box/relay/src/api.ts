@@ -15,6 +15,7 @@
 //                                         clips from the phone (clips.ts)
 //
 //   /devices…                             the user's machines and their chats (devices.ts)
+//   /expose…                              machines' ports at addresses of their own (expose.ts)
 //
 // The box API, served to the app on the pipes it dials itself (tunnel.ts "dial ... box"), never on a port: the
 // clip routes, with POST /clips for uploads (clips.ts), and /voice/… and /schedules…, passed on as they are to
@@ -35,6 +36,7 @@ import type { Sessions } from './sessions.js';
 import type { Clips } from './clips.js';
 import type { Peer, Tunnel } from './tunnel.js';
 import type { Caller, Devices } from './devices.js';
+import type { Exposures } from './expose.js';
 import net from 'node:net';
 import { ownerOnly } from '@otto/cli/peer';
 
@@ -45,7 +47,7 @@ export type Handler = (req: http.IncomingMessage, res: http.ServerResponse, call
 /** Where otto-bots is: on this machine at a port, or on a device (the assistant's container), over its link. */
 export interface BotsAt { port: number; device: string | null; devices: Devices }
 
-export function serve(port: number, browser: Browser, device: Device, sessions: Sessions, clips: Clips, devices: Devices, bots: BotsAt, log = console.log) {
+export function serve(port: number, browser: Browser, device: Device, sessions: Sessions, clips: Clips, devices: Devices, bots: BotsAt, exposures: Exposures | null = null, log = console.log) {
   const titles = new Map<string, string>(); // titles named before a session's first tab
   // Session names are path-safe as they are (SESSION): encoded, a device's "<device>:<id>" (%3A) wouldn't match.
   const driver = new Driver(id => `http://127.0.0.1:${port}/s/${id}`, browser);
@@ -61,6 +63,7 @@ export function serve(port: number, browser: Browser, device: Device, sessions: 
     };
     try {
       if (await devices.serve(req, res, caller)) return;
+      if (exposures && await exposures.serve(req, res, caller)) return; // machines' ports at addresses of their own (expose.ts)
       if (devices.serveForward(req, res, caller)) return; // a service a machine passes through: it decides
       // With otto-bots on another machine, the CLI here reaches it through this API.
       if (caller.kind === 'local' && bots.device && BOTS.test(req.url ?? '')) return voice(req, res, bots);

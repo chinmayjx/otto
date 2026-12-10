@@ -406,17 +406,18 @@ fun ChatsScreen(model: DevicesModel) {
             Box(Modifier.fillMaxWidth().height(2.dp)) {
                 if (model.busy && !model.fetched) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
+            // The machine filter stays put above the list (it's the main filter), rather than scrolling away under the top bar
+            if (machines.size > 1) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)) {
+                    item { FilterChip("All", model.chats.size, machine == null, true) { machine = null } }
+                    items(machines, key = { it.first }) { (m, online) ->
+                        FilterChip(model.title(m), counts[m] ?: 0, machine == m, online) { machine = if (machine == m) null else m }
+                    }
+                }
+            }
             PullToRefreshBox(isRefreshing = model.pulled, onRefresh = { model.pull() }, modifier = Modifier.weight(1f)) {
                 val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = navBar + 12.dp)) {
-                    if (machines.size > 1) item(key = "filters") {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 4.dp)) {
-                            item { FilterChip("All", model.chats.size, machine == null, true) { machine = null } }
-                            items(machines, key = { it.first }) { (m, online) ->
-                                FilterChip(model.title(m), counts[m] ?: 0, machine == m, online) { machine = if (machine == m) null else m }
-                            }
-                        }
-                    }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = if (machines.size > 1) 4.dp else 8.dp, bottom = navBar + 12.dp)) {
                     when {
                         model.chatsError != null && list.isEmpty() -> item { Empty("Couldn't list the chats: ${model.chatsError}") }
                         model.fetched && list.isEmpty() -> item { Empty("No chats yet. Ask the assistant to start one.") }

@@ -8,7 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chatsServer } from './chats.js';
-import { loadConfig } from './config.js';
+import { configPath, loadConfig } from './config.js';
+import { exposedFile } from '@otto/cli/expose';
+import { servePort } from './ports.js';
 import { rtcLib } from './rtc.js';
 import { Link } from './link.js';
 import { proxy } from './proxy.js';
@@ -63,6 +65,8 @@ link.on('pipe', (service: string, s: net.Socket) => {
     up.on('close', () => s.destroy());
     return;
   }
+  // A port this machine exposed (otto expose; ports.ts): the pipe's bytes both ways. Any other port: refused.
+  if (servePort(service, s, exposedFile(configPath()))) return;
   s.destroy();
 });
 link.start();

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'smol-toml';
+import type { ExposeConfig } from './expose.js';
 
 export interface Config {
   /** The box's tailnet address: where the phone dials in. */
@@ -33,6 +34,8 @@ export interface Config {
   /** [relay] door_port, door_host: the tunnel over WebSockets (door.ts), for the edge to reach; null without a port. */
   doorPort: number | null;
   doorHost: string;
+  /** [expose]: machines' ports at <name>.<domain> (expose.ts). */
+  expose: ExposeConfig;
 }
 
 const home = os.homedir();
@@ -47,7 +50,7 @@ export function loadConfig(file = configPath()): Config {
   try { t = parse(fs.readFileSync(file, 'utf8')) as Record<string, any>; } catch (e: any) {
     if (e.code !== 'ENOENT') throw new Error(`${file}: ${e.message}`);
   }
-  const relay = t.relay ?? {}, phone = t.phone ?? {}, voice = t.voice ?? {}, devices = t.devices ?? {};
+  const relay = t.relay ?? {}, phone = t.phone ?? {}, voice = t.voice ?? {}, devices = t.devices ?? {}, expose = t.expose ?? {};
   const token = (f: string) => {
     try { return fs.readFileSync(expand(f), 'utf8').trim(); } catch {
       throw new Error(`no token at ${f} (set phone.token_file in ${file})`);
@@ -70,6 +73,14 @@ export function loadConfig(file = configPath()): Config {
     voiceDevice: voice.device ?? null,
     doorPort: relay.door_port ?? null,
     doorHost: relay.door_host ?? '127.0.0.1',
+    expose: {
+      file: expand(expose.file ?? path.join(path.dirname(expand(devices.registry ?? '~/.config/otto/devices.json')), 'exposed.json')),
+      domain: typeof expose.domain === 'string' && expose.domain ? expose.domain.toLowerCase() : null,
+      port: expose.port ?? null,
+      host: expose.host ?? '127.0.0.1',
+      reserved: Array.isArray(expose.reserved) ? expose.reserved.map(String) : [],
+      requireUser: expose.require_user !== false,
+    },
   };
 }
 

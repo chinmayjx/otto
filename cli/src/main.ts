@@ -10,6 +10,7 @@ import { serversCommand, sessions } from './sessions.js';
 import { exec } from './exec.js';
 import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
+import { expose, unexpose } from './expose.js';
 import { loadConfig, session, relay, browser, phone, saveShot, desktopShot, pairing, pairingLink, OttoError } from './lib.js';
 
 const HELP = `otto: the phone, its browser and the box's desktop, for agents and people
@@ -129,6 +130,13 @@ Sessions (the user's Claude Code sessions, read from what Claude Code keeps on d
                                            starts one (in tmux "rcf-…", bringing back its last chat) or stops it
                                            with its chats. A new one: run "claude remote-control" in the folder once
 
+Exposed ports (a port on this machine at a web address of its own, through the hub, behind its login):
+  otto expose <port> [--name N]            https://N.<domain> serves 127.0.0.1:<port> here (without --name:
+                                           <machine>-<port>); the first machine to ask gets a name, and asking
+                                           again moves it to the new port. Only ports exposed here are reachable
+  otto expose --list [--json]              every exposed name on the hub: its address, machine and port
+  otto unexpose <name>                     takes this machine's name back
+
 Another machine:
   otto exec --device D [--cwd DIR] [--timeout S] -- <command>
                                            runs it there (bash -lc; 60 s, up to 600), its output here, its exit
@@ -154,7 +162,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };
@@ -348,6 +356,12 @@ async function main(argv: string[]) {
 
     case 'exec':
       return exec(config, argv.slice(1), out);
+
+    case 'expose':
+      return expose(config, parseArgs(argv.slice(1)), out);
+
+    case 'unexpose':
+      return unexpose(config, parseArgs(argv.slice(1)), out);
 
     case 'setup':
       return setup(config, parseArgs(argv.slice(1)), out);

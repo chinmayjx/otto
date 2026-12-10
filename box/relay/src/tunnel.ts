@@ -65,7 +65,7 @@ import { PhoneKeys, signedHello } from './phone-keys.js';
 const PING_MS = 30_000;
 const SILENCE_MS = Number(process.env.OTTO_DEVICE_SILENCE_MS) || 90_000;
 
-export type Service = 'devtools' | 'device' | 'sessions' | 'bots';
+export type Service = 'devtools' | 'device' | 'sessions' | 'bots' | `port:${number}`;
 
 /** What the relay serves the app on a pipe the app dials. */
 export const DIALS = new Set(['box']);
@@ -152,9 +152,12 @@ export class Tunnel extends EventEmitter {
     listenDoor(host, port, s => this.accept(s), s => this.acceptPipe(s), this.log);
   }
 
-  listen(host: string, controlPort: number, pipePort: number) {
-    net.createServer(s => this.accept(s)).listen(controlPort, host, () => this.log(`tunnel on ${host}:${controlPort} (pipes ${pipePort})`));
-    net.createServer(s => this.acceptPipe(s)).listen(pipePort, host);
+  /** Its two servers, the control port's and the pipes' (for a test to close). */
+  listen(host: string, controlPort: number, pipePort: number): net.Server[] {
+    const servers = [
+      net.createServer(s => this.accept(s)).listen(controlPort, host, () => this.log(`tunnel on ${host}:${controlPort} (pipes ${pipePort})`)),
+      net.createServer(s => this.acceptPipe(s)).listen(pipePort, host),
+    ];
     setInterval(() => {
       for (const p of this.phones) this.send(p, 'ping');
       for (const d of this.devices.values()) this.send(d, 'ping');
@@ -166,6 +169,7 @@ export class Tunnel extends EventEmitter {
         d.sock.destroy();
       }
     }, Math.min(15_000, SILENCE_MS / 3)).unref();
+    return servers;
   }
 
   /** Drops a device's link, telling it why. */
@@ -327,6 +331,7 @@ export class Tunnel extends EventEmitter {
     const refuse = (why: string) => {
       this.log(`tunnel: device ${name} refused (${why}) from ${address}`);
       sock.end(`no ${why}\n`);
+      setTimeout(() => sock.destroy(), 1000).unref(); // over the door, a device's end alone never closes it
     };
     if (!name || !/^[\w.-]{1,64}$/.test(name)) return void sock.end('no bad name\n');
     if (w[0] === 'register') return refuse('this hub takes machines by key now: update Otto here and run otto setup again');
@@ -368,7 +373,9 @@ export class Tunnel extends EventEmitter {
     const timer = setTimeout(() => refuse('no signature'), 10_000);
     const onData = (c: Buffer) => {
       buf += c;
-      const nl = buf.indexOf('\n');
+      let nl = buf.indexOf('\n');
+      // A device from before 2026-12-10 can send its "ping" before the signature: it isn't one, skip it
+      while (nl >= 0 && buf.slice(0, nl).trim() === 'ping') { buf = buf.slice(nl + 1); nl = buf.indexOf('\n'); }
       if (nl < 0) { if (buf.length > 4096) { clearTimeout(timer); sock.destroy(); } return; }
       clearTimeout(timer);
       sock.off('data', onData);

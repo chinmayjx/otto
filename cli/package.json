@@ -11,7 +11,8 @@
     "./sessions": "./dist/sessions.js",
     "./peer": "./dist/peer.js",
     "./key": "./dist/key.js",
-    "./access": "./dist/access.js"
+    "./access": "./dist/access.js",
+    "./expose": "./dist/expose.js"
   },
   "scripts": {
     "build": "tsc -p .",
