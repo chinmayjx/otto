@@ -11,6 +11,9 @@
 //   cwd          where chats it's asked to start begin, when no folder is given (~/code, or ~ without it)
 //   chats        false: this machine has no chats to serve (the assistant's container)
 //   exec         false: the hub can't run commands here (otto exec); on by default
+//   exec_from    the machines this one takes commands from (otto exec --device <this>), by their names on the hub;
+//                "hub" is the hub's own CLI. It always takes its own (and the hub's, when it is the hub: no local_port).
+//                None by default: a machine joins taking no one's commands.
 //   files        false: the app can't see this machine's files; on by default
 //   terminal     false: no terminal for the app (it needs tmux and python3); on by default
 //   terminal_session   the tmux session the app's terminal attaches to ("phone")
@@ -21,10 +24,15 @@
 //                own login, into that user's session), the password being that user's
 //   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
 //                assistant: its voice, schedules, otto send)
+//   [device.forward.<name>] url   a service on this machine the app reaches through the hub (forward.ts): its
+//                requests at /fwd/<name>/… go to url as they are. headers: added to each ({ "x-hub-via" = "…" }).
+//                On the hub's host: the artifact hub's owner listener (artifacts) and the devbox panel (panel).
+//                machines: the requests machines may make of it too ("METHOD /path", * a segment); the app makes any.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'smol-toml';
+import type { Forward } from './forward.js';
 
 export interface DeviceConfig {
   name: string;
@@ -39,6 +47,7 @@ export interface DeviceConfig {
   cwd: string;
   chats: boolean;
   exec: boolean;
+  execFrom: string[];
   files: boolean;
   terminal: boolean;
   terminalSession: string;
@@ -53,7 +62,12 @@ export interface DeviceConfig {
   desktopDisplay: { w: number; h: number } | null;
   /** otto-bots' port on this machine, when the relay reaches it through this link. */
   botsPort: number | null;
+  /** Services on this machine the app reaches at /fwd/<name>/… ([device.forward.<name>]). */
+  forward: Record<string, Forward>;
 }
+
+// What a machine serves already: a forward can't take one of these names.
+const TAKEN = new Set(['sessions', 'exec', 'files', 'terminal', 'desktop', 'status', 'bots', 'rtc']);
 
 const home = os.homedir();
 export const expand = (p: string) => p.replace(/^~(?=\/|$)/, home);
@@ -83,6 +97,7 @@ export function loadConfig(file = configPath()): DeviceConfig {
     cwd: expand(d.cwd ?? (fs.existsSync(code) ? code : home)),
     chats: d.chats ?? true,
     exec: d.exec ?? true,
+    execFrom: names(d.exec_from, file),
     files: d.files ?? true,
     terminal: d.terminal ?? true,
     terminalSession: d.terminal_session ?? 'phone',
@@ -92,7 +107,34 @@ export function loadConfig(file = configPath()): DeviceConfig {
     desktopUser: d.desktop?.user ?? null,
     desktopDisplay: size(d.desktop?.display),
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
+    forward: forwards(d.forward ?? {}),
   };
+}
+
+function names(v: unknown, file: string): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every(n => typeof n === 'string' && /^[\w.-]{1,64}$/.test(n))) {
+    throw new Error(`[device] exec_from in ${file} should be a list of machine names, like ["devbox"]`);
+  }
+  return v.map(n => n.toLowerCase());
+}
+
+function forwards(t: Record<string, any>): Record<string, Forward> {
+  const out: Record<string, Forward> = {};
+  for (const [name, f] of Object.entries(t)) {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(name) || TAKEN.has(name)) throw new Error(`[device.forward.${name}]: a name like "artifacts", not one of ${[...TAKEN].join(', ')}`);
+    let url: URL;
+    try { url = new URL(String(f?.url)); } catch { throw new Error(`[device.forward.${name}] url should be like "http://127.0.0.1:8080"`); }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`[device.forward.${name}] url: http or https only`);
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(f?.headers ?? {})) headers[k.toLowerCase()] = String(v);
+    const machines = f?.machines ?? [];
+    if (!Array.isArray(machines) || !machines.every(r => typeof r === 'string' && /^[A-Z]+ \/\S*$/.test(r))) {
+      throw new Error(`[device.forward.${name}] machines: a list like ["GET /api/artifacts", "PATCH /api/artifacts/*"]`);
+    }
+    out[name] = { url, headers, machines };
+  }
+  return out;
 }
 
 /** "1080x2160" as a size; null when not set. */

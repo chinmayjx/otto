@@ -61,6 +61,7 @@ export function serve(port: number, browser: Browser, device: Device, sessions: 
     };
     try {
       if (await devices.serve(req, res, caller)) return;
+      if (devices.serveForward(req, res, caller)) return; // a service a machine passes through: it decides
       // With otto-bots on another machine, the CLI here reaches it through this API.
       if (caller.kind === 'local' && bots.device && BOTS.test(req.url ?? '')) return voice(req, res, bots);
       if (caller.kind === 'device' && /^\/s\//.test(u.pathname)) return send(404, 'not found');

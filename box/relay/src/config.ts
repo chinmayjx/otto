@@ -15,6 +15,10 @@ export interface Config {
   localPort: number;
   /** What the app presents on the tunnel (given to it at pairing). */
   token: string;
+  /** The phones' enrolled keys (phone-keys.ts): [phone] keys_file, beside the devices' registry by default. */
+  phoneKeysFile: string;
+  /** [phone] require_key: an app without a key is turned away. */
+  requireKey: boolean;
   /** Where the relay keeps which group is whose. */
   stateFile: string;
   /** Where clips from the phone are kept (clips.ts). */
@@ -26,15 +30,9 @@ export interface Config {
   devicesState: string;
   /** The device otto-bots runs on (the assistant's container), when it isn't this machine: [voice] device. */
   voiceDevice: string | null;
-  /** The devices' components for the app (files, and later status, terminal, desktop): served on loopback at
-   *  [relay] web_port, given HTTPS on the tailnet by tailscale serve at [relay] web_url (docs/device-components.md). */
-  webPort: number;
-  /** [relay] web_host: 127.0.0.1, or (the relay in a container) the address the host reaches it at. */
-  webHost: string;
   /** [relay] door_port, door_host: the tunnel over WebSockets (door.ts), for the edge to reach; null without a port. */
   doorPort: number | null;
   doorHost: string;
-  webUrl: string | null;
 }
 
 const home = os.homedir();
@@ -62,17 +60,16 @@ export function loadConfig(file = configPath()): Config {
     localPort: relay.local_port ?? 9334,
     // One token for the app. Before the tunnel it had one per link; the browser link's carries on.
     token: token(phone.token_file ?? phone.browser_token_file ?? '~/.config/otto/token'),
+    phoneKeysFile: expand(phone.keys_file ?? path.join(path.dirname(expand(devices.registry ?? '~/.config/otto/devices.json')), 'phone-keys.json')),
+    requireKey: phone.require_key === true,
     stateFile: expand(relay.state_file ?? '~/.local/state/otto/relay.json'),
     clipsDir: expand(relay.clips_dir ?? '~/.local/state/otto/clips'),
     voicePort: voice.port ?? 9336,
     devicesFile: expand(devices.registry ?? '~/.config/otto/devices.json'),
     devicesState: expand(devices.state_file ?? '~/.local/state/otto/devices.json'),
     voiceDevice: voice.device ?? null,
-    webPort: relay.web_port ?? 9335,
-    webHost: relay.web_host ?? '127.0.0.1',
     doorPort: relay.door_port ?? null,
     doorHost: relay.door_host ?? '127.0.0.1',
-    webUrl: relay.web_url ?? null,
   };
 }
 

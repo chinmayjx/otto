@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parse } from 'smol-toml';
+import { accessHeaders } from './access.js';
 
 const home = os.homedir();
 
@@ -52,14 +53,24 @@ export interface Pairing {
   port: number;
   pipePort: number;
   token: string;
-  hub: string;
-  artifacts: string;
+  /** Optional with a door: the app reaches the hub's services through its pipes then. */
+  hub?: string;
+  artifacts?: string;
   publicArtifacts?: string;
   panel?: string;
   /** otto, or otto-dev for the dev app ([box] pair_scheme). */
   scheme?: string;
   /** The hub's door ([phone] door_url: wss://door.<domain>): the app's tunnel goes there, over the internet. */
   door?: string;
+  /** The phone's own service token for the door ([phone] door_access_file, as cli/src/access.ts reads it). */
+  access?: { id: string; secret: string };
+}
+
+function phoneAccess(file: string) {
+  let h: Record<string, string>;
+  try { h = accessHeaders(file); } catch (e: any) { throw new OttoError(e.message); }
+  if (!h['CF-Access-Client-Id']) throw new OttoError(`no ${file}: [phone] door_access_file names it`);
+  return { id: h['CF-Access-Client-Id'], secret: h['CF-Access-Client-Secret'] };
 }
 
 export function pairing(box?: string): Pairing {
@@ -84,12 +95,13 @@ export function pairing(box?: string): Pairing {
     port: relay.tunnel_port ?? relay.browser_port ?? 9401,
     pipePort: relay.pipe_port ?? 9402,
     token: token(phone.token_file ?? phone.browser_token_file ?? '~/.config/otto/token'),
-    hub: need(phone.hub_url, '[phone] hub_url'),
-    artifacts: need(phone.artifacts_url, '[phone] artifacts_url'),
+    hub: phone.door_url && !phone.hub_url ? undefined : need(phone.hub_url, '[phone] hub_url'),
+    artifacts: phone.door_url && !phone.artifacts_url ? undefined : need(phone.artifacts_url, '[phone] artifacts_url'),
     publicArtifacts: phone.public_artifacts_url || undefined,
     panel: phone.panel_url || undefined,
     scheme: t.box?.pair_scheme || 'otto',
     door: phone.door_url ? String(phone.door_url).replace(/\/+$/, '') : undefined,
+    access: phone.door_access_file ? phoneAccess(String(phone.door_access_file).replace(/^~(?=\/|$)/, home)) : undefined,
   };
 }
 
@@ -100,12 +112,13 @@ export function pairingLink(p: Pairing): string {
     port: String(p.port),
     pipe_port: String(p.pipePort),
     token: p.token,
-    hub: p.hub,
-    artifacts: p.artifacts,
   });
+  if (p.hub) q.set('hub', p.hub);
+  if (p.artifacts) q.set('artifacts', p.artifacts);
   if (p.publicArtifacts) q.set('public_artifacts', p.publicArtifacts);
   if (p.panel) q.set('panel', p.panel);
   if (p.door) q.set('door', p.door);
+  if (p.access) { q.set('access_id', p.access.id); q.set('access_secret', p.access.secret); }
   return `${p.scheme ?? 'otto'}://pair?${q}`;
 }
 

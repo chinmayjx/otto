@@ -45,8 +45,33 @@ is what authenticates it, so none of this is on a web address anyone else can re
   (binary ones as array buffers). The page sees a WebSocket all the same; noVNC and xterm don't know the difference.
 - The app knows a hub serves them this way from `GET /devices` (`pipes: true`).
 - The desktop goes direct when it can (next section).
-- Older apps used a tailnet-only web address (`[relay] web_port`, `web_url`, `GET /devices` says `web`). The relay
-  still serves it until they've updated; then it goes.
+- The relay's old tailnet-only web address (`[relay] web_port`), for apps before 61, is gone.
+
+## The hub's services: artifacts and panel
+
+The artifact hub and the devbox panel run beside the hub, not on a user's machine. The app reaches them the same
+way, through a machine that serves them:
+
+- A device can pass services on its own machine through to the app: `[device.forward.<name>] url = "…"` (and
+  `headers`, added to each request). It lists them in `serves`. The relay serves `/devices/<machine>/fwd/<name>/…`,
+  any method, to the app only; the device sends it on to the url as it is, minus cookies and authorization, and
+  rewrites a redirect back to its own path (`box/device/src/forward.ts`). The hub's host runs such a device
+  (`otto setup --no-agents`, then chats, exec, files, terminal and status off) forwarding `artifacts` (the artifact
+  hub's owner listener, which marks requests as the owner's) and `panel`.
+- The app learns which machine serves which from `GET /devices` and gives each service a page origin of its own,
+  `http://<service>.otto-relay` (`HubServices` in `ui/Api.kt`); its HTTP client maps that onto the relay's fwd path on
+  the pipes and follows redirects itself. A machine that serves none of sessions, files, terminal, desktop or status
+  isn't listed in the app's machine menu.
+- A WebView can intercept a page's requests but not see their bodies, nor answer with a redirect. So the app frames
+  a service's pages itself (`AppWeb.kt`): GETs through `shouldInterceptRequest`, and a small script in each page
+  that sends its other requests (fetch, with a body) through a message listener only these origins get
+  (`ottoHttp`), the answer coming back the same way.
+- Machines reach a forwarded service too, for what its `machines` lists ("METHOD /path", `*` one segment): the
+  relay tells the device who asks (`x-otto-from`: `phone`, a machine's name, or `hub`), and the device refuses a
+  machine anything else. On the hub's host, artifacts lists the artifact CLI's calls (list, publish, share or unshare,
+  delete), so `otto artifact` works from any machine with nothing but its link (cli/src/artifacts.ts).
+- Pairing carries the door and the token only; `hub`, `artifacts` and `panel` URLs are needed only without a door.
+  `public_artifacts` stays: it's what shared links point at.
 
 ## The desktop over WebRTC
 
@@ -122,3 +147,13 @@ panel's, since it answers while the devbox is off); every other machine's comes 
 5. The devbox on all of it: the app reaches its files, terminal and desktop through otto-device. Its desktop is still
    devbox-hub's units (the same as `linux-virtual`'s), and devbox-hub's own terminal and websockify keep serving its
    browser pages (:8446/desktop, /terminal) until those move too.
+
+## The phone's key
+
+The app makes a P-256 key pair in the Android Keystore (`PhoneKey.kt`; in StrongBox where the phone has one), whose
+private half never leaves it. Its tunnel's first line carries the public half: `hello <package> <token> 3 <key>`. The
+hub keeps a key it doesn't know if the pairing token is right (`[phone] keys_file`, box/relay/src/phone-keys.ts), then
+sends a fresh `challenge <nonce>`; the app signs `otto-phone <package> <nonce>` and is let in on `ok`. With
+`[phone] require_key = true` an app with the token alone is turned away: once every phone in use has enrolled, the
+token only lets a new phone in, and can be changed. A hub from before keys doesn't challenge; the app goes on after a
+few seconds, its token having let it in.

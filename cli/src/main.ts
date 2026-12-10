@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // otto: the phone, its browser, the box's desktop and artifacts, for agents and people. Run `otto help`.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { bot } from './bots.js';
 import { channel, schedule, send } from './schedules.js';
 import { sessions } from './sessions.js';
 import { exec } from './exec.js';
+import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
 import { loadConfig, session, relay, browser, phone, saveShot, desktopShot, pairing, pairingLink, OttoError } from './lib.js';
 
@@ -60,7 +62,9 @@ The second screen and status:
   otto status                              the phone's links, tabs and sessions
   otto pair [--send] [--box HOST] [--qr]   the Otto app's pairing link for this box (--send: open it on the
                                            phone through its tunnel; --qr: also as a QR code)
-  otto artifact ...                        publish and list artifacts (the artifact CLI)
+  otto artifact publish <file> [--title T] [--description D] [--artifact ID] [--note N]
+                                           publish a file for the user (or the next version of one) through the
+                                           hub; prints its markdown link. Also: list [query], share|unshare <id>, rm <id>
 
 Clips (what the user collected on the phone for you: text, screenshots, notes on an artifact):
   otto clip <id>                           the clip: its text, its source, and the paths of its images
@@ -100,7 +104,8 @@ Devices (the user's machines on the Otto hub, each linked to it by otto-device):
                                            code, or once you approve it on the phone), write [device] into the
                                            config, and run otto-device as a service (again: joins again, with a new
                                            key). Options: --name N --port 9401 --pipe-port 9402 --local-port 9334
-                                           --no-service
+                                           --no-service --no-agents (leave this machine's agents as they are: a
+                                           machine that only serves the hub, or a second device on one machine)
 
 Sessions (the user's Claude Code sessions, read from what Claude Code keeps on disk; --device: on that machine):
   otto sessions list [--device D|all] [--all] [--limit N] [--json]
@@ -118,7 +123,8 @@ Sessions (the user's Claude Code sessions, read from what Claude Code keeps on d
 Another machine:
   otto exec --device D [--cwd DIR] [--timeout S] -- <command>
                                            runs it there (bash -lc; 60 s, up to 600), its output here, its exit
-                                           code otto's; the machine logs each run ([device] exec = false: off).
+                                           code otto's; the machine logs each run, and takes commands only from
+                                           itself and the machines in its [device] exec_from.
                                            Quote the command as one string: '~' and '$…' are then that machine's
 
 Bots (chat bots, each one long-running agent conversation on this box; the otto-bots service runs them):
@@ -139,7 +145,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-wake', 'no-service', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };
@@ -306,7 +312,7 @@ async function main(argv: string[]) {
         await relay(config, 'DELETE', `/clips/${encodeURIComponent(need(a._[0], 'a clip id'))}`);
         return out('deleted');
       }
-      return out(clipText(await (await relay(config, 'GET', `/clips/${encodeURIComponent(cmd)}`)).json()));
+      return out(clipText(await localClip(config, await (await relay(config, 'GET', `/clips/${encodeURIComponent(cmd)}`)).json())));
     }
 
     case 'bot': case 'bots':
@@ -334,14 +340,40 @@ async function main(argv: string[]) {
       return setup(config, parseArgs(argv.slice(1)), out);
 
     case 'artifact': {
-      // The artifact hub's own CLI, until it moves into hub/artifacts.
-      const r = spawnSync('artifact', argv.slice(1), { stdio: 'inherit' });
-      if (r.error) throw new OttoError("the artifact command isn't installed on this box");
-      process.exitCode = r.status ?? 1;
-      return;
+      const short: Record<string, string> = { '-t': '--title', '-d': '--description', '-a': '--artifact', '-n': '--note' };
+      try {
+        return await artifact(config, parseArgs(argv.slice(1).map(x => short[x] ?? x)), out);
+      } catch (e: any) {
+        // A hub with no artifacts service yet: the artifact hub's own CLI, over the tailnet, where it's installed.
+        if (!/no machine on the hub serves/.test(e.message)) throw e;
+        const r = spawnSync('artifact', argv.slice(1), { stdio: 'inherit' });
+        if (r.error) throw e;
+        process.exitCode = r.status ?? 1;
+        return;
+      }
     }
   }
   throw new OttoError(`unknown command: otto ${[group, cmd].filter(Boolean).join(' ')} (see otto help)`);
+}
+
+/**
+ * The clip with its images where this machine can open them: on the hub, its own folder; elsewhere (the folder is
+ * the hub's, not here) copies fetched through the link into ~/.cache/otto/clips/<id>.
+ */
+async function localClip(config: ReturnType<typeof loadConfig>, c: any): Promise<any> {
+  if (!c.images?.length || fs.existsSync(path.join(c.dir, c.images[0].file))) return c;
+  if (!/^[\w-]{1,32}$/.test(String(c.id))) throw new OttoError(`odd clip id from the hub: ${c.id}`);
+  const dir = path.join(os.homedir(), '.cache/otto/clips', c.id);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const i of c.images) {
+    const file = path.basename(String(i.file));
+    const to = path.join(dir, file);
+    if (!fs.existsSync(to)) {
+      const r = await relay(config, 'GET', `/clips/${encodeURIComponent(c.id)}/${encodeURIComponent(file)}`);
+      fs.writeFileSync(to, Buffer.from(await r.arrayBuffer()));
+    }
+  }
+  return { ...c, dir };
 }
 
 /** A clip, as an agent reads it: the text, the artifact and its notes, the images' paths. */

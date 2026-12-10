@@ -1468,7 +1468,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         val rows = intArrayOf(CHATS, TERMINAL, FILES, DESKTOP, DEVBOX).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
         // With the hub not answering, no machine can be reached through it: none shows online.
         val down = devicesModel.hubDown
-        val machines = devicesModel.devices.filter { it.hasChats || it.isBox }.map { if (down) it.copy(online = false) else it }
+        val machines = devicesModel.devices.filter { it.isMachine && (it.hasChats || it.isBox) }.map { if (down) it.copy(online = false) else it }
         val ordered = machines.filter { it.online } + machines.filter { !it.online }
         val here = if (viewer != null) viewerSection() else tab
         val note = if (down) "Can't reach the hub${boxName?.let { " ($it)" } ?: ""}: it's off, or this phone is offline" else null

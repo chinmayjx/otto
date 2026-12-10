@@ -74,6 +74,9 @@ data class DeviceItem(
      */
     val isBox get() = panelBox ?: (hub && serves?.contains("bots") != true)
 
+    /** A machine someone opens (chats, files, a terminal…), not one that only passes services through (the hub's host). */
+    val isMachine get() = serves == null || serves.any { it in setOf("sessions", "files", "terminal", "desktop", "status") }
+
     companion object {
         fun parse(o: JSONObject): DeviceItem {
             val info = o.optJSONObject("info") ?: JSONObject()
@@ -205,6 +208,7 @@ class DevicesModel(private val ctx: Context) {
                     o.str("web")?.let { putString("web", it) }
                     putBoolean("pipes", o.optBoolean("pipes"))
                 }.apply()
+                HubServices.learn(ctx, ds) // which machine passes the artifact hub and the panel through
                 Store.write(ctx, "devices", text)
                 if (ds != devices || hubDown) { devices = ds; hubDown = false; then(ds) }
             } catch (_: Exception) {

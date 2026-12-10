@@ -6,6 +6,11 @@
 // Control connection (TCP, the control port), lines of UTF-8 text ending in \n:
 //   app to relay:  hello <package> <token> [<version>]   first line; version 2 speaks this tunnel (no version:
 //                                                        an older app: a browser link only, no device API)
+//                  hello <package> <token|-> 3 <key>     an app with a key (phone-keys.ts: SPKI DER, base64, P-256
+//                                                        from the Keystore): answered "challenge <nonce>"; it signs
+//                                                        "otto-phone <package> <nonce>" and sends "sig <base64>";
+//                                                        then "ok", or "no <reason>" and closed. A key the hub doesn't
+//                                                        know is kept first, if the token is right ([phone] keys_file)
 //                  info <json>                           the phone: {"device", "android", "app", "versionCode"}
 //                  browser up | browser down             the browser (its own process) came up or went away;
 //                                                        "up" is followed by a "tab" line for each live tab
@@ -55,6 +60,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { listenDoor } from './door.js';
+import { PhoneKeys, signedHello } from './phone-keys.js';
 
 const PING_MS = 30_000;
 const SILENCE_MS = Number(process.env.OTTO_DEVICE_SILENCE_MS) || 90_000;
@@ -138,7 +144,8 @@ export class Tunnel extends EventEmitter {
   readonly devices = new Map<string, DevicePeer>();
   private pipes = new Map<string, Waiting>();
 
-  constructor(private token: string, private log = console.log, private check: DeviceCheck | null = null) { super(); }
+  constructor(private token: string, private log = console.log, private check: DeviceCheck | null = null,
+    private phoneKeys: PhoneKeys = new PhoneKeys(null), private requireKey = false) { super(); }
 
   /** The tunnel over WebSockets (door.ts), beside or instead of its TCP ports. */
   listenDoor(host: string, port: number) {
@@ -200,7 +207,25 @@ export class Tunnel extends EventEmitter {
     sock.on('error', () => {});
     const p: Phone = { sock, app: '?', version: 1, info: {}, browser: true, tabs: new Map(), active: 0, since: Date.now() };
     let ok = false, buf = '';
+    // An app with a key: the challenge it was sent, until it signs it.
+    let asked: { nonce: string; key: crypto.KeyObject; app: string; version: number } | null = null;
     const hello = setTimeout(() => { if (!ok) sock.destroy(); }, 10_000);
+    const refuse = (why: string) => {
+      this.log(`tunnel: refused ${sock.remoteAddress}: ${why}`);
+      sock.end(`no ${why}\n`);
+      setTimeout(() => sock.destroy(), 1000).unref();
+    };
+    const welcome = (app: string, version: number) => {
+      clearTimeout(hello);
+      ok = true;
+      p.app = app;
+      p.version = version;
+      p.browser = p.version < 2; // a newer app says when its browser is up
+      p.active = Date.now();
+      this.phones.add(p);
+      this.log(`tunnel: ${app} connected${p.version < 2 ? ' (browser link only)' : ''}${asked ? ' (its key)' : ''}`);
+      this.emit('phone', p);
+    };
     sock.on('data', d => {
       buf += d;
       if (!ok && buf.length > 4096) return void sock.destroy();
@@ -208,27 +233,44 @@ export class Tunnel extends EventEmitter {
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
+        if (!ok && asked) {
+          const [w, sig] = line.split(' ');
+          if (w !== 'sig' || !signedHello(asked.key, asked.app, asked.nonce, sig ?? '')) return void refuse('bad signature');
+          sock.write('ok\n');
+          welcome(asked.app, asked.version);
+          continue;
+        }
         if (!ok) {
-          const [w, app, token, version] = line.split(' ');
+          const [w, app, token, version, key] = line.split(' ');
           if ((w === 'device' || w === 'join' || w === 'register') && this.check) {
             clearTimeout(hello);
             sock.removeAllListeners('data');
             sock.removeAllListeners('close');
             return void this.acceptDevice(sock, line, buf);
           }
-          if (w !== 'hello' || !same(token, this.token)) {
+          if (w !== 'hello' || !app) {
             this.log(`tunnel: refused ${sock.remoteAddress}`);
             return void sock.destroy();
           }
-          clearTimeout(hello);
-          ok = true;
-          p.app = app;
-          p.version = Number(version) || 1;
-          p.browser = p.version < 2; // a newer app says when its browser is up
-          p.active = Date.now();
-          this.phones.add(p);
-          this.log(`tunnel: ${app} connected${p.version < 2 ? ' (browser link only)' : ''}`);
-          this.emit('phone', p);
+          if (key) {
+            // Its key: known, or kept now on the pairing token; then a fresh challenge, signed.
+            const k = publicKey(key);
+            if (!k) return void refuse('not a key this hub takes');
+            if (!this.phoneKeys.has(key)) {
+              if (!same(token, this.token)) return void refuse('unknown key, and no token to enroll it');
+              const e = this.phoneKeys.enroll(app, key, sock.remoteAddress);
+              this.log(`tunnel: ${app} enrolled its key ${e.id}`);
+            }
+            asked = { nonce: crypto.randomBytes(24).toString('base64url'), key: k, app, version: Number(version) || 3 };
+            sock.write(`challenge ${asked.nonce}\n`);
+            continue;
+          }
+          if (this.requireKey) return void refuse('a key, please (this hub requires one: update the Otto app)');
+          if (!same(token, this.token)) {
+            this.log(`tunnel: refused ${sock.remoteAddress}`);
+            return void sock.destroy();
+          }
+          welcome(app, Number(version) || 1);
           continue;
         }
         this.control(p, line);

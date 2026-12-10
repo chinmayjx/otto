@@ -7,14 +7,55 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // The services' APIs, as the web UI (otto/web) uses them: the artifact hub's /api/artifacts…, the box's hub's
-// /api/fs/…, and the control panel's /api/status|metrics|start|stop. Where they are comes from pairing.
+// /api/fs/…, and the control panel's /api/status|metrics|start|stop. Where they are: the hub's services
+// (HubServices), on the app's pipes; else, from an older pairing, their tailnet addresses.
 
 private fun base(s: String) = s.trimEnd('/')
 
-fun artifactsBase(ctx: Context) = base(Pairing.load(ctx)?.artifactsUrl ?: "")
+fun artifactsBase(ctx: Context) = HubServices.base(ctx, "artifacts") ?: base(Pairing.load(ctx)?.artifactsUrl ?: "")
+/** The artifact hub's address for a browser and for links others open: its public one. */
 fun publicArtifactsBase(ctx: Context) = base(Pairing.load(ctx)?.let { it.publicArtifactsUrl.ifEmpty { it.artifactsUrl } } ?: "")
 fun hubBase(ctx: Context) = base(Pairing.load(ctx)?.hubUrl ?: "")
-fun panelBase(ctx: Context) = base(Pairing.load(ctx)?.panelUrl ?: "")
+fun panelBase(ctx: Context) = HubServices.base(ctx, "panel") ?: base(Pairing.load(ctx)?.panelUrl ?: "")
+
+/**
+ * Services a machine passes through to the app (box/device/src/forward.ts): on the hub's host, the artifact hub
+ * (artifacts) and the devbox panel (panel). The app reaches one at an address of its own, http://<service>.otto-relay,
+ * which Net and the framed pages (AppWeb.frame) send to /devices/<machine>/fwd/<service>/… on its pipes. An address
+ * of its own, not a path, so the service's pages keep their links (/api/…, /static/…) as they are.
+ */
+object HubServices {
+    private const val SUFFIX = ".otto-relay"
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("hub-services", Context.MODE_PRIVATE)
+
+    /** From the machines' list: which machine passes each service through (an online one first). */
+    fun learn(ctx: Context, devices: List<DeviceItem>) {
+        val e = prefs(ctx).edit().clear()
+        for (s in devices.flatMap { it.serves.orEmpty() }.toSet() - MACHINE) {
+            val d = devices.firstOrNull { it.online && it.serves?.contains(s) == true } ?: devices.first { it.serves?.contains(s) == true }
+            e.putString(s, d.name)
+        }
+        e.apply()
+    }
+
+    /** The app's address for a service, when a machine passes it through and the hub serves the pipes. */
+    fun base(ctx: Context, service: String): String? =
+        if (prefs(ctx).getString(service, null) != null && DeviceWeb.pipes(ctx)) "http://$service$SUFFIX" else null
+
+    fun isService(host: String?) = host != null && host.endsWith(SUFFIX) && host.length > SUFFIX.length
+
+    /** http://<service>.otto-relay/<path> as the request on the pipes: http://otto-relay/devices/<machine>/fwd/<service>/<path>. */
+    fun resolve(ctx: Context, url: okhttp3.HttpUrl): okhttp3.HttpUrl? {
+        if (!isService(url.host)) return null
+        val service = url.host.removeSuffix(SUFFIX)
+        val machine = prefs(ctx).getString(service, null) ?: return null
+        return url.newBuilder().host("otto-relay")
+            .encodedPath("/devices/${Uri.encode(machine)}/fwd/$service${url.encodedPath}").build()
+    }
+
+    /** What every machine can serve: not a service passed through. */
+    private val MACHINE = setOf("sessions", "exec", "files", "terminal", "desktop", "status", "bots", "rtc")
+}
 
 /** An artifact in the list. */
 data class ArtifactItem(

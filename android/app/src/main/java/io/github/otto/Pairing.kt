@@ -33,11 +33,15 @@ data class Pairing(
     /** The hub's door (wss://door.<domain>): the tunnel over WebSockets, over the internet. Set, the tunnel goes
      *  there instead of to box's ports (Door.kt). */
     val door: String = "",
+    /** The door's service token (Cloudflare Access): sent with each connection to the door, once it's behind Access. */
+    val accessId: String = "",
+    val accessSecret: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("box", box).put("port", port).put("pipePort", pipePort).put("token", token)
         .put("hubUrl", hubUrl).put("artifactsUrl", artifactsUrl)
         .put("publicArtifactsUrl", publicArtifactsUrl).put("panelUrl", panelUrl).put("door", door)
+        .put("accessId", accessId).put("accessSecret", accessSecret)
 
     /** What the web UI is told (no tokens): see otto/web/config.js. */
     fun webConfig(): JSONObject = JSONObject()
@@ -77,6 +81,8 @@ data class Pairing(
             publicArtifactsUrl = o.optString("publicArtifactsUrl"),
             panelUrl = o.optString("panelUrl"),
             door = o.optString("door"),
+            accessId = o.optString("accessId"),
+            accessSecret = o.optString("accessSecret"),
         )
 
         /** A pairing link, or why it isn't one. */
@@ -99,11 +105,13 @@ data class Pairing(
                 port = if (door.isEmpty()) port("port", "browser_port") else opt("port")?.toIntOrNull() ?: 0,
                 pipePort = if (door.isEmpty()) port("pipe_port") else opt("pipe_port")?.toIntOrNull() ?: 0,
                 token = need("token", "browser_token"),
-                hubUrl = url("hub", true),
-                artifactsUrl = url("artifacts", true),
+                hubUrl = url("hub", door.isEmpty()),
+                artifactsUrl = url("artifacts", door.isEmpty()),
                 publicArtifactsUrl = url("public_artifacts", false),
                 panelUrl = url("panel", false),
                 door = door,
+                accessId = opt("access_id") ?: "",
+                accessSecret = opt("access_secret") ?: "",
             )
         }
     }

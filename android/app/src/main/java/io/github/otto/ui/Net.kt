@@ -22,8 +22,9 @@ import kotlin.coroutines.coroutineContext
 class HttpError(val code: Int) : IOException("HTTP $code")
 
 /**
- * HTTP for the native sections: the box's hub, the artifact hub and the control panel, all on the tailnet. One
- * OkHttp client (shared with Coil's image loader), and small JSON files for what lists show first (Store).
+ * HTTP for the native sections: the machines, the artifact hub and the control panel, on the app's pipes (or, from an
+ * older pairing, on the tailnet). One OkHttp client (shared with Coil's image loader), and small JSON files for what
+ * lists show first (Store).
  */
 object Net {
     @Volatile
@@ -34,14 +35,39 @@ object Net {
 
     fun client(ctx: Context): OkHttpClient = client ?: synchronized(this) {
         client ?: OkHttpClient.Builder()
-            // The hub's own address (a machine's files, on the app's pipes): through the pipes' client.
+            // The hub's own address (a machine's files, on the app's pipes), and a service a machine passes through
+            // (http://<service>.otto-relay, HubServices): through the pipes' client.
             .addInterceptor { chain ->
                 val r = chain.request()
-                if (r.url.host == "otto-relay") io.github.otto.Clips.client().newCall(r).execute() else chain.proceed(r)
+                when {
+                    HubServices.resolve(ctx.applicationContext, r.url) != null -> service(ctx.applicationContext, r)
+                    r.url.host == "otto-relay" -> io.github.otto.Clips.client().newCall(r).execute()
+                    HubServices.isService(r.url.host) -> throw IOException("no machine passes ${r.url.host} through")
+                    else -> chain.proceed(r)
+                }
             }
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build().also { client = it }
+    }
+
+    /**
+     * A request to a service a machine passes through (http://<service>.otto-relay), on the pipes. Its redirects are
+     * followed here, against the service's own address (the device gives them as paths from the service's root):
+     * this interceptor answers in place of the network, so OkHttp's own following never sees them.
+     */
+    private fun service(ctx: Context, first: okhttp3.Request): okhttp3.Response {
+        val pipes = io.github.otto.Clips.client().newBuilder().followRedirects(false).followSslRedirects(false).build()
+        var req = first
+        repeat(6) {
+            val r = pipes.newCall(req.newBuilder().url(HubServices.resolve(ctx, req.url)!!).build()).execute()
+            val next = if (r.isRedirect) r.header("location")?.let { req.url.resolve(it) } else null
+            if (next == null || !HubServices.isService(next.host)) return r.newBuilder().request(req).build()
+            r.close()
+            val get = r.code in 301..303 && req.method != "GET" && req.method != "HEAD"
+            req = req.newBuilder().url(next).apply { if (get) method("GET", null) }.build()
+        }
+        throw IOException("too many redirects from ${first.url.host}")
     }
 
     /** Thumbnails, images and the box's pictures: memory and disk caches, SVG too. */

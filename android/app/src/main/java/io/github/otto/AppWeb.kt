@@ -24,7 +24,10 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.otto.ui.DeviceWeb
+import io.github.otto.ui.HubServices
 import io.github.otto.ui.Net
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -157,6 +160,11 @@ object AppWeb {
         }
         web.webChromeClient = devices(ctx, popups = true)
         web.webViewClient = object : WebViewClient() {
+            // A service a machine passes through (the artifact hub's pages, at http://artifacts.otto-relay): on the
+            // app's pipes. GETs here; a page's writes come by ottoHttp below, since a WebView doesn't show their bodies.
+            override fun shouldInterceptRequest(v: WebView, req: WebResourceRequest): WebResourceResponse? =
+                if (HubServices.isService(req.url.host)) serviceGet(ctx, req) else null
+
             override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
                 if (!req.isForMainFrame) {
                     // Inside the frames: the page's own navigation stays, a tap on a link to another site leaves.
@@ -167,8 +175,95 @@ object AppWeb {
                 return true
             }
         }
+        // The services' pages only (their own origins; an artifact's sandboxed frame has none): a request with a body.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
+            WebViewCompat.addWebMessageListener(web, "ottoHttp", setOf("http://*.otto-relay")) { _, message, origin, _, reply ->
+                serviceCall(ctx, origin, message.data, reply)
+            }
         return web
     }
+
+    /** A GET from a framed service page, fetched on the pipes (Net); its HTML gets SHIM, for the page's writes. */
+    private fun serviceGet(ctx: Context, req: WebResourceRequest): WebResourceResponse {
+        if (req.method != "GET" && req.method != "HEAD") return plain(405, "Method Not Allowed", "Writes go through ottoHttp")
+        return try {
+            val b = okhttp3.Request.Builder().url(req.url.toString()).method(req.method, null)
+            for ((k, v) in req.requestHeaders) if (k.lowercase() in PASS) b.header(k, v)
+            val r = Net.client(ctx).newCall(b.build()).execute()
+            val type = r.header("content-type") ?: "application/octet-stream"
+            val mime = type.substringBefore(';').trim()
+            val charset = Regex("charset=([^;]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)?.trim()
+            val body = if (mime == "text/html") ByteArrayInputStream(withShim(r.body?.bytes() ?: ByteArray(0)))
+                else r.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
+            val headers = r.headers.toMultimap().filterKeys { it.lowercase() !in DROP }.mapValues { it.value.joinToString(", ") }
+            // A WebView takes no 3xx here (Net followed them); 1xx-2xx and 4xx-5xx as they are.
+            val code = if (r.code in 300..399) 502 else r.code
+            WebResourceResponse(mime, charset ?: if (mime.startsWith("text/")) "utf-8" else null, code, r.message.ifEmpty { "OK" }, headers, body)
+        } catch (e: Exception) {
+            plain(502, "Bad Gateway", "Couldn't reach ${req.url.host}: ${e.message}")
+        }
+    }
+
+    /** A request with a body from a framed service page (SHIM): on the pipes, its answer posted back. */
+    private fun serviceCall(ctx: Context, origin: Uri, data: String?, reply: androidx.webkit.JavaScriptReplyProxy) {
+        val main = Handler(Looper.getMainLooper())
+        val m = try { JSONObject(data ?: return) } catch (_: Exception) { return }
+        val id = m.optInt("id")
+        fun answer(o: JSONObject) { main.post { reply.postMessage(o.put("id", id).toString()) } }
+        val path = m.optString("path")
+        if (!HubServices.isService(origin.host) || !path.startsWith("/") || path.startsWith("//")) return answer(JSONObject().put("error", "not allowed"))
+        thread {
+            try {
+                val method = m.optString("method", "POST").uppercase()
+                val h = m.optJSONObject("headers") ?: JSONObject()
+                val type = h.keys().asSequence().firstOrNull { it.equals("content-type", true) }?.let { h.getString(it) }
+                val bytes = m.optString("body").let { if (it.isEmpty()) ByteArray(0) else android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }
+                val body = if (method == "GET" || method == "HEAD") null else bytes.toRequestBody(type?.toMediaTypeOrNull())
+                val b = okhttp3.Request.Builder().url("http://${origin.host}$path").method(method, body)
+                for (k in h.keys()) if (k.lowercase() in PASS || k.lowercase() == "x-panel") b.header(k, h.getString(k))
+                Net.client(ctx).newCall(b.build()).execute().use { r ->
+                    val out = JSONObject()
+                    for ((k, v) in r.headers.toMultimap()) if (k.lowercase() !in DROP) out.put(k, v.joinToString(", "))
+                    answer(JSONObject().put("status", r.code).put("statusText", r.message).put("headers", out)
+                        .put("body", android.util.Base64.encodeToString(r.body?.bytes() ?: ByteArray(0), android.util.Base64.NO_WRAP)))
+                }
+            } catch (e: Exception) {
+                answer(JSONObject().put("error", e.message ?: "network error"))
+            }
+        }
+    }
+
+    private fun plain(code: Int, reason: String, text: String) =
+        WebResourceResponse("text/plain", "utf-8", code, reason, emptyMap(), ByteArrayInputStream(text.toByteArray()))
+
+    /** SHIM as the page's first script. */
+    private fun withShim(html: ByteArray): ByteArray {
+        val s = String(html, Charsets.UTF_8)
+        val m = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(s)
+        val tag = "<script>$SHIM</script>"
+        return (if (m != null) s.substring(0, m.range.last + 1) + tag + s.substring(m.range.last + 1) else tag + s).toByteArray()
+    }
+
+    /** Request headers passed on from a framed service page; answer headers a WebView must not be given. */
+    private val PASS = setOf("range", "if-range", "accept", "if-none-match", "if-modified-since", "content-type")
+    private val DROP = setOf("content-length", "content-encoding", "transfer-encoding", "connection", "keep-alive", "set-cookie", "location")
+
+    /**
+     * In a service's page (its own origin): fetch() with a method that has a body, to the page's own origin, goes by
+     * window.ottoHttp (the app sends it on the pipes); everything else is fetch as it was. A WebView's request
+     * interception sees no bodies, so writes can't go the GETs' way.
+     */
+    private const val SHIM = "(()=>{const P=window.ottoHttp;if(!P)return;const F=window.fetch.bind(window);let n=0;const w=new Map();" +
+        "P.onmessage=e=>{const m=JSON.parse(e.data);const k=w.get(m.id);if(!k)return;w.delete(m.id);" +
+        "if(m.error)return k.rej(new TypeError(m.error));const raw=atob(m.body||'');const b=new Uint8Array(raw.length);" +
+        "for(let i=0;i<raw.length;i++)b[i]=raw.charCodeAt(i);const none=[101,204,205,304].includes(m.status);" +
+        "k.res(new Response(none?null:b,{status:m.status,statusText:m.statusText||'',headers:m.headers||{}}));};" +
+        "window.fetch=async(input,init)=>{const q=new Request(input,init);const u=new URL(q.url,location.href);" +
+        "if(q.method==='GET'||q.method==='HEAD'||u.origin!==location.origin)return F(input,init);" +
+        "const buf=new Uint8Array(await q.arrayBuffer());let s='';for(let i=0;i<buf.length;i+=32768)" +
+        "s+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));const h={};q.headers.forEach((v,k)=>{h[k]=v;});" +
+        "const id=++n;return new Promise((res,rej)=>{w.set(id,{res,rej});" +
+        "P.postMessage(JSON.stringify({id,method:q.method,path:u.pathname+u.search,headers:h,body:btoa(s)}));});};})();"
 
     /** A new window the user asked for, from a framed page: its address goes to the browser, the window never shows. */
     private fun popup(view: WebView, resultMsg: Message): Boolean {
@@ -234,7 +329,7 @@ object AppWeb {
      */
     fun download(ctx: Context, url: String, name: String?) {
         val u = Uri.parse(url)
-        if (!Links.isArtifactHost(ctx, u) && !Links.isHub(ctx, u) && u.host != "otto-relay") return
+        if (!Links.isArtifactHost(ctx, u) && !Links.isHub(ctx, u) && u.host != "otto-relay" && !HubServices.isService(u.host)) return
         val file = name?.takeIf { it.isNotEmpty() } ?: u.lastPathSegment ?: "download"
         thread {
             val msg = try {

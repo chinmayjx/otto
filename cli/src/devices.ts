@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { accessHeaders } from './access.js';
 import { checkDigits, deviceKey, publicB64 } from './key.js';
 import { type Config, configFile, OttoError, relay } from './lib.js';
 
@@ -120,7 +121,8 @@ function join(hub: string, port: number, name: string, pub: string, code: string
 /** A WebSocket to the hub's door (/link), as much of a socket as join() uses. */
 function doorSocket(hub: string): net.Socket {
   const url = hub.replace(/^http/, 'ws').replace(/\/+$/, '') + '/link';
-  const ws = new WebSocket(url);
+  // Node's WebSocket takes headers (undici): Access's service token, once the door is behind it.
+  const ws = new (WebSocket as any)(url, { headers: accessHeaders() }) as WebSocket;
   ws.binaryType = 'arraybuffer';
   const s = new EventEmitter() as any;
   ws.onopen = () => s.emit('connect');
@@ -170,7 +172,7 @@ function forAgents(out: Out) {
 
 export async function setup(config: Config, a: Args, out: Out) {
   const hub = a.hub;
-  if (!hub) throw new OttoError('otto setup --hub <hub> [--code <invite code>] [--name N] [--port 9401] [--pipe-port 9402] [--local-port 9334] [--no-service]');
+  if (!hub) throw new OttoError('otto setup --hub <hub> [--code <invite code>] [--name N] [--port 9401] [--pipe-port 9402] [--local-port 9334] [--no-service] [--no-agents]');
   const name = String(a.name ?? tailnetName() ?? os.hostname()).toLowerCase();
   if (!/^[\w.-]{1,64}$/.test(name)) throw new OttoError(`"${name}" can't be a device's name: letters, digits, . _ - only`);
   const port = Number(a.port ?? 9401), pipePort = Number(a['pipe-port'] ?? port + 1);
@@ -201,7 +203,8 @@ export async function setup(config: Config, a: Args, out: Out) {
   fs.writeFileSync(file, withSection(text, section));
   out(`joined ${hub} as "${name}"; [device] written to ${file}, the key in ${keyFile}`);
 
-  forAgents(out);
+  // A machine with no agents of its own (the hub's host, serving artifacts and panel) leaves them alone.
+  if (!a['no-agents']) forAgents(out);
   const main = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../box/device/dist/main.js');
   if (a['no-service']) return out(`start the link with: node ${main}`);
   const unit = [
