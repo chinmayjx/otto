@@ -66,6 +66,10 @@ way, through a machine that serves them:
   a service's pages itself (`AppWeb.kt`): GETs through `shouldInterceptRequest`, and a small script in each page
   that sends its other requests (fetch, with a body) through a message listener only these origins get
   (`ottoHttp`), the answer coming back the same way.
+- Machines reach a forwarded service too, for what its `machines` lists ("METHOD /path", `*` one segment): the
+  relay tells the device who asks (`x-otto-from`: `phone`, a machine's name, or `hub`), and the device refuses a
+  machine anything else. On the hub's host, artifacts lists the artifact CLI's calls (list, publish, share or unshare,
+  delete), so `otto artifact` works from any machine with nothing but its link (cli/src/artifacts.ts).
 - Pairing carries the door and the token only; `hub`, `artifacts` and `panel` URLs are needed only without a door.
   `public_artifacts` stays: it's what shared links point at.
 

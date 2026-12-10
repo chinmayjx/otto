@@ -329,8 +329,7 @@ export class Devices implements DeviceCheck {
    */
   serveComponent(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const u = new URL(req.url ?? '/', 'http://x');
-    const f = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/fwd\/[a-z][a-z0-9-]{0,31}(?:\/.*)?)$/);
-    if (f) return this.proxy(f[1], req, res, f[2] + u.search), true;
+    if (this.serveForward(req, res, { kind: 'phone' })) return true;
     const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc)$/);
     if (!m) return false;
     if (m[2] === '/rtc') { // the page's WebRTC offer, for a direct path to the machine's desktop (box/device/src/rtc.ts)
@@ -343,6 +342,20 @@ export class Devices implements DeviceCheck {
       return res.end('GET only\n'), true;
     }
     this.proxy(m[1], req, res, m[2] + u.search);
+    return true;
+  }
+
+  /**
+   * A service a machine passes through (/devices/<name>/fwd/<service>/…), for anyone on the hub: the device is told who
+   * asks (x-otto-from: phone, a machine's name, or hub) and decides (box/device/src/forward.ts: a machine only for the
+   * requests that service's machines list allows). False for any other path.
+   */
+  serveForward(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): boolean {
+    const u = new URL(req.url ?? '/', 'http://x');
+    const f = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/fwd\/[a-z][a-z0-9-]{0,31}(?:\/.*)?)$/);
+    if (!f) return false;
+    const from = caller.kind === 'phone' ? 'phone' : caller.kind === 'device' ? caller.name : 'hub';
+    this.proxy(f[1], req, res, f[2] + u.search, { 'x-otto-from': from });
     return true;
   }
 
@@ -376,7 +389,7 @@ export class Devices implements DeviceCheck {
   }
 
   /** One request to a device's API, passed through, its answer streamed back. */
-  private proxy(name: string, req: http.IncomingMessage, res: http.ServerResponse, p: string) {
+  private proxy(name: string, req: http.IncomingMessage, res: http.ServerResponse, p: string, extra: Record<string, string> = {}) {
     const agent = this.agents.get(name);
     if (!agent) {
       res.writeHead(this.registry[name] ? 503 : 404, { 'content-type': 'text/plain' });
@@ -385,6 +398,7 @@ export class Devices implements DeviceCheck {
     const headers: Record<string, string> = {};
     for (const h of ['range', 'if-range', 'accept', 'content-type', 'content-length', 'if-none-match', 'if-modified-since', 'x-panel'])
       if (req.headers[h]) headers[h] = String(req.headers[h]);
+    Object.assign(headers, extra);
     const up = http.request({ agent, host: name, method: req.method, path: p, headers }, r => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);

@@ -280,14 +280,14 @@ function boxPipe(sock: net.Socket, lines: string[], req: string): Promise<net.So
   });
 }
 
-test("the app reaches a machine's files, status, terminal, desktop and services on its own pipes; a machine doesn't", async () => {
+test("the app reaches a machine's files, status, terminal, desktop and services on its own pipes; a machine only services", async () => {
   const { WebSocketServer, WebSocket } = await import('ws');
   const wss = new WebSocketServer({ noServer: true });
   const d = new FakeDevice(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ url: req.url, range: req.headers.range ?? null, method: req.method, body, panel: req.headers['x-panel'] ?? null }));
+    res.end(JSON.stringify({ url: req.url, range: req.headers.range ?? null, method: req.method, body, panel: req.headers['x-panel'] ?? null, from: req.headers['x-otto-from'] ?? null }));
   });
   d.server.on('upgrade', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) =>
     wss.handleUpgrade(req, sock, head, ws => ws.on('message', (m: Buffer) => ws.send(`${req.url} ${m}`))));
@@ -309,12 +309,15 @@ test("the app reaches a machine's files, status, terminal, desktop and services 
   });
   assert.equal((await (await fetch(api + '/devices')).json()).pipes, true);
   let r = await get(await boxPipe(phone, told, 'p1'), '/devices/alpha/files/raw?path=~/v.mp4', { range: 'bytes=2-5' });
-  assert.deepEqual(JSON.parse(r.body), { url: '/files/raw?path=~/v.mp4', range: 'bytes=2-5', method: 'GET', body: '', panel: null });
+  assert.deepEqual(JSON.parse(r.body), { url: '/files/raw?path=~/v.mp4', range: 'bytes=2-5', method: 'GET', body: '', panel: null, from: null });
   r = await get(await boxPipe(phone, told, 'p2'), '/devices/alpha/status');
   assert.equal(JSON.parse(r.body).url, '/status');
   // A service the machine passes through (the artifact hub, the panel): any method, its body and headers.
   r = await get(await boxPipe(phone, told, 'p6'), '/devices/alpha/fwd/panel/api/start?x=1', { 'x-panel': '1', 'content-type': 'application/json' }, 'POST', '{"a":1}');
-  assert.deepEqual(JSON.parse(r.body), { url: '/fwd/panel/api/start?x=1', range: null, method: 'POST', body: '{"a":1}', panel: '1' });
+  assert.deepEqual(JSON.parse(r.body), { url: '/fwd/panel/api/start?x=1', range: null, method: 'POST', body: '{"a":1}', panel: '1', from: 'phone' });
+  // Nobody tells the device they're someone else.
+  r = await get(await boxPipe(phone, told, 'p8'), '/devices/alpha/fwd/panel/x', { 'x-otto-from': 'alpha' });
+  assert.equal(JSON.parse(r.body).from, 'phone');
   r = await get(await boxPipe(phone, told, 'p7'), '/devices/alpha/fwd/artifacts/api/artifacts/x', { 'content-type': 'application/json' }, 'PATCH', '{"public":true}');
   assert.equal(JSON.parse(r.body).method, 'PATCH');
   assert.equal(JSON.parse(r.body).body, '{"public":true}');
@@ -336,7 +339,11 @@ test("the app reaches a machine's files, status, terminal, desktop and services 
   // A machine's box pipes don't reach the components (its own included): those are the app's.
   const p = await boxPipe(d.sock, d.lines, 'd1');
   assert.notEqual((await get(p, '/devices/alpha/status')).status, 200);
-  assert.notEqual((await get(await boxPipe(d.sock, d.lines, 'd3'), '/devices/alpha/fwd/panel/api/status')).status, 200);
+  // A service: the device is told which machine asks, and decides (box/device/src/forward.ts).
+  r = await get(await boxPipe(d.sock, d.lines, 'd3'), '/devices/alpha/fwd/artifacts/api/artifacts', { 'x-otto-from': 'phone' }, 'POST', 'x');
+  assert.deepEqual([JSON.parse(r.body).from, JSON.parse(r.body).method], ['alpha', 'POST']);
+  r = await fetch(api + '/devices/alpha/fwd/artifacts/api/artifacts').then(async x => ({ status: x.status, body: await x.text() }));
+  assert.equal(JSON.parse(r.body).from, 'hub');
   assert.notEqual(await echo(d.sock, d.lines, 'd2', 'terminal'), '/terminal hi');
   phone.destroy();
   d.close();

@@ -1,16 +1,31 @@
 // A machine's forwarded services: [device.forward.<name>] url = "http://…" passes the app's requests at
 // /fwd/<name>/… on to that address, as they are (any method, the body streamed both ways), and the answer back. For
 // a service on this machine the app should reach without a web address of its own: on the hub's host, the artifact
-// hub's owner listener and the devbox panel. Only the app reaches these (the relay serves /devices/<name>/fwd/… on the
-// phone's pipes alone); machines can't.
+// hub's owner listener and the devbox panel.
+//
+// The relay says who asks (x-otto-from: phone, a machine's name, or hub). The app reaches everything; a machine (or
+// the hub's CLI) only what the service's `machines` lists: "METHOD /path" each, * standing for one path segment, e.g.
+// machines = ["GET /api/artifacts", "POST /api/artifacts", "PATCH /api/artifacts/*"] (otto artifact). None by default.
 import http from 'node:http';
 import https from 'node:https';
 
-export interface Forward { url: URL; headers: Record<string, string> }
+export interface Forward { url: URL; headers: Record<string, string>; machines: string[] }
+
+/** Whether a machine may make this request of the service: its method and path match one of machines. */
+export function machineMay(f: Forward, method: string, path: string): boolean {
+  // An encoded slash or backslash could stand for a segment the patterns don't see.
+  if (/%2f|%5c|\\/i.test(path)) return false;
+  return f.machines.some(rule => {
+    const [m, p] = rule.split(/\s+/, 2);
+    if (m.toUpperCase() !== method.toUpperCase() || !p) return false;
+    const re = new RegExp('^' + p.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+') + '/?$');
+    return re.test(path);
+  });
+}
 
 // Hop-by-hop headers, and the ones that name the caller's side of the link: not passed on.
 const DROP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'host',
-  'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cookie', 'authorization']);
+  'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cookie', 'authorization', 'x-otto-from']);
 
 /** Serves /fwd/<name>/<rest> from the service named; false when the path isn't one (or names no service here). */
 export function serveForward(req: http.IncomingMessage, res: http.ServerResponse, forwards: Record<string, Forward>, log = console.log): boolean {
@@ -21,6 +36,12 @@ export function serveForward(req: http.IncomingMessage, res: http.ServerResponse
   if (!f) {
     res.writeHead(404, { 'content-type': 'text/plain' });
     return res.end(`no service called ${m[1]} here\n`), true;
+  }
+  const from = String(req.headers['x-otto-from'] ?? '');
+  if (from !== 'phone' && !(from && machineMay(f, req.method ?? 'GET', m[2] ?? '/'))) {
+    log(`forward ${m[1]}: refused ${req.method} ${m[2] ?? '/'} from ${from || 'someone unnamed'}`);
+    res.writeHead(403, { 'content-type': 'text/plain' });
+    return res.end(`${m[1]} here takes ${req.method} ${m[2] ?? '/'} from the app only (machines: [device.forward.${m[1]}] machines)\n`), true;
   }
   const base = f.url.pathname.replace(/\/$/, '');
   const target = new URL(base + (m[2] ?? '/') + u.search, f.url);

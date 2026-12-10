@@ -27,6 +27,7 @@
 //   [device.forward.<name>] url   a service on this machine the app reaches through the hub (forward.ts): its
 //                requests at /fwd/<name>/… go to url as they are. headers: added to each ({ "x-hub-via" = "…" }).
 //                On the hub's host: the artifact hub's owner listener (artifacts) and the devbox panel (panel).
+//                machines: the requests machines may make of it too ("METHOD /path", * a segment); the app makes any.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -127,7 +128,11 @@ function forwards(t: Record<string, any>): Record<string, Forward> {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`[device.forward.${name}] url: http or https only`);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(f?.headers ?? {})) headers[k.toLowerCase()] = String(v);
-    out[name] = { url, headers };
+    const machines = f?.machines ?? [];
+    if (!Array.isArray(machines) || !machines.every(r => typeof r === 'string' && /^[A-Z]+ \/\S*$/.test(r))) {
+      throw new Error(`[device.forward.${name}] machines: a list like ["GET /api/artifacts", "PATCH /api/artifacts/*"]`);
+    }
+    out[name] = { url, headers, machines };
   }
   return out;
 }

@@ -7,6 +7,7 @@ import { bot } from './bots.js';
 import { channel, schedule, send } from './schedules.js';
 import { sessions } from './sessions.js';
 import { exec } from './exec.js';
+import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
 import { loadConfig, session, relay, browser, phone, saveShot, desktopShot, pairing, pairingLink, OttoError } from './lib.js';
 
@@ -60,7 +61,9 @@ The second screen and status:
   otto status                              the phone's links, tabs and sessions
   otto pair [--send] [--box HOST] [--qr]   the Otto app's pairing link for this box (--send: open it on the
                                            phone through its tunnel; --qr: also as a QR code)
-  otto artifact ...                        publish and list artifacts (the artifact CLI)
+  otto artifact publish <file> [--title T] [--description D] [--artifact ID] [--note N]
+                                           publish a file for the user (or the next version of one) through the
+                                           hub; prints its markdown link. Also: list [query], share|unshare <id>, rm <id>
 
 Clips (what the user collected on the phone for you: text, screenshots, notes on an artifact):
   otto clip <id>                           the clip: its text, its source, and the paths of its images
@@ -336,11 +339,17 @@ async function main(argv: string[]) {
       return setup(config, parseArgs(argv.slice(1)), out);
 
     case 'artifact': {
-      // The artifact hub's own CLI, until it moves into hub/artifacts.
-      const r = spawnSync('artifact', argv.slice(1), { stdio: 'inherit' });
-      if (r.error) throw new OttoError("the artifact command isn't installed on this box");
-      process.exitCode = r.status ?? 1;
-      return;
+      const short: Record<string, string> = { '-t': '--title', '-d': '--description', '-a': '--artifact', '-n': '--note' };
+      try {
+        return await artifact(config, parseArgs(argv.slice(1).map(x => short[x] ?? x)), out);
+      } catch (e: any) {
+        // A hub with no artifacts service yet: the artifact hub's own CLI, over the tailnet, where it's installed.
+        if (!/no machine on the hub serves/.test(e.message)) throw e;
+        const r = spawnSync('artifact', argv.slice(1), { stdio: 'inherit' });
+        if (r.error) throw e;
+        process.exitCode = r.status ?? 1;
+        return;
+      }
     }
   }
   throw new OttoError(`unknown command: otto ${[group, cmd].filter(Boolean).join(' ')} (see otto help)`);
