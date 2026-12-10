@@ -1,8 +1,10 @@
 // Codex's chats on this machine, for `otto sessions` and the app's Chats: list(), from Codex's own state database
 // (~/.codex/state_5.sqlite, read-only). Each chat opens in the ChatGPT app on its paired host by
-// codex://threads/<thread>?hostId=<server_id>&threadAccess=shared: the form the app's own code builds (found in its APK;
-// the documented codex://threads/<id> alone looks in Codex Cloud). server_id is this machine's remote-control enrollment
-// (table remote_control_enrollments), so only a machine paired with the ChatGPT app gives links.
+// codex://threads/<thread>?hostId=<environment_id>: the form the app's own in-app links use (from its decompiled code).
+// The app keys hosts by their remote-control environment id (env_e_…), not the server id (srv_e_…), and threadAccess
+// is for shared threads only: with any other host it shows "This task is not available on a connected host" and stays
+// on the list. environment_id is this machine's remote-control enrollment (table remote_control_enrollments), so only a
+// machine paired with the ChatGPT app gives links.
 //
 // Listed: the user's own threads from the Codex TUI and the ChatGPT app, not archived (not `codex exec` runs, subagents,
 // reviews or other tools' threads). A chat is "idle" (answers when opened) while the remote-control daemon runs: its
@@ -40,7 +42,7 @@ export function list({ since = 0 } = {}) {
   const d = db();
   if (!d) return [];
   try {
-    const host = d.prepare('select server_id from remote_control_enrollments where server_id is not null order by updated_at desc limit 1').get()?.server_id ?? null;
+    const host = d.prepare('select environment_id from remote_control_enrollments where environment_id is not null order by updated_at desc limit 1').get()?.environment_id ?? null;
     const rows = d.prepare(`select id, cwd, name, title, first_user_message, updated_at_ms, originator, thread_source
       from threads where archived = 0 and updated_at_ms >= ? order by updated_at_ms desc limit 200`).all(since);
     const up = daemonUp();
@@ -49,7 +51,7 @@ export function list({ since = 0 } = {}) {
       title: (r.title || r.first_user_message || '').split('\n')[0].slice(0, 120) || null,
       cwd: r.cwd || null, lastActive: Number(r.updated_at_ms) || 0,
       state: up && host ? 'idle' : 'not running', remote: !!host, chat: r.id,
-      ...(host ? { url: `codex://threads/${r.id}?hostId=${host}&threadAccess=shared` } : {}),
+      ...(host ? { url: `codex://threads/${r.id}?hostId=${host}` } : {}),
     }));
   } catch { return []; } finally { d.close(); }
 }
