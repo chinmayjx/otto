@@ -258,7 +258,7 @@ object Tunnel {
         }
     }
 
-    private class DoorPipe(p: Pairing) : DoorSocket(p.door.replace(Regex("^http"), "ws") + "/pipe") {
+    private class DoorPipe(p: Pairing) : DoorSocket(p.door.replace(Regex("^http"), "ws") + "/pipe", Door.access(p)) {
         override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
             val t = if (timeout > 0) timeout else 10_000
             val line = ask("box", t)

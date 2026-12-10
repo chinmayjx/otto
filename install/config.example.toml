@@ -14,6 +14,8 @@ local_port = 9334              # the CLI and the eyes MCP server talk to the rel
 [phone]
 token_file = "~/.config/otto/token"   # what the app presents on the tunnel (given at pairing; falls back to browser_token_file)
 # door_url = "wss://door.example.com"                       # the hub's door: the app's link, over the internet
+# door_access_file = "~/.config/otto/phone-door-access"     # the phone's Access service token for the door, given
+#                                                           # at pairing (CF_ACCESS_CLIENT_ID=… / _SECRET=… lines)
 # public_artifacts_url = "https://artifacts.example.com"    # the artifact hub's public address, for links you share
 # With a door, the app reaches the artifact hub and the panel through the hub's host ([device.forward.*] there,
 # docs/device-components.md). Without one, pairing gives it their tailnet addresses:

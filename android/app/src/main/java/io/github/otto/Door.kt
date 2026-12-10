@@ -44,7 +44,11 @@ object Door {
 
     /** Not connected yet: a plain socket, or one to the door (its connect() ignores the address). */
     fun socket(p: Pairing, pipe: Boolean): Socket =
-        if (p.door.isEmpty()) Socket() else DoorSocket(p.door.replace(Regex("^http"), "ws") + if (pipe) "/pipe" else "/link")
+        if (p.door.isEmpty()) Socket() else DoorSocket(p.door.replace(Regex("^http"), "ws") + (if (pipe) "/pipe" else "/link"), access(p))
+
+    /** Access's service-token headers for the door, when the pairing has them. */
+    fun access(p: Pairing): Map<String, String> =
+        if (p.accessId.isEmpty()) emptyMap() else mapOf("CF-Access-Client-Id" to p.accessId, "CF-Access-Client-Secret" to p.accessSecret)
 
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -56,7 +60,7 @@ object Door {
 }
 
 /** A Socket that is a WebSocket to the hub's door: binary messages both ways, as a byte stream. */
-open class DoorSocket(private val url: String) : Socket() {
+open class DoorSocket(private val url: String, private val headers: Map<String, String> = emptyMap()) : Socket() {
     private val queue = LinkedBlockingQueue<ByteArray>()
     private var ws: WebSocket? = null
     @Volatile private var open = false
@@ -67,7 +71,7 @@ open class DoorSocket(private val url: String) : Socket() {
 
     override fun connect(endpoint: SocketAddress?, timeout: Int) {
         val ready = CountDownLatch(1)
-        ws = Door.client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+        ws = Door.client.newWebSocket(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { open = true; ready.countDown() }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { queue.put(bytes.toByteArray()) }
             override fun onMessage(webSocket: WebSocket, text: String) { queue.put(text.toByteArray()) }

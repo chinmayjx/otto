@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parse } from 'smol-toml';
+import { accessHeaders } from './access.js';
 
 const home = os.homedir();
 
@@ -61,6 +62,15 @@ export interface Pairing {
   scheme?: string;
   /** The hub's door ([phone] door_url: wss://door.<domain>): the app's tunnel goes there, over the internet. */
   door?: string;
+  /** The phone's own service token for the door ([phone] door_access_file, as cli/src/access.ts reads it). */
+  access?: { id: string; secret: string };
+}
+
+function phoneAccess(file: string) {
+  let h: Record<string, string>;
+  try { h = accessHeaders(file); } catch (e: any) { throw new OttoError(e.message); }
+  if (!h['CF-Access-Client-Id']) throw new OttoError(`no ${file}: [phone] door_access_file names it`);
+  return { id: h['CF-Access-Client-Id'], secret: h['CF-Access-Client-Secret'] };
 }
 
 export function pairing(box?: string): Pairing {
@@ -91,6 +101,7 @@ export function pairing(box?: string): Pairing {
     panel: phone.panel_url || undefined,
     scheme: t.box?.pair_scheme || 'otto',
     door: phone.door_url ? String(phone.door_url).replace(/\/+$/, '') : undefined,
+    access: phone.door_access_file ? phoneAccess(String(phone.door_access_file).replace(/^~(?=\/|$)/, home)) : undefined,
   };
 }
 
@@ -107,6 +118,7 @@ export function pairingLink(p: Pairing): string {
   if (p.publicArtifacts) q.set('public_artifacts', p.publicArtifacts);
   if (p.panel) q.set('panel', p.panel);
   if (p.door) q.set('door', p.door);
+  if (p.access) { q.set('access_id', p.access.id); q.set('access_secret', p.access.secret); }
   return `${p.scheme ?? 'otto'}://pair?${q}`;
 }
 

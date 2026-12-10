@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { accessHeaders } from './access.js';
 import { checkDigits, deviceKey, publicB64 } from './key.js';
 import { type Config, configFile, OttoError, relay } from './lib.js';
 
@@ -120,7 +121,8 @@ function join(hub: string, port: number, name: string, pub: string, code: string
 /** A WebSocket to the hub's door (/link), as much of a socket as join() uses. */
 function doorSocket(hub: string): net.Socket {
   const url = hub.replace(/^http/, 'ws').replace(/\/+$/, '') + '/link';
-  const ws = new WebSocket(url);
+  // Node's WebSocket takes headers (undici): Access's service token, once the door is behind it.
+  const ws = new (WebSocket as any)(url, { headers: accessHeaders() }) as WebSocket;
   ws.binaryType = 'arraybuffer';
   const s = new EventEmitter() as any;
   ws.onopen = () => s.emit('connect');
