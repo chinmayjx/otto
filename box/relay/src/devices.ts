@@ -24,6 +24,7 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
+//   POST   /devices/<name>/sessions/open      {chat}: brings a claude.ai chat back so it answers: {chat, cwd, url, how}
 //   GET    /devices/<name>/servers            its Remote Control servers: {servers: [{cwd, running, chats, live,
 //                                             active, last, folders}]}
 //   POST   /devices/<name>/servers/start|stop {cwd}: starts or stops one; its row
@@ -266,7 +267,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -318,7 +319,7 @@ export class Devices implements DeviceCheck {
     } else if (req.method === 'POST') {
       let body: unknown;
       try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
-      r = await this.request(name, 'POST', toChat ? '/sessions/send' : '/sessions', body, 70_000);
+      r = await this.request(name, 'POST', toChat ? `/sessions${toChat}` : '/sessions', toChat === '/open' ? { chat: (body as any)?.chat } : body, 70_000);
     } else return send(405, toChat ? 'POST only' : 'GET or POST'), true;
     send(r.status, r.body);
     return true;

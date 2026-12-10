@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HOME } from '../lib.mjs';
+import { changed, envOf, reconnect } from './claudeai.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
 const PROJECTS = path.join(CLAUDE_DIR, 'projects');
@@ -25,6 +26,7 @@ const SESSIONS = path.join(CLAUDE_DIR, 'sessions');
 const CLAUDE_JSON = process.env.OTTO_CLAUDE_JSON || path.join(HOME, '.claude.json');
 const CLAUDE = process.env.CLAUDE_BIN || path.join(HOME, '.local/bin/claude');
 const START_MS = Number(process.env.OTTO_SERVER_START_MS) || 30_000;
+const OPEN_MS = Number(process.env.OTTO_CHAT_OPEN_MS) || 40_000;
 
 const projectDir = cwd => path.join(PROJECTS, cwd.replace(/[^A-Za-z0-9]/g, '-'));
 const tmuxName = cwd => 'rcf-' + crypto.createHash('sha1').update(cwd).digest('hex').slice(0, 10);
@@ -123,7 +125,7 @@ function liveChats() {
 
 /**
  * The servers: every folder a Remote Control server has run in (that still exists), most recently active first.
- * One per device (environmentId). Each: { cwd, running, pid (while running), chats (how many of its chats a Claude
+ * One per device (env: its environmentId). Each: { cwd, env, running, pid (while running), chats (how many of its chats a Claude
  * serves now), live (their claude.ai ids), active (ms: its chats' last activity), last (its last chat, session_…),
  * folders (cwd and the folders its chats ran in) }.
  */
@@ -153,9 +155,8 @@ export function list() {
   for (const s of out) groups.set(s.env, [...(groups.get(s.env) ?? []), s]);
   const merged = [...groups.values()].map(g => {
     const main = g.reduce((a, b) => (hidden(a.cwd) !== hidden(b.cwd) ? (hidden(a.cwd) ? b : a) : (b.cwd.length < a.cwd.length ? b : a)));
-    const { env, ...s } = main;
     const live = g.flatMap(x => x.live);
-    return { ...s, running: g.some(x => x.running), chats: live.length, live, active: Math.max(...g.map(x => x.active)), folders: g.map(x => x.cwd) };
+    return { ...main, running: g.some(x => x.running), chats: live.length, live, active: Math.max(...g.map(x => x.active)), folders: g.map(x => x.cwd) };
   });
   return merged.sort((a, b) => Number(b.running) - Number(a.running) || b.active - a.active);
 }
@@ -176,13 +177,17 @@ function failure(name, what) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** Starts the folder's server (as its device, bringing back its last chat), unless it runs. Returns its row. */
-export async function start(cwd) {
+/**
+ * Starts the folder's server (as its device, bringing back `chat`, else its last chat), unless it runs. Returns its
+ * row.
+ */
+export async function start(cwd, chat) {
   const s = server(cwd);
   if (s.running) return s;
+  cwd = s.cwd;
   const file = path.join(projectDir(cwd), 'bridge-pointer.json');
   const p = readJson(file);
-  fs.writeFileSync(file, JSON.stringify({ sessionId: p.sessionId ?? '', environmentId: p.environmentId, source: 'standalone' }));
+  fs.writeFileSync(file, JSON.stringify({ sessionId: chat ?? p.sessionId ?? '', environmentId: p.environmentId, source: 'standalone' }));
   const name = tmuxName(cwd);
   runTmux('kill-session', '-t', `=${name}`);
   // The pane stays if Claude exits at once, so failure() can read why; once it's up, it may go.
@@ -213,6 +218,42 @@ export async function stop(cwd) {
   }
   for (let i = 0; i < 25 && s.pid && alive(s.pid); i++) await sleep(200);
   return server(cwd);
+}
+
+/** A Claude serving this claude.ai chat now: its session record (status busy | idle), or null. */
+export function liveChat(chat) {
+  let files = [];
+  try { files = fs.readdirSync(SESSIONS).filter(f => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) {
+    const r = readJson(path.join(SESSIONS, f));
+    if (r?.bridgeSessionId === chat && alive(r.pid, r.procStart)) return r;
+  }
+  return null;
+}
+
+/**
+ * Brings a claude.ai chat of one of this machine's servers back, so it answers when opened: its server is asked to
+ * take it back (bridge/reconnect) when it runs, else started with it. Waits until a Claude serves it. Returns
+ * { chat, cwd, url, how: live | reconnected | started }.
+ */
+export async function open(chat) {
+  if (!/^session_[A-Za-z0-9]+$/.test(chat ?? '')) throw new Error('a claude.ai chat id, please (session_…)');
+  const url = `https://claude.ai/code/${chat}`;
+  const now = liveChat(chat);
+  if (now) return { chat, cwd: now.cwd, url, how: 'live' };
+  const env = await envOf(chat);
+  const s = list().find(x => x.env === env);
+  if (!s) throw new Error(`chat ${chat} isn't on a Remote Control server of this machine`);
+  let how;
+  if (s.running) { await reconnect(env, chat); how = 'reconnected'; }
+  else { await start(s.cwd, chat); how = 'started'; }
+  changed();
+  const end = Date.now() + OPEN_MS;
+  while (Date.now() < end) {
+    if (liveChat(chat)) return { chat, cwd: s.cwd, url, how };
+    await sleep(400);
+  }
+  throw new Error(`the server in ${s.cwd} is up, but the chat's Claude didn't start in ${OPEN_MS / 1000} s`);
 }
 
 export const _test = { tmuxName, projectDir };

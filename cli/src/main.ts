@@ -119,6 +119,9 @@ Sessions (the user's Claude Code sessions, read from what Claude Code keeps on d
   otto sessions start [--device D] [--cwd DIR] [--name N] [--model M] [text]
                                            a new chat in the background there (claude --bg, never Remote Control),
                                            headed like a message; --cwd is a folder on that machine
+  otto sessions open [--device D] <session_…>
+                                           brings a claude.ai chat back so it answers (its Remote Control server
+                                           started, or asked to take it back), then prints its link
   otto servers [list] [--device D|all] [--json]
                                            the Remote Control servers (claude remote-control in a folder: a device
                                            on claude.ai for that folder's chats), running first: chats, folder

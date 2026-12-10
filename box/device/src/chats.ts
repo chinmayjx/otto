@@ -5,6 +5,7 @@
 //   GET  /sessions?since=MS&limit=N   {sessions}: running ones and those active since MS, newest first
 //   POST /sessions                    {text, cwd?, name?, model?}: a new chat, in the background (claude --bg)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
+//   POST /sessions/open               {chat}: a claude.ai chat brought back (its server started or asked), so it answers
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
 //   POST /servers/start|stop          {cwd}: starts or stops one; the server's row
 //   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who (exec_from: who may)
@@ -17,7 +18,7 @@
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
-import { deliver, listServers, listSessions, startServer, startSession, stopServer } from '@otto/cli/sessions';
+import { deliver, listServers, listSessions, openChat, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -112,6 +113,12 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         log(`exec: from ${from}: ${body.command.slice(0, 80)} → ${r.timedOut ? 'timed out' : r.code ?? r.signal} in ${r.ms} ms`);
         return send(200, r);
       }
+      if (u.pathname === '/sessions/open') {
+        const r = await openChat(String(body.chat ?? ''));
+        cached = null;
+        log(`chats: opened ${r.chat} (${r.how})`);
+        return send(200, r);
+      }
       if (u.pathname === '/sessions/send') {
         if (!body.chat || !body.text) return send(400, 'chat and text, please');
         const r = await deliver(String(body.chat), String(body.text));
@@ -129,7 +136,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       send(404, 'not found');
     } catch (e: any) {
       const m = String(e.message ?? e);
-      send(/^no session matches|^no Remote Control server has run/.test(m) ? 404 : /could be any of these/.test(m) ? 409 : 502, m);
+      send(/^no session matches|^no Remote Control server has run|isn't on a Remote Control server/.test(m) ? 404 : /^a claude.ai chat id/.test(m) ? 400 : /could be any of these/.test(m) ? 409 : 502, m);
     }
   });
   // The terminal and the desktop: WebSockets, on pipes the relay opened for them.

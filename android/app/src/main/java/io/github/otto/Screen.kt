@@ -1464,8 +1464,9 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     }
 
     private fun makeSheet(): DeviceSheet {
-        val pills = intArrayOf(ARTIFACTS, BROWSER, CLIPBOARD, SCHEDULES).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
-        val rows = intArrayOf(CHATS, TERMINAL, FILES, DESKTOP, DEVBOX).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
+        // Chats are every machine's, in one list: a shared tile, first.
+        val pills = intArrayOf(CHATS, ARTIFACTS, BROWSER, CLIPBOARD, SCHEDULES).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
+        val rows = intArrayOf(TERMINAL, FILES, DESKTOP, DEVBOX).map { DeviceSheet.Entry(it, ICONS[it], NAMES[it]) }
         // With the hub not answering, no machine can be reached through it: none shows online.
         val down = devicesModel.hubDown
         val machines = devicesModel.devices.filter { it.isMachine && (it.hasChats || it.isBox) }.map { if (down) it.copy(online = false) else it }
@@ -1487,7 +1488,6 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
 
     /** What a machine has: chats where it runs them; the components it serves; Status on the devbox (its panel's) too. */
     private fun machineHas(d: DeviceItem, section: Int) = when (section) {
-        CHATS -> d.hasChats && "claude" in d.agents
         FILES -> d.serves?.contains("files") == true
         TERMINAL -> d.serves?.contains("terminal") == true
         DESKTOP -> d.serves?.contains("desktop") == true
@@ -1497,7 +1497,6 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
 
     /** The machine a section is on: the one picked for it in the sheet; else none. */
     private fun machineOf(section: Int): String? = when (section) {
-        CHATS -> devicesModel.device
         FILES -> filesModel.device
         TERMINAL, DESKTOP, DEVBOX -> sectionDevice(section)
         else -> null
@@ -1540,10 +1539,6 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         when {
             !machineOpens(d, id) && !d.online -> toast(ctx, "${d.name} is offline")
             !machineOpens(d, id) -> toast(ctx, "${d.name} has no ${NAMES[id]} yet")
-            id == CHATS -> {
-                devicesModel.open(d.name)
-                openSection(CHATS)
-            }
             id == FILES -> {
                 filesModel.machine(d.name)
                 openSection(FILES)

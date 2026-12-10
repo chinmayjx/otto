@@ -22,14 +22,15 @@ export interface AgentSession {
   lastActive: number;
   state: 'busy' | 'idle' | 'not running';
   remote: boolean;
-  chat?: string; // a Claude app chat's own id (session_…), while it runs
+  chat?: string; // a Claude app chat's own id (session_…)
+  server?: 'running' | 'stopped'; // a Remote Control chat's server
   pid?: number;
 }
 
 export interface Started { id: string; name: string; cwd: string; how: 'started'; detail: string }
 
 interface Adapter {
-  list(o: { since: number }): AgentSession[];
+  list(o: { since: number }): AgentSession[] | Promise<AgentSession[]>;
   send(id: string, text: string): Promise<{ how: 'live' | 'resumed'; detail: string }>;
   start(o: { text: string; cwd: string; name: string; model?: string; permissionMode?: string }): Promise<Started>;
 }
@@ -141,6 +142,11 @@ const home = (cwd: string) => cwd.replace(/^~(?=\/|$)/, os.homedir());
 export async function listServers(): Promise<Server[]> { return (await servers()).list(); }
 /** Starts one (its folder, or a folder one of its chats ran in), bringing back its last chat. */
 export async function startServer(cwd: string): Promise<Server> { return (await servers()).start(home(cwd)); }
+/** Brings a claude.ai chat back (its server started, or asked to take it back) and waits until it answers. */
+export async function openChat(chat: string): Promise<{ chat: string; cwd: string; url: string; how: string }> {
+  return (await (servers() as Promise<any>)).open(chat);
+}
+
 /** Stops one, and its chats' Claudes with it. */
 export async function stopServer(cwd: string): Promise<Server> { return (await servers()).stop(home(cwd)); }
 
@@ -198,6 +204,15 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       if (a.json) return out(JSON.stringify({ id: r.session.id, name: r.session.name, title: r.session.title, how: r.how, detail: r.detail }));
       return out(`sent to ${where}, ${r.how === 'live' ? 'live' : 'resumed'}: ${r.detail}`);
     }
+    case 'open': {
+      const [chat] = a._;
+      if (!chat) throw new OttoError('which chat? otto sessions open [--device D] <session_…>');
+      const r = device && device !== config.device
+        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/open`, { chat })).json()
+        : await openChat(chat).catch((e: any) => { throw new OttoError(e.message); });
+      if (a.json) return out(JSON.stringify(r));
+      return out(`${r.url} (${r.how}${r.cwd ? `, ${folder(r.cwd)}` : ''})`);
+    }
     case 'start': case 'new': {
       const text = a._.length ? a._.join(' ') : readStdin().trim();
       if (!text) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--cwd DIR] [--name N] "text"');
@@ -209,7 +224,7 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out(`started "${r.name}" (${String(r.id).slice(0, 8)}) in ${folder(r.cwd)}${device ? ` on ${device}` : ''}: ${r.detail}`);
     }
   }
-  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text]');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text] | otto sessions open [--device D] <session_…>');
 }
 
 /** A device's servers, through the hub. */
