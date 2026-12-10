@@ -9,6 +9,7 @@ import { configDir } from './bots.js';
 import { type Config, OttoError, relay } from './lib.js';
 import { ago as since, listDevices } from './devices.js';
 import { readStdin, sender } from './schedules.js';
+import { call, provider, providers, type Provider } from './providers.js';
 
 type Out = (s: string) => void;
 interface Args { _: string[]; [k: string]: any }
@@ -27,6 +28,8 @@ export interface AgentSession {
   url?: string; // where it opens (a Codex or Antigravity chat; a Claude one's is its claude.ai link)
   urls?: string[]; // other links that open it just the same, for an app to take in turn (see adapters/codex)
   pid?: number;
+  agentLabel?: string; // what to call its agent, when that's a provider's ([providers.<name>] label)
+  wake?: boolean; // opening it first needs its agent to bring it back (open): a provider's chat with its server down
 }
 
 export interface Started { id: string; name: string; cwd: string; how: 'started'; detail: string }
@@ -39,7 +42,36 @@ interface Adapter {
 
 const ADAPTERS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../adapters');
 const AGENTS = ['claude', 'codex', 'antigravity'];
-const adapter = (agent: string): Promise<Adapter> => import(pathToFileURL(path.join(ADAPTERS, agent, 'sessions.mjs')).href);
+const builtin = (agent: string): Promise<Adapter> => import(pathToFileURL(path.join(ADAPTERS, agent, 'sessions.mjs')).href);
+
+/** A provider's chats ([providers.<name>]: a command, see providers.ts), as an adapter. */
+function fromProvider(p: Provider): Adapter {
+  return {
+    async list({ since }) {
+      const r = await call(p, ['list', '--since', String(since)]);
+      return (Array.isArray(r.sessions) ? r.sessions : []).map((s: any): AgentSession => ({
+        agent: p.name, agentLabel: p.label, id: String(s.id), name: s.name ?? null, title: s.title ?? null, cwd: s.cwd ?? null,
+        lastActive: Number(s.lastActive) || 0, state: s.state === 'busy' || s.state === 'idle' ? s.state : 'not running',
+        remote: false, ...(s.url ? { url: String(s.url) } : {}), ...(s.wake ? { wake: true } : {}),
+      }));
+    },
+    async send(id, text) {
+      const r = await call(p, ['send', id], text, 90_000);
+      return { how: r.how === 'resumed' ? 'resumed' : 'live', detail: String(r.detail ?? `sent to ${p.label}`) };
+    },
+    async start(o) {
+      const r = await call(p, ['start', '--cwd', o.cwd, ...(o.name ? ['--name', o.name] : [])], o.text, 90_000);
+      return { id: String(r.id), name: String(r.name ?? o.name), cwd: String(r.cwd ?? o.cwd), how: 'started', detail: String(r.detail ?? `a new ${p.label} chat`) };
+    },
+  };
+}
+
+const adapter = async (agent: string): Promise<Adapter> => {
+  if (AGENTS.includes(agent)) return builtin(agent);
+  const p = provider(agent);
+  if (!p) throw new OttoError(`no agent "${agent}" here (built in: ${AGENTS.join(', ')}; or a [providers.${agent}] in the config)`);
+  return fromProvider(p);
+};
 
 /** What the default list covers: running sessions, and those active in the last few days. */
 const RECENT = 3 * 86400_000;
@@ -59,7 +91,8 @@ function botSessions(): Set<string> {
 export async function listSessions(since: number): Promise<AgentSession[]> {
   const bots = botSessions();
   // An agent that isn't on this machine (or whose adapter fails) adds nothing.
-  const all = (await Promise.all(AGENTS.map(async a => { try { return await (await adapter(a)).list({ since }); } catch { return []; } }))).flat();
+  const agents = [...AGENTS, ...providers().map(p => p.name).filter(n => !AGENTS.includes(n))];
+  const all = (await Promise.all(agents.map(async a => { try { return await (await adapter(a)).list({ since }); } catch { return []; } }))).flat();
   return all.filter(s => !bots.has(s.id)).sort((a, b) => b.lastActive - a.lastActive);
 }
 
@@ -150,6 +183,15 @@ export async function openChat(chat: string): Promise<{ chat: string; cwd: strin
   return (await (servers() as Promise<any>)).open(chat);
 }
 
+/** A provider's chat made ready to answer (its server started, say): its link. */
+export async function openProvided(agent: string, id: string): Promise<{ chat: string; cwd: string; url: string; how: string }> {
+  const p = provider(agent);
+  if (!p) throw new OttoError(`no agent "${agent}" here`);
+  const r = await call(p, ['open', id], '', 90_000);
+  if (!r.url) throw new OttoError(`${p.label} gave no link for ${id}`);
+  return { chat: id, cwd: r.cwd ?? '', url: String(r.url), how: String(r.how ?? 'opened') };
+}
+
 /** Stops one, and its chats' Claudes with it. */
 export async function stopServer(cwd: string): Promise<Server> { return (await servers()).stop(home(cwd)); }
 
@@ -209,17 +251,18 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
     }
     case 'open': {
       const [chat] = a._;
-      if (!chat) throw new OttoError('which chat? otto sessions open [--device D] <session_…>');
+      if (!chat) throw new OttoError('which chat? otto sessions open [--device D] [--agent A] <session_…|id>');
+      const agent = a.agent && a.agent !== 'claude' ? String(a.agent) : undefined;
       const r = device && device !== config.device
-        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/open`, { chat })).json()
-        : await openChat(chat).catch((e: any) => { throw new OttoError(e.message); });
+        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/open`, { chat, agent })).json()
+        : await (agent ? openProvided(agent, chat) : openChat(chat)).catch((e: any) => { throw new OttoError(e.message); });
       if (a.json) return out(JSON.stringify(r));
       return out(`${r.url} (${r.how}${r.cwd ? `, ${folder(r.cwd)}` : ''})`);
     }
     case 'start': case 'new': {
       const text = a._.length ? a._.join(' ') : readStdin().trim();
       if (!text) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--cwd DIR] [--name N] "text"');
-      const body = { text: `${header(sender(config))}\n\n${text}`, cwd: a.cwd, name: a.name, model: a.model };
+      const body = { text: `${header(sender(config))}\n\n${text}`, cwd: a.cwd, name: a.name, model: a.model, agent: a.agent };
       const r: Started = device && device !== config.device
         ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions`, body)).json()
         : await startSession({ ...body, cwd: a.cwd ?? process.cwd() }).catch((e: any) => { throw new OttoError(e.message); });

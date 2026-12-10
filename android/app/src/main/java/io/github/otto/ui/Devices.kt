@@ -123,11 +123,15 @@ data class ChatItem(
     val chat: String?,
     /** A claude.ai chat's Remote Control server on its machine: "running" or "stopped" (null for others). */
     val server: String? = null,
-    /** What it is a chat of: claude (Claude Code), codex, antigravity. */
+    /** What it is a chat of: claude (Claude Code), codex, antigravity, or a provider's name ([providers.<name>]). */
     val agent: String = "claude",
     val link: String? = null,
     /** Other links that open it just the same, to take in turn (an app may ignore a link to what it shows already). */
     val links: List<String> = emptyList(),
+    /** What its machine calls its agent: a provider's label. */
+    val agentLabel: String? = null,
+    /** A provider's chat that its provider brings back first (its server started) when it's opened. */
+    val wake: Boolean = false,
 ) {
     /** Where it opens: the link its machine gives (Codex, Antigravity), else a claude.ai chat's; none for a chat that
      * runs only on its machine. */
@@ -137,13 +141,14 @@ data class ChatItem(
     /** A Claude serves it now: it answers. */
     val running get() = state == "busy" || state == "idle"
     /** Opening it first brings it back (a Claude Code chat: its server started, or asked to take it back). */
-    val asleep get() = agent == "claude" && url != null && !running
+    val asleep get() = url != null && !running && (wake || agent == "claude" && chat != null)
 
     companion object {
         fun parse(device: String, o: JSONObject) = ChatItem(device, o.getString("id"), o.str("name") ?: "", o.str("title") ?: "",
             o.str("cwd") ?: "", o.optDouble("lastActive", 0.0), o.str("state") ?: "", o.optBoolean("remote"), o.str("chat"),
             o.str("server"), o.str("agent") ?: "claude", o.str("url"),
-            o.optJSONArray("urls")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList())
+            o.optJSONArray("urls")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            o.str("agentLabel"), o.optBoolean("wake"))
     }
 }
 
@@ -170,9 +175,12 @@ object DevicesApi {
 
     fun list(): String = call(quick, "GET", "/devices")
     fun chats(device: String, limit: Int): String = call(quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit&all=1")
-    /** Brings a claude.ai chat back so it answers; its link. */
-    fun open(device: String, chat: String): String =
-        JSONObject(call(slow, "POST", "/devices/${enc(device)}/sessions/open", JSONObject().put("chat", chat))).getString("url")
+    /** Brings a chat back so it answers (a claude.ai chat by its session_…, a provider's by its id); its link. */
+    fun open(device: String, chat: String, agent: String = "claude"): String {
+        val body = JSONObject().put("chat", chat)
+        if (agent != "claude") body.put("agent", agent)
+        return JSONObject(call(slow, "POST", "/devices/${enc(device)}/sessions/open", body)).getString("url")
+    }
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -359,7 +367,9 @@ class DevicesModel(private val ctx: Context) {
         opening = opening + k
         scope.launch {
             try {
-                go(withContext(Dispatchers.IO) { DevicesApi.open(c.device, c.chat!!) })
+                go(withContext(Dispatchers.IO) {
+                    if (c.agent == "claude") DevicesApi.open(c.device, c.chat!!) else DevicesApi.open(c.device, c.id, c.agent)
+                })
             } catch (e: Exception) {
                 onError(e.message ?: e.toString())
             } finally {
@@ -488,6 +498,7 @@ private val TINTS = mapOf(
     "claude" to (Color(0xFFE08A6A) to Color(0xFFB9583A)),
     "codex" to (Color(0xFFC9C9CF) to Color(0xFF3A3B40)),
     "antigravity" to (Color(0xFF8AA9FF) to Color(0xFF3A6FE8)),
+    "opencode" to (Color(0xFF7FD3A8) to Color(0xFF1F8A5B)),
 )
 
 /** A scheduled run's chat ("schedule <name>: …"): the schedule's name. */
@@ -526,7 +537,7 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
             }
             Spacer(Modifier.width(10.dp))
             val tint = TINTS[c.agent]?.let { if (dark) it.first else it.second } ?: cs.onSurfaceVariant
-            Label(AGENTS[c.agent] ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
+            Label(AGENTS[c.agent] ?: c.agentLabel ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
         }
     }
 }
