@@ -492,7 +492,7 @@ private val TINTS = mapOf(
 /** A scheduled run's chat ("schedule <name>: …"): the schedule's name. */
 private val SCHEDULED = Regex("^schedule ([^:\\s]+):")
 
-/** A chat: its name and status, then labels for its agent, folder and machine; tapping opens it (bringing it back first). */
+/** A chat: its name and status, then labels for its machine, folder and agent; tapping opens it (bringing it back first). */
 @Composable
 private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
     val cs = MaterialTheme.colorScheme
@@ -517,10 +517,11 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
         }
         Spacer(Modifier.height(5.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Widest first, like a path: the machine, the folder on it, the agent working there
             val tint = TINTS[c.agent]?.let { if (dark) it.first else it.second } ?: cs.onSurfaceVariant
-            Label(AGENTS[c.agent] ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
-            folderName(c.cwd)?.let { Label(it, cs.onSurfaceVariant, cs.surfaceContainerHighest, Modifier.weight(1f, fill = false)) }
             if (showDevice) Label(model.title(c.device), cs.onSurfaceVariant, cs.surfaceContainerHighest)
+            folderName(c.cwd)?.let { Label(it, cs.onSurfaceVariant, cs.surfaceContainerHighest, Modifier.weight(1f, fill = false)) }
+            Label(AGENTS[c.agent] ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
             if (scheduled != null) Label("scheduled", cs.onSurfaceVariant.copy(alpha = 0.75f), null)
         }
     }
