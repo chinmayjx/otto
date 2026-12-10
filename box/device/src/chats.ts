@@ -10,6 +10,8 @@
 //   GET  /status                      how it's doing (status.ts)
 //   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
 //   POST /rtc                         {sdp, what: "desktop"}: the desktop on a direct WebRTC path instead (rtc.ts)
+//   GET  /desktop/lock                whether the Mac's screen is locked, with a nonce to sign (unlock.ts); the phone's only
+//   POST /desktop/unlock              {nonce, key, sig}: the phone's fingerprint-signed unlock, typed in (unlock.ts)
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
@@ -17,6 +19,7 @@ import { deliver, listSessions, startSession } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
+import { lockState, unlock, verify } from './unlock.js';
 import { run } from './exec.js';
 import { serveFiles } from './files.js';
 import { serveForward } from './forward.js';
@@ -43,6 +46,26 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       if (u.pathname === '/status' && config.status) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         return void res.end(JSON.stringify(await status()));
+      }
+      if (u.pathname === '/desktop/lock' || u.pathname === '/desktop/unlock') {
+        if (!config.desktopVnc || !config.desktopDisplay) return send(404, `${config.name} has no Mac desktop to unlock`);
+        const from = String(req.headers['x-otto-from'] ?? '').toLowerCase();
+        if (from !== 'phone') return send(403, 'only the phone unlocks a desktop');
+        if (u.pathname === '/desktop/lock') {
+          if (req.method !== 'GET') return send(405, 'GET only');
+          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          return void res.end(JSON.stringify(await lockState()));
+        }
+        if (req.method !== 'POST') return send(405, 'POST only');
+        const body = JSON.parse((await read(req)).toString('utf8') || '{}');
+        try { verify(config.name.toLowerCase(), body); } catch (e: any) {
+          log(`desktop: unlock refused: ${e.message}`);
+          return send(e.status ?? 403, e.message);
+        }
+        const desk = { vnc: config.desktopVnc, passwordFile: config.desktopPasswordFile, user: config.desktopUser, display: config.desktopDisplay };
+        const ok = await unlock(desk, log);
+        log(`desktop: unlocked from the phone: ${ok ? 'unlocked' : 'still locked'}`);
+        return ok ? send(200, { unlocked: true }) : send(502, "the password went in, but the Mac is still locked (is it the Mac's login password?)");
       }
       if (u.pathname.startsWith('/sessions') && !config.chats) return send(404, `${config.name} has no chats`);
       if (u.pathname === '/sessions' && req.method === 'GET') {

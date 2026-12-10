@@ -29,7 +29,7 @@
 // (box/device/src/desktop.ts), through the hub.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, deviceRtc, deviceSocket, esc, hubRoundTrip, rtcPath, whyNot } from './ui.js';
+import { app, deviceLock, deviceRtc, deviceSocket, deviceUnlock, esc, hubRoundTrip, rtcPath, whyNot } from './ui.js';
 
 const NOVNC = './vendor/novnc';
 
@@ -42,6 +42,7 @@ export async function desktop({ device = '', box = '' } = {}) {
       <div id="touch"></div>
       <div id="status">Connecting…</div>
       <div id="down"></div>
+      <div id="lock" hidden><span id="locktext"></span><button id="unlock">Unlock</button></div>
       <div id="ptr"></div>
       <canvas id="trail"></canvas>
       <div id="pad"><div id="padthumb"></div></div>
@@ -111,7 +112,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     r.clipViewport = false;
     r.resizeSession = false;
     r.focusOnClick = false;
-    r.addEventListener('connect', () => { $('status').hidden = true; sizeTries = 0; setTimeout(requestSize, 300); });
+    r.addEventListener('connect', () => { $('status').hidden = true; sizeTries = 0; setTimeout(requestSize, 300); lockSeen = false; checkLock(); });
     let opened = false;
     r.addEventListener('connect', () => { opened = true; });
     r.addEventListener('disconnect', async () => {
@@ -132,6 +133,33 @@ export async function desktop({ device = '', box = '' } = {}) {
       connect();
     }, () => {});
   }
+  // A Mac's lock screen: unlocked with the owner's fingerprint (the app asks for it; the Mac types its own password:
+  // box/device/src/unlock.ts). Looked at on each connection, on coming back to the page and every 5 s while it's shown;
+  // the first time it's seen locked after that, the fingerprint is asked for at once, then there's the Unlock button.
+  let lockSeen = false, unlocking = false;
+  async function checkLock() {
+    if (document.hidden || unlocking) return;
+    const l = await deviceLock(device);
+    if (unlocking) return;
+    $('lock').hidden = !l?.locked;
+    if (!l?.locked) { lockSeen = false; return; }
+    $('locktext').textContent = `${device} is locked`;
+    if (!lockSeen) { lockSeen = true; unlock(); }
+  }
+  async function unlock() {
+    unlocking = true;
+    $('unlock').disabled = true;
+    $('locktext').textContent = 'Unlocking…';
+    const r = await deviceUnlock(device);
+    unlocking = false;
+    $('unlock').disabled = false;
+    if (r.status === 200) { $('lock').hidden = true; return; }
+    $('locktext').textContent = r.status === 499 ? `${device} is locked` : String(r.text).trim() || `Couldn't unlock (${r.status || 'no answer'})`;
+  }
+  $('unlock').addEventListener('click', unlock);
+  setInterval(checkLock, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { lockSeen = false; checkLock(); } });
+
   connect();
 
   // The info button (plain: direct; amber: through the hub) and its sheet, refreshed each second while it's open.

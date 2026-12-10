@@ -90,6 +90,24 @@ const appPost = (path, body) => new Promise(resolve => {
   pipe.postMessage(JSON.stringify({ op: 'post', id, path, body }));
 });
 
+/**
+ * A Mac's lock screen (box/device/src/unlock.ts): {locked, enrolled}, or null when there's none to read (not a Mac, an
+ * older otto-device there) or no app to ask (a page in a browser has no fingerprint to offer).
+ */
+export async function deviceLock(device) {
+  if (!pipe) return null;
+  const r = await appGet(`/devices/${encodeURIComponent(device)}/desktop/lock`);
+  if (r.status !== 200) return null;
+  try { return JSON.parse(r.text); } catch { return null; }
+}
+
+/** Unlocks it: the app asks for the owner's fingerprint and sends the signed answer. {status, text}; 499: cancelled. */
+export const deviceUnlock = device => new Promise(resolve => {
+  const id = nextId++;
+  live.set(id, resolve);
+  pipe.postMessage(JSON.stringify({ op: 'unlock', id, device }));
+});
+
 // STUN: each end's address as the internet sees it, for a direct path. No relay of our own: without a direct path the
 // stream goes through the hub, as before.
 const STUN = ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'];

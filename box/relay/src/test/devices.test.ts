@@ -323,6 +323,12 @@ test("the app reaches a machine's files, status, terminal, desktop and services 
   assert.equal(JSON.parse(r.body).body, '{"public":true}');
   r = await get(await boxPipe(phone, told, 'p3'), '/devices/alpha/files/nope');
   assert.equal(r.status, 404);
+  // A Mac's lock screen: the device is told the phone asks, whatever the request says.
+  r = await get(await boxPipe(phone, told, 'p9'), '/devices/alpha/desktop/lock', { 'x-otto-from': 'alpha' });
+  assert.deepEqual([JSON.parse(r.body).url, JSON.parse(r.body).from], ['/desktop/lock', 'phone']);
+  r = await get(await boxPipe(phone, told, 'p10'), '/devices/alpha/desktop/unlock', { 'content-type': 'application/json' }, 'POST', '{"nonce":"n"}');
+  assert.deepEqual([JSON.parse(r.body).body, JSON.parse(r.body).from], ['{"nonce":"n"}', 'phone']);
+  assert.equal((await get(await boxPipe(phone, told, 'p11'), '/devices/alpha/desktop/unlock')).status, 405);
   // A WebSocket on a pipe: what the app's OkHttp WebSocket does for a terminal or a desktop page.
   const echo = async (peer: net.Socket, lines: string[], req: string, what: string) => {
     const pipe = await boxPipe(peer, lines, req);
@@ -339,6 +345,7 @@ test("the app reaches a machine's files, status, terminal, desktop and services 
   // A machine's box pipes don't reach the components (its own included): those are the app's.
   const p = await boxPipe(d.sock, d.lines, 'd1');
   assert.notEqual((await get(p, '/devices/alpha/status')).status, 200);
+  assert.notEqual((await get(await boxPipe(d.sock, d.lines, 'd4'), '/devices/alpha/desktop/lock')).status, 200);
   // A service: the device is told which machine asks, and decides (box/device/src/forward.ts).
   r = await get(await boxPipe(d.sock, d.lines, 'd3'), '/devices/alpha/fwd/artifacts/api/artifacts', { 'x-otto-from': 'phone' }, 'POST', 'x');
   assert.deepEqual([JSON.parse(r.body).from, JSON.parse(r.body).method], ['alpha', 'POST']);

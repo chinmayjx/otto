@@ -68,3 +68,12 @@
   #app.desktop #mode { width:40px; padding:0; justify-content:center; }
   #app.desktop #modelabel { display:none; }
 }
+
+/* A Mac's lock screen: what it says, and the button that asks for the fingerprint (desktop.js checkLock). */
+.desktop #lock { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 12px;
+  padding: 8px 8px 8px 16px; border-radius: 999px; background: rgba(20, 22, 28, .92); color: #e8eaee; font: 14px system-ui, sans-serif;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .4); max-width: calc(100% - 32px); }
+.desktop #lock[hidden] { display: none; }
+.desktop #lock span { overflow: hidden; text-overflow: ellipsis; }
+.desktop #lock button { flex: none; border: 0; border-radius: 999px; padding: 8px 16px; background: #6b8dff; color: #fff; font: 600 14px system-ui, sans-serif; }
+.desktop #lock button:disabled { opacity: .5; }

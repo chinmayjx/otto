@@ -1,5 +1,7 @@
 package io.github.otto
 
+import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -30,11 +32,13 @@ import java.util.concurrent.ConcurrentHashMap
  * messages both ways. Nothing about a machine is on a URL anyone else can reach.
  *
  * Page to app: JSON {op: open, id, path} | {op: text, id, data} | {op: bin, id, b64} | {op: close, id} |
- * {op: get, id, path} | {op: post, id, path, body} | {op: reset}; binary messages as array buffers, the socket's id (4 bytes, big-endian) first.
+ * {op: get, id, path} | {op: post, id, path, body} | {op: unlock, id, device} | {op: reset}; binary messages as array
+ * buffers, the socket's id (4 bytes, big-endian) first. unlock: a Mac's lock screen, with the owner's fingerprint
+ * (Unlock.kt; box/device/src/unlock.ts), answered as got.
  * App to page: JSON {op: open | close (code, reason) | text (data) | bin (b64) | got (status, text), id}, and
  * binary messages the same way as the page's. Base64 in JSON only on a WebView without array buffers.
  */
-class PageSockets {
+class PageSockets(private val ctx: Context) {
     private val sockets = ConcurrentHashMap<Int, WebSocket>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -53,6 +57,7 @@ class PageSockets {
             "close" -> sockets.remove(id)?.close(1000, null)
             "get" -> get(id, o.optString("path"), reply)
             "post" -> post(id, o.optString("path"), o.optString("body"), reply)
+            "unlock" -> unlock(id, o.optString("device"), reply)
             "reset" -> close() // the page (re)loaded: what the last one opened is no one's
         }
     }
@@ -127,6 +132,44 @@ class PageSockets {
         })
     }
 
+    /**
+     * A Mac's lock screen: the nonce it hands out, signed after the owner's fingerprint, sent back. Answered as got:
+     * 200 unlocked (or it wasn't locked), 499 the owner cancelled, the machine's own answer otherwise.
+     */
+    private fun unlock(id: Int, device: String, reply: JavaScriptReplyProxy) {
+        fun got(status: Int, text: String) = post(reply, JSONObject().put("op", "got").put("id", id).put("status", status).put("text", text))
+        val at = "http://otto-relay/devices/${Uri.encode(device)}/desktop"
+        Thread {
+            try {
+                val state = Clips.client().newCall(Request.Builder().url("$at/lock").build()).execute().use { r ->
+                    val text = r.body?.string() ?: ""
+                    if (r.code != 200) return@Thread got(r.code, text)
+                    JSONObject(text)
+                }
+                val nonce = state.optString("nonce")
+                if (!state.optBoolean("locked") || nonce.isEmpty()) return@Thread got(200, "{\"unlocked\":true,\"already\":true}")
+                main.post {
+                    UnlockActivity.sign(ctx, "Unlock $device", "otto-unlock ${device.lowercase()} $nonce") { r ->
+                        val sig = r.getOrElse { e ->
+                            return@sign got(if (e is UnlockActivity.Cancelled) 499 else 500, e.message ?: "no fingerprint")
+                        }
+                        val body = JSONObject().put("nonce", nonce).put("key", UnlockKey.publicKey()).put("sig", sig).toString()
+                        Clips.client().newCall(Request.Builder().url("$at/unlock").post(body.toRequestBody(JSON_TYPE)).build())
+                            .enqueue(object : Callback {
+                                override fun onResponse(call: Call, response: Response) =
+                                    got(response.code, response.use { it.body?.string() ?: "" })
+
+                                override fun onFailure(call: Call, e: IOException) = got(0, e.message ?: "")
+                            })
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "unlock: $e")
+                got(0, e.message ?: "$e")
+            }
+        }.start()
+    }
+
     private fun post(reply: JavaScriptReplyProxy, o: JSONObject) {
         val s = o.toString()
         main.post { try { reply.postMessage(s) } catch (_: Exception) {} } // the page may be gone
@@ -135,7 +178,7 @@ class PageSockets {
     companion object {
         private const val TAG = "PageSockets"
         private val SOCKET = Regex("^/devices/[\\w.%-]{1,200}/(terminal|desktop)$")
-        private val GET = Regex("^/devices/[\\w.%-]{1,200}/status$")
+        private val GET = Regex("^/devices/[\\w.%-]{1,200}/(status|desktop/lock)$")
         private val POST = Regex("^/devices/[\\w.%-]{1,200}/rtc$")
         private val JSON_TYPE = "application/json".toMediaType()
 

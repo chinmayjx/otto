@@ -26,6 +26,8 @@
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
 //   GET    /devices/<name>/files/<list|info|raw>?path=…   its files (box/device/src/files.ts), streamed; the app only
 //   GET    /devices/<name>/status             how it's doing (box/device/src/status.ts); the app only
+//   GET    /devices/<name>/desktop/lock       whether its (Mac's) screen is locked; POST .../desktop/unlock with the
+//                                             phone's fingerprint-signed answer (box/device/src/unlock.ts); the app only
 //   any    /devices/<name>/fwd/<service>/…    a service on it, passed through (box/device/src/forward.ts); the app only
 //   WS     /devices/<name>/terminal|desktop   its terminal and its desktop (box/device/src/terminal.ts, desktop.ts): each
 //                                             WebSocket rides a pipe of its own, passed through as it is; web only
@@ -321,7 +323,9 @@ export class Devices implements DeviceCheck {
 
   /**
    * A machine's files and status, for the app: GET /devices/<name>/files/<list|info|raw>?path=… and /status,
-   * POST /devices/<name>/rtc (the desktop page's WebRTC offer, answered by the machine), and any request to
+   * POST /devices/<name>/rtc (the desktop page's WebRTC offer, answered by the machine), GET .../desktop/lock and POST
+   * .../desktop/unlock (a Mac's lock screen, unlocked with the phone's fingerprint: box/device/src/unlock.ts; the machine
+   * is told the phone asks, x-otto-from: phone), and any request to
    * /devices/<name>/fwd/<service>/… (a service on that machine it passes through: on the hub's host, the artifact hub
    * and the devbox panel; box/device/src/forward.ts). Requests
    * go to the device as they are, and its answers come back streamed (a video, a big file), Range requests included.
@@ -330,8 +334,14 @@ export class Devices implements DeviceCheck {
   serveComponent(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const u = new URL(req.url ?? '/', 'http://x');
     if (this.serveForward(req, res, { kind: 'phone' })) return true;
-    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc)$/);
+    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc|\/desktop\/(?:lock|unlock))$/);
     if (!m) return false;
+    if (m[2].startsWith('/desktop/')) {
+      const want = m[2] === '/desktop/lock' ? 'GET' : 'POST';
+      if (req.method !== want) { res.writeHead(405, { 'content-type': 'text/plain' }); return res.end(`${want} only\n`), true; }
+      this.proxy(m[1], req, res, m[2], { 'x-otto-from': 'phone' });
+      return true;
+    }
     if (m[2] === '/rtc') { // the page's WebRTC offer, for a direct path to the machine's desktop (box/device/src/rtc.ts)
       if (req.method !== 'POST') { res.writeHead(405, { 'content-type': 'text/plain' }); return res.end('POST only\n'), true; }
       this.proxy(m[1], req, res, m[2]);

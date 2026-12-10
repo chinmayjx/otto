@@ -57,17 +57,39 @@ export class Cropper {
   private told = false;
   private asked = false; // a resize the app asked for, not yet seen
 
-  constructor(private want: { w: number; h: number }, private up: net.Socket, private ws: WebSocket, private log: (s: string) => void) {}
+  private head = Buffer.alloc(24); // the server's ServerInit, without its name; its pixel format as last set
+  private gen = 0; // which viewer: an update read while the viewer changed isn't sent (its zlib stream was the old one's)
 
-  /** The app's ServerInit: the cut display's size, the server's pixel format and name. */
-  serverInit(head: Buffer, name: Buffer): Buffer {
+  constructor(private want: { w: number; h: number }, private up: net.Socket, private ws: WebSocket | null, private log: (s: string) => void) {}
+
+  /** The server's ServerInit (its first 24 bytes): its framebuffer and pixel format. */
+  init(head: Buffer) {
+    this.head = Buffer.from(head);
     this.fb = { w: head.readUInt16BE(0), h: head.readUInt16BE(2) };
     this.bpp = head[4] / 8;
     this.place();
-    const out = Buffer.from(head);
+  }
+
+  /** The app's ServerInit: the cut display's size, the server's pixel format and name. */
+  serverInit(name: Buffer): Buffer {
+    const out = Buffer.from(this.head);
     out.writeUInt16BE(this.crop.w, 0);
     out.writeUInt16BE(this.crop.h, 2);
+    out.writeUInt32BE(name.length, 20);
     return Buffer.concat([out, name]);
+  }
+
+  /**
+   * The viewer the display goes to from now on (null: none; what the server sends meanwhile is read and dropped).
+   * Each viewer says afresh what it takes, and gets its own zlib stream.
+   */
+  attach(ws: WebSocket | null) {
+    this.ws = ws;
+    this.gen++;
+    this.zrle = false;
+    this.extended = false;
+    this.told = false;
+    this.deflate = zlib.createDeflate({ level: 3 });
   }
 
   get region(): Rect { return this.crop; }
@@ -86,6 +108,7 @@ export class Cropper {
       if (t === 0) { // SetPixelFormat
         const m = Buffer.concat([Buffer.from([t]), await r.take(19)]);
         this.bpp = m[4] / 8;
+        m.copy(this.head, 4, 4, 20);
         if (this.bpp !== 4) this.log(`desktop: the app asked for ${m[4]}-bit pixels; only 32 are cut`);
         this.up.write(m);
       } else if (t === 2) { // SetEncodings: the app's choice noted; the server is asked for what can be cut
@@ -187,6 +210,7 @@ export class Cropper {
 
   private async update(r: Take) {
     const n = (await r.take(3)).readUInt16BE(1);
+    const gen = this.gen, zrle = this.zrle, deflate = this.deflate;
     const out: Buffer[] = [];
     let count = 0;
     // The app learns it can resize from an ExtendedDesktopSize rect, sent once.
@@ -219,10 +243,12 @@ export class Cropper {
       if (!cut) continue;
       const pixels = slice(data, rect, cut, this.bpp);
       const at = { x: cut.x - this.crop.x, y: cut.y - this.crop.y, w: cut.w, h: cut.h };
-      if (this.zrle && this.bpp === 4) out.push(header(at.x, at.y, at.w, at.h, ENC.zrle), await this.zrleRect(pixels, at.w, at.h));
+      if (!this.ws || gen !== this.gen) continue; // no one to show it to
+      if (zrle && this.bpp === 4) out.push(header(at.x, at.y, at.w, at.h, ENC.zrle), await this.zrleRect(deflate, pixels, at.w, at.h));
       else out.push(header(at.x, at.y, at.w, at.h, ENC.raw), pixels);
       count++;
     }
+    if (gen !== this.gen) return;
     const head = Buffer.alloc(4);
     head.writeUInt16BE(count, 2);
     this.send(Buffer.concat([head, ...out]));
@@ -233,7 +259,7 @@ export class Cropper {
    * (little-endian, as the app's pixel format is), all through one zlib stream; the rect's compressed bytes with their
    * length first.
    */
-  private zrleRect(px: Buffer, w: number, h: number): Promise<Buffer> {
+  private zrleRect(deflate: zlib.Deflate, px: Buffer, w: number, h: number): Promise<Buffer> {
     const parts: Buffer[] = [];
     for (let ty = 0; ty < h; ty += 64) {
       const th = Math.min(64, h - ty);
@@ -261,19 +287,19 @@ export class Cropper {
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       const onData = (c: Buffer) => chunks.push(c);
-      this.deflate.on('data', onData);
-      this.deflate.write(Buffer.concat(parts));
-      this.deflate.flush(zlib.constants.Z_SYNC_FLUSH, () => {
-        this.deflate.off('data', onData);
+      deflate.on('data', onData);
+      deflate.write(Buffer.concat(parts));
+      deflate.flush(zlib.constants.Z_SYNC_FLUSH, () => {
+        deflate.off('data', onData);
         const z = Buffer.concat(chunks), len = Buffer.alloc(4);
         len.writeUInt32BE(z.length);
         resolve(Buffer.concat([len, z]));
       });
-      this.deflate.once('error', reject);
+      deflate.once('error', reject);
     });
   }
 
-  private send(b: Buffer) { if (this.ws.readyState === this.ws.OPEN) this.ws.send(b, { binary: true }); }
+  private send(b: Buffer) { if (this.ws && this.ws.readyState === this.ws.OPEN) this.ws.send(b, { binary: true }); }
 }
 
 function header(x: number, y: number, w: number, h: number, enc: number): Buffer {
