@@ -121,6 +121,8 @@ data class ChatItem(
     /** What it is a chat of: claude (Claude Code), codex, antigravity. */
     val agent: String = "claude",
     val link: String? = null,
+    /** Other links that open it just the same, to take in turn (an app may ignore a link to what it shows already). */
+    val links: List<String> = emptyList(),
 ) {
     /** Where it opens: the link its machine gives (Codex, Antigravity), else a claude.ai chat's; none for a chat that
      * runs only on its machine. */
@@ -135,7 +137,8 @@ data class ChatItem(
     companion object {
         fun parse(device: String, o: JSONObject) = ChatItem(device, o.getString("id"), o.str("name") ?: "", o.str("title") ?: "",
             o.str("cwd") ?: "", o.optDouble("lastActive", 0.0), o.str("state") ?: "", o.optBoolean("remote"), o.str("chat"),
-            o.str("server"), o.str("agent") ?: "claude", o.str("url"))
+            o.str("server"), o.str("agent") ?: "claude", o.str("url"),
+            o.optJSONArray("urls")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList())
     }
 }
 
@@ -206,6 +209,8 @@ class DevicesModel(private val ctx: Context) {
         private set
     /** How many chats of each agent each machine sends; grows by PAGE as the list is scrolled to its end. */
     private var limit = PAGE
+    /** Which of a chat's links opens it next (ChatItem.links). */
+    private var turn = 0
     /** The chats being brought back now, by id. */
     var opening by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -339,7 +344,8 @@ class DevicesModel(private val ctx: Context) {
     /** Brings a chat back if it's asleep (its server started, or asked to take it back), then go(url); onError why not. */
     fun open(c: ChatItem, go: (String) -> Unit, onError: (String) -> Unit) {
         val url = c.url ?: return
-        if (!c.asleep) return go(url) // live, or another agent's chat: its link takes it from there
+        // live, or another agent's chat: its link takes it from there (its links in turn, when it has several)
+        if (!c.asleep) return go(if (c.links.size > 1) c.links[turn++ % c.links.size] else url)
         val k = key(c)
         if (k in opening) return
         opening = opening + k

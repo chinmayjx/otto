@@ -5,6 +5,10 @@
 // is for shared threads only: with any other host it shows "This task is not available on a connected host" and stays
 // on the list. environment_id is this machine's remote-control enrollment (table remote_control_enrollments), so only a
 // machine paired with the ChatGPT app gives links.
+// The app ignores a link to the thread already on top of its navigation, and Back from a linked thread only goes to the
+// host's list (the thread's route stays on top), so opening the same chat again would do nothing. The app also takes
+// the host as slingshot:<environment_id>:8765 (its own key for it), a different route to the same thread: urls gives
+// both, and the phone app takes them in turn.
 //
 // Listed: the user's own threads from the Codex TUI and the ChatGPT app, not archived (not `codex exec` runs, subagents,
 // reviews or other tools' threads). A chat is "idle" (answers when opened) while the remote-control daemon runs: its
@@ -14,6 +18,8 @@ import path from 'node:path';
 import { HOME } from '../lib.mjs';
 
 const CODEX = process.env.CODEX_HOME || path.join(HOME, '.codex');
+const link = (thread, host) => `codex://threads/${thread}?hostId=${encodeURIComponent(host)}`;
+
 const KINDS = new Set(['codex-tui', 'codex_chatgpt_android_remote', 'codex_chatgpt_ios_remote', 'codex_chatgpt_remote', 'codex_vscode', 'Codex Desktop']);
 
 function db() {
@@ -51,7 +57,7 @@ export function list({ since = 0 } = {}) {
       title: (r.title || r.first_user_message || '').split('\n')[0].slice(0, 120) || null,
       cwd: r.cwd || null, lastActive: Number(r.updated_at_ms) || 0,
       state: up && host ? 'idle' : 'not running', remote: !!host, chat: r.id,
-      ...(host ? { url: `codex://threads/${r.id}?hostId=${host}` } : {}),
+      ...(host ? { url: link(r.id, host), urls: [link(r.id, host), link(r.id, `slingshot:${host}:8765`)] } : {}),
     }));
   } catch { return []; } finally { d.close(); }
 }
