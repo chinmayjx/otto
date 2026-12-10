@@ -2,7 +2,7 @@
 //
 // The desktop is fitted to the screen's height and cropped in width. Below it, a minimap of the whole desktop
 // marks the slice in view, like a crop box: drag inside the square to pan (or tap elsewhere on the minimap to bring it
-// there), and drag its corners or edges to resize it: smaller zooms in further, larger zooms back out. A double tap
+// there), and drag its corner dots to resize it: smaller zooms in further, larger zooms back out. A double tap
 // on the minimap puts it back to the default: the desktop's full height. While the phone's keyboard is up the zoom stays and the
 // view scrolls instead: to the spot last tapped, or with the scroll pad in the corner.
 // The mode button sets the desktop's own resolution (TigerVNC resizes live): Mobile (the default) is portrait,
@@ -320,9 +320,10 @@ export async function desktop({ device = '', box = '' } = {}) {
     minicv.getContext('2d').drawImage(canvas, 0, 0, w, h);
     miniWindow();
   }, 400);
-  // The minimap's square as a crop box. Grabbed by a corner or an edge: resized, the opposite corner or edge staying
-  // put (an edge: centred on the other axis), its shape always the view's; smaller zooms in, up to MAX_ZOOM, larger
-  // back out to fitting the height. Grabbed inside: moved. Anywhere else on the minimap: brought there, then moved.
+  // The minimap's square as a crop box. Grabbed by a corner dot: resized, the opposite corner staying put, its shape
+  // always the view's; smaller zooms in, up to MAX_ZOOM, larger back out to fitting the height. Grabbed anywhere else on
+  // it, its edges included (and a finger's width around it): moved, from where it was grabbed. Anywhere else on the
+  // minimap: brought there, then moved. (Edges used to resize too, and taps meant to move it kept landing on them.)
   const mini = $('mini');
   const onMini = (x, y) => { const r = minicv.getBoundingClientRect(), k = r.width / fbW; return [(x - r.left) / k, (y - r.top) / k]; }; // desktop px
   const square = () => ({ l: ox / scale, t: oy / scale, w: Math.min(fbW, view.clientWidth / scale), h: Math.min(fbH, view.clientHeight / scale) }); // desktop px
@@ -332,20 +333,18 @@ export async function desktop({ device = '', box = '' } = {}) {
     if (grab || !fbW) return; // one finger
     mini.setPointerCapture(e.pointerId);
     const w = win.getBoundingClientRect(), x = e.clientX, y = e.clientY;
-    const inside = x >= w.left && x <= w.right && y >= w.top && y <= w.bottom;
-    // How near a side counts: a finger's width outside the square; inside it, less when the square is small, so its
-    // middle can still be grabbed to move it.
-    const near = (d, size) => d < 22 && (!inside || d < Math.max(8, size * 0.28));
-    const nl = near(Math.abs(x - w.left), w.width), nr = !nl && near(Math.abs(x - w.right), w.width);
-    const nt = near(Math.abs(y - w.top), w.height), nb = !nt && near(Math.abs(y - w.bottom), w.height);
-    const spanX = x > w.left - 22 && x < w.right + 22, spanY = y > w.top - 22 && y < w.bottom + 22;
+    // On it: within a finger's width of it. A corner: within reach of its dot, less when the square is small, so
+    // there's still somewhere to grab it to move it.
+    const on = x > w.left - 22 && x < w.right + 22 && y > w.top - 22 && y < w.bottom + 22;
+    const reach = Math.min(26, Math.max(12, Math.min(w.width, w.height) * 0.3));
+    const sx = x - w.left < w.right - x ? -1 : 1, sy = y - w.top < w.bottom - y ? -1 : 1;
+    const corner = Math.hypot(x - (sx < 0 ? w.left : w.right), y - (sy < 0 ? w.top : w.bottom)) < reach;
     const b0 = square();
-    const sx = nl && spanY ? -1 : nr && spanY ? 1 : 0, sy = nt && spanX ? -1 : nb && spanX ? 1 : 0;
-    if (sx || sy) {
+    if (corner) {
       // The side (or corner) that stays: in desktop px.
       grab = { id: e.pointerId, at: [x, y, e.timeStamp], resize: true, sx, sy, ax: sx < 0 ? b0.l + b0.w : b0.l, ay: sy < 0 ? b0.t + b0.h : b0.t, cx: b0.l + b0.w / 2, cy: b0.t + b0.h / 2, base: scale / zoom };
     } else {
-      if (!inside) { const [cx, cy] = onMini(x, y); place(cx - b0.w / 2, cy - b0.h / 2); } // bring it under the finger
+      if (!on) { const [cx, cy] = onMini(x, y); place(cx - b0.w / 2, cy - b0.h / 2); } // bring it under the finger
       const b1 = square(), [fx, fy] = onMini(x, y);
       grab = { id: e.pointerId, at: [x, y, e.timeStamp], resize: false, dx: fx - b1.l, dy: fy - b1.t };
     }

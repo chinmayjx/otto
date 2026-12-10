@@ -8,7 +8,7 @@
 //                                                       a fingerprint (or the phone's PIN); key: its SPKI, base64
 //
 // Only the phone may ask (x-otto-from: phone, which the hub sets for the app's requests, the app having signed in with
-// its own device key). The first unlock key the phone shows is kept (UNLOCK_KEY_FILE) and from then on it's the only
+// its own device key). The first unlock key the phone shows is kept (unlockKeyFile()) and from then on it's the only
 // one: someone holding the phone, unlocked, still can't enroll a key of their own to skip the fingerprint. A new phone
 // (or the phone's keys reset, as adding a fingerprint does) needs the file deleted on the Mac first.
 //
@@ -19,10 +19,17 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expand } from './config.js';
+import { configPath, expand } from './config.js';
 import { session, type DesktopConfig } from './desktop.js';
 
-export const UNLOCK_KEY_FILE = path.join(os.homedir(), '.config/otto/unlock-key');
+/**
+ * Where the phone's unlock key is kept: beside the device's config, one for each (a machine on a dev hub as well as the
+ * real one has two, and each phone app its own key): config.toml's is unlock-key, dev.toml's dev-unlock-key.
+ */
+export function unlockKeyFile(): string {
+  const config = configPath(), name = path.basename(config, '.toml');
+  return path.join(path.dirname(config), name === 'config' ? 'unlock-key' : `${name}-unlock-key`);
+}
 const NONCE_MS = 60_000;
 
 const nonces = new Map<string, number>(); // nonce → when it lapses
@@ -38,7 +45,7 @@ export function locked(): Promise<boolean | null> {
   });
 }
 
-export function enrolledKey(file = UNLOCK_KEY_FILE): string | null {
+export function enrolledKey(file = unlockKeyFile()): string | null {
   try { return fs.readFileSync(file, 'utf8').trim() || null; } catch { return null; }
 }
 
@@ -58,7 +65,7 @@ export async function lockState(): Promise<{ locked: boolean | null; nonce?: str
  * Checks an unlock request: the nonce one of ours and unused, the key the enrolled one (or, with none yet, enrolled
  * now), the signature its. Throws with a reason (status: 403 or 409) otherwise.
  */
-export function verify(machine: string, body: { nonce?: unknown; key?: unknown; sig?: unknown }, file = UNLOCK_KEY_FILE): void {
+export function verify(machine: string, body: { nonce?: unknown; key?: unknown; sig?: unknown }, file = unlockKeyFile()): void {
   const { nonce, key, sig } = body;
   if (typeof nonce !== 'string' || typeof key !== 'string' || typeof sig !== 'string') throw status(400, 'nonce, key and sig, please');
   const until = nonces.get(nonce);
