@@ -40,6 +40,8 @@ interface Adapter {
   start(o: { text: string; cwd: string; name: string; model?: string; permissionMode?: string }): Promise<Started>;
   /** The chats whose conversation mentions text: by the id they're listed under, or (a Claude app chat) its chat. */
   search?(text: string): Promise<{ id: string; chat?: string; snippet: string; at: number }[]>;
+  /** A chat made ready to answer (its server started, say): its link. */
+  open?(id: string): Promise<{ chat: string; cwd: string; url: string; how: string }>;
 }
 
 /** A chat a search found: where it matched (its name or folder, else what was said), and around the words. */
@@ -216,8 +218,13 @@ export async function openChat(chat: string): Promise<{ chat: string; cwd: strin
   return (await (servers() as Promise<any>)).open(chat);
 }
 
-/** A provider's chat made ready to answer (its server started, say): its link. */
+/** Another agent's chat (a built-in one's, or a provider's) made ready to answer (its server started, say): its link. */
 export async function openProvided(agent: string, id: string): Promise<{ chat: string; cwd: string; url: string; how: string }> {
+  if (AGENTS.includes(agent)) { // a built-in agent's (Codex: its daemon started)
+    const ad = await builtin(agent);
+    if (!ad.open) throw new OttoError(`${agent} chats open from their link`);
+    return ad.open(id);
+  }
   const p = provider(agent);
   if (!p) throw new OttoError(`no agent "${agent}" here`);
   const r = await call(p, ['open', id], '', 90_000);
