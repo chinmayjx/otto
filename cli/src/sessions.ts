@@ -1,6 +1,12 @@
-// `otto sessions list|send`: the user's agent sessions on this box, and a message into one of them. Each agent's
-// adapter (adapters/<agent>/sessions.mjs) knows its own sessions and has list() and send(id, text): Claude Code's,
-// Codex's and Antigravity's (those two list only, with a link to each chat). Otto's own bots' sessions are left out: they're Otto, not the user's chats.
+// `otto sessions list|send|start`: the user's agent sessions on this box, a message into one of them, and a new one.
+// Each agent's adapter (adapters/<agent>/sessions.mjs) knows its own sessions and has list(), send(id, text) and
+// start(): Claude Code's, Codex's and Antigravity's (those two take no messages: their chats open from their link).
+// Another agent comes in as a provider (providers.ts). Otto's own bots' sessions are left out: they're Otto, not the
+// user's chats.
+//
+// A new chat (startSession) is the agent's own, made the way its app makes one, so it shows there at once and the
+// user carries on in that app: { agent, id, cwd, url (its link in the agent's app), how, detail }. The agent names
+// it. startAgents() says which agents can start one on this machine, for the device's info.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,12 +38,18 @@ export interface AgentSession {
   wake?: boolean; // opening it first needs its agent to bring it back (open): a provider's chat with its server down
 }
 
-export interface Started { id: string; name: string; cwd: string; how: 'started'; detail: string }
+/** A new chat: its agent, its id (as listed), its folder, its link in the agent's app, how it started, and more on that. */
+export interface Started { agent: string; id: string; cwd: string; url?: string; how: string; detail?: string }
+
+/** What the caller got wrong (a missing folder, say): a 400, not the agent's failure. */
+export class BadStart extends Error { status = 400; }
 
 interface Adapter {
   list(o: { since: number }): AgentSession[] | Promise<AgentSession[]>;
   send(id: string, text: string): Promise<{ how: 'live' | 'resumed'; detail: string }>;
-  start(o: { text: string; cwd: string; name: string; model?: string; permissionMode?: string }): Promise<Started>;
+  start(o: { text: string; cwd: string; name?: string; model?: string; permissionMode?: string }): Promise<Omit<Started, 'agent'> & { agent?: string }>;
+  /** Whether this machine can start its chats (the agent installed, signed in or paired as it needs). */
+  canStart?(): boolean;
   /** The chats whose conversation mentions text: by the id they're listed under, or (a Claude app chat) its chat. */
   search?(text: string): Promise<{ id: string; chat?: string; snippet: string; at: number }[]>;
   /** A chat made ready to answer (its server started, say): its link. */
@@ -49,6 +61,7 @@ export type Found = AgentSession & { match: 'title' | 'text'; snippet?: string }
 
 const ADAPTERS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../adapters');
 const AGENTS = ['claude', 'codex', 'antigravity'];
+const LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 const builtin = (agent: string): Promise<Adapter> => import(pathToFileURL(path.join(ADAPTERS, agent, 'sessions.mjs')).href);
 
 /** A provider's chats ([providers.<name>]: a command, see providers.ts), as an adapter. */
@@ -68,7 +81,12 @@ function fromProvider(p: Provider): Adapter {
     },
     async start(o) {
       const r = await call(p, ['start', '--cwd', o.cwd, ...(o.name ? ['--name', o.name] : [])], o.text, 90_000);
-      return { id: String(r.id), name: String(r.name ?? o.name), cwd: String(r.cwd ?? o.cwd), how: 'started', detail: String(r.detail ?? `a new ${p.label} chat`) };
+      if (r.id == null || r.id === '') throw new Error(`${p.label} gave no id for the new chat`);
+      const id = String(r.id);
+      // Its link: the answer's, else its row's in the provider's list.
+      let url = r.url ? String(r.url) : undefined;
+      if (!url) { try { url = (await this.list({ since: 0 })).find(s => s.id === id)?.url; } catch {} }
+      return { agent: p.name, id, cwd: String(r.cwd ?? o.cwd), ...(url ? { url } : {}), how: 'started', detail: String(r.detail ?? `a new ${p.label} chat`) };
     },
   };
 }
@@ -187,12 +205,31 @@ export async function sendToSession(config: Config, query: string, text: string)
   return deliver(query, `${header(sender(config))}\n\n${text}`);
 }
 
-/** A new chat on this machine, in the background (never Remote Control): its id. */
-export async function startSession(o: { text: string; cwd: string; name?: string; model?: string; agent?: string; permissionMode?: string }): Promise<Started> {
-  const cwd = o.cwd.replace(/^~(?=\/|$)/, os.homedir());
-  fs.mkdirSync(cwd, { recursive: true });
-  const name = o.name || `otto ${new Date().toISOString().slice(5, 16).replace('T', ' ')}`;
-  return (await adapter(o.agent ?? 'claude')).start({ text: o.text, cwd, name, model: o.model, permissionMode: o.permissionMode ?? 'auto' });
+/**
+ * A new chat on this machine: agent's (built in, or a provider's), in cwd (it must exist; ~ is home), with text as its
+ * first message. name: what to call it, where the agent takes one (else the agent names it).
+ */
+export async function startSession(o: { agent?: string; cwd: string; text: string; name?: string; model?: string; permissionMode?: string }): Promise<Started> {
+  const text = String(o.text ?? '').trim();
+  if (!text) throw new BadStart('text, please: what the new chat should do');
+  if (!o.cwd) throw new BadStart('cwd, please: the folder the chat works in');
+  const cwd = path.resolve(home(String(o.cwd)));
+  let dir = false;
+  try { dir = fs.statSync(cwd).isDirectory(); } catch {}
+  if (!dir) throw new BadStart(`no such folder: ${o.cwd}`);
+  const agent = o.agent || 'claude';
+  const r = await (await adapter(agent)).start({ text, cwd, name: o.name || undefined, model: o.model || undefined, permissionMode: o.permissionMode || undefined });
+  return { ...r, agent };
+}
+
+/** The agents that can start a chat on this machine, with what the app calls them: [{ agent, label }]. */
+export async function startAgents(): Promise<{ agent: string; label: string }[]> {
+  const out: { agent: string; label: string }[] = [];
+  for (const a of AGENTS) {
+    try { if ((await builtin(a)).canStart?.()) out.push({ agent: a, label: LABELS[a] }); } catch {}
+  }
+  for (const p of providers()) if (!AGENTS.includes(p.name) && p.start) out.push({ agent: p.name, label: p.label });
+  return out;
 }
 
 /** A Remote Control server (adapters/claude/servers.mjs): a folder that is a device on claude.ai, for its chats. */
@@ -327,16 +364,20 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
     }
     case 'start': case 'new': {
       const text = a._.length ? a._.join(' ') : readStdin().trim();
-      if (!text) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--cwd DIR] [--name N] "text"');
-      const body = { text: `${header(sender(config))}\n\n${text}`, cwd: a.cwd, name: a.name, model: a.model, agent: a.agent };
+      if (!text) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] "text"');
+      const body = {
+        agent: a.agent ? String(a.agent) : 'claude', text: `${header(sender(config))}\n\n${text}`, cwd: a.cwd ? String(a.cwd) : undefined,
+        name: a.name ? String(a.name) : undefined, model: a.model ? String(a.model) : undefined,
+        permissionMode: String(a['permission-mode'] ?? 'auto'),
+      };
       const r: Started = device && device !== config.device
-        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions`, body)).json()
-        : await startSession({ ...body, cwd: a.cwd ?? process.cwd() }).catch((e: any) => { throw new OttoError(e.message); });
+        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/start`, body)).json()
+        : await startSession({ ...body, cwd: body.cwd ?? process.cwd() }).catch((e: any) => { throw new OttoError(e.message); });
       if (a.json) return out(JSON.stringify(r));
-      return out(`started "${r.name}" (${String(r.id).slice(0, 8)}) in ${folder(r.cwd)}${device ? ` on ${device}` : ''}: ${r.detail}`);
+      return out(`started ${r.agent} chat ${r.id} in ${folder(r.cwd)}${device ? ` on ${device}` : ''} (${r.how})${r.url ? `: ${r.url}` : ''}`);
     }
   }
-  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text] | otto sessions open [--device D] <session_…>');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [text] | otto sessions open [--device D] <session_…>');
 }
 
 /** A device's servers, through the hub. */

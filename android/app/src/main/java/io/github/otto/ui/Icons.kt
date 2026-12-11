@@ -40,6 +40,7 @@ object Ic {
     val pin = icon("pin", "M9 3.5h6l-.8 5.6 3.3 3.4v1.8h-11v-1.8l3.3-3.4z", "M12 14.3V21")
     val unpin = icon("unpin", "M9 3.5h6l-.8 5.6 3.3 3.4v1.8h-11v-1.8l3.3-3.4z", "M12 14.3V21", "M4 4l16 16")
     val close = icon("close", "M6 6l12 12M18 6 6 18")
+    val plus = icon("plus", "M12 5v14M5 12h14")
     val check = icon("check", "m5 12.5 4.5 4.5L19 7.5")
     val power = icon("power", "M12 3v9", "M6.3 6.8a8 8 0 1 0 11.4 0")
     val refresh = icon("refresh", "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5")

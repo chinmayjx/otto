@@ -34,6 +34,9 @@ export function titleOf(text) {
   return first.length > 40 ? first.slice(0, 40).replace(/\s+\S*$/, '') + '…' : first;
 }
 
+/** What was said in a message Otto passed on: without its first line, who sent it (otto sessions send, start). */
+export const unheaded = t => String(t ?? '').replace(/^\[From [^\]\n]* via Otto\.[^\]\n]*\]\s*/, '');
+
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Searching what the agents keep on disk (their transcripts), for `otto sessions search` and the app's Chats search.

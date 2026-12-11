@@ -1,5 +1,5 @@
-// Claude Code's sessions on this box, for `otto sessions`: list() and send(id, text), from what Claude Code itself
-// leaves on disk, and through its own ways in. Otto starts, keeps and routes nothing.
+// Claude Code's sessions on this box, for `otto sessions`: list(), send(id, text) and start(), from what Claude Code
+// itself leaves on disk, and through its own ways in. Otto keeps and routes nothing of its own.
 //
 // - A running session has ~/.claude/sessions/<pid>.json: its session id, folder, name, busy/idle, and (for a Remote
 //   Control chat) bridgeSessionId. Records outlive their process, so one counts only while its pid is alive and
@@ -13,15 +13,17 @@
 //   its own folder. (With the session running, that would start a copy instead, so it's only for stopped ones.)
 //   Not a claude.ai chat, though (its prompts carry a clientPlatform): a background run of it doesn't show in the
 //   chat, so the user would never see it. Those are refused until the chat has a process on the box again.
+// - A new chat (start) is a Claude app chat, made on the folder's Remote Control server through claude.ai, as the app
+//   makes one: it shows in the app at once, named, and the user carries on there.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { HOME, grepFiles, snippet, titleOf } from '../lib.mjs';
-import { chats as claudeChats, knownChats, remember, sessionsOf } from './claudeai.mjs';
-import { alive, list as listServers, open as openChat } from './servers.mjs';
+import { HOME, grepFiles, snippet, titleOf, unheaded } from '../lib.mjs';
+import { archive, chats as claudeChats, createChat, knownChats, nameFor, remember, sessionsOf } from './claudeai.mjs';
+import { adopt, alive, ensure as ensureServer, hasTmux, list as listServers, open as openChat } from './servers.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
 const SESSIONS = path.join(CLAUDE_DIR, 'sessions');
@@ -305,31 +307,30 @@ export async function send(id, text) {
 }
 
 /**
- * A new session in the background, in cwd: `claude --bg` with the text as its first prompt. Never Remote Control:
- * it stays on this machine. `--session-id` isn't taken with `--bg` (it gets an id of its own), so the id is read
- * from what `claude --bg` prints ("backgrounded · <short id>") and looked up in `claude agents --json`.
- * Returns { id, name, cwd, how: 'started', detail }.
+ * A new chat in cwd, in the Claude app: made on the folder's Remote Control server (started first if it's down; made,
+ * in a folder that never had one), as the app makes one, with text as its first message. Named by claude.ai, as the
+ * app's are (or `name`). A server started for it opens with an empty chat of its own, which is archived, so only the
+ * new one shows. Returns { agent, id (session_…), cwd, url, how, detail }.
  */
-export async function start({ text, cwd, name, model, permissionMode = 'auto' }) {
-  const env = { ...process.env };
-  for (const k of Object.keys(env)) if (k === 'CLAUDECODE' || k.startsWith('CLAUDE_CODE_')) delete env[k];
-  const args = ['--bg', '--permission-mode', permissionMode, '-n', name, ...(model ? ['--model', model] : []), text];
-  const out = await new Promise((resolve, reject) => {
-    execFile(CLAUDE, args, { cwd, env, timeout: 60_000 }, (err, stdout, stderr) => {
-      if (err) reject(new Error(`claude --bg failed: ${String(stderr).trim() || String(stdout).trim() || err.message}`));
-      else resolve(String(stdout));
-    });
-  });
-  const short = out.match(/backgrounded\s*·\s*([0-9a-f]{8})/)?.[1];
-  if (!short) throw new Error(`claude --bg said nothing about the new session: ${out.trim().slice(0, 200)}`);
-  const agents = await new Promise(resolve => {
-    execFile(CLAUDE, ['agents', '--json'], { cwd, env, timeout: 20_000 }, (err, stdout) => {
-      try { resolve(err ? [] : JSON.parse(String(stdout))); } catch { resolve([]); }
-    });
-  });
-  const found = agents.find(a => a.id === short || String(a.sessionId ?? '').startsWith(short));
-  return { id: found?.sessionId ?? short, name, cwd, how: 'started', detail: `started in the background in ${cwd} (claude --bg, ${short})` };
+export async function start({ text, cwd, name, model, permissionMode }) {
+  const { server, started, opened } = await ensureServer(cwd);
+  // Named for what it's asked, not for who passed it on (a header like otto sessions send's)
+  const asked = unheaded(text);
+  const title = name || await nameFor(asked) || titleOf(asked);
+  const chat = await createChat({ env: server.env, text, title, model, permissionMode });
+  if (opened && opened !== chat) {
+    await archive(opened).catch(() => {});
+    adopt(server.cwd, chat);
+  }
+  return {
+    agent: 'claude', id: chat, cwd: server.cwd, url: `https://claude.ai/code/${chat}`,
+    how: started ? 'server started' : 'started',
+    detail: `a new chat on the Remote Control server in ${server.cwd}${started ? ' (started for it)' : ''}`,
+  };
 }
+
+/** Whether new chats can start here: Claude Code is installed, and tmux for its servers. */
+export function canStart() { return fs.existsSync(CLAUDE) && hasTmux(); }
 
 /** One user message through a running session's peer inbox: the auth line, the message line, then end. */
 function inbox(r, text) {

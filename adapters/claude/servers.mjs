@@ -12,7 +12,8 @@
 //   same names as the devbox hub's (devbox-hub/hub/sessions.py), so either stops what the other started.
 // - Stopping ends that tmux session (and with it the server and its chats' Claudes), or the server's process when
 //   it was started some other way.
-// Creating a server in a new folder isn't here: that's `claude remote-control` run there once (otto exec does).
+// - A folder no server has run in gets one only for a new chat there (ensure(): `claude remote-control` run there,
+//   in the same tmux session), never from start(): `otto servers start` and opening a chat work on existing servers.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,6 +57,8 @@ function tmux() {
   }
   return (tmuxBin = null);
 }
+
+export const hasTmux = () => !!tmux();
 
 function runTmux(...args) {
   const bin = tmux();
@@ -191,6 +194,12 @@ export async function start(cwd, chat) {
   const file = path.join(projectDir(cwd), 'bridge-pointer.json');
   const p = readJson(file);
   fs.writeFileSync(file, JSON.stringify({ sessionId: chat ?? p.sessionId ?? '', environmentId: p.environmentId, source: 'standalone' }));
+  return launch(cwd);
+}
+
+/** Runs `claude remote-control` in cwd, in its tmux session, and waits until its pointer says it's up: its row. */
+async function launch(cwd) {
+  const file = path.join(projectDir(cwd), 'bridge-pointer.json');
   const name = tmuxName(cwd);
   runTmux('kill-session', '-t', `=${name}`);
   // The pane stays if Claude exits at once, so failure() can read why; once it's up, it may go.
@@ -208,6 +217,31 @@ export async function start(cwd, chat) {
     await sleep(400);
   }
   throw failure(name, "Claude's Remote Control server didn't start");
+}
+
+/**
+ * The folder's server, running, for a new chat there: as it is, started, or made (a folder no server has run in).
+ * { server: its row, started: whether it had to be, opened: the chat it opened with, when starting it made a new one
+ * (a fresh server always does: an empty chat named after the machine) }.
+ */
+export async function ensure(cwd) {
+  const s = list().find(x => x.cwd === cwd || x.folders.includes(cwd));
+  if (s?.running) return { server: s, started: false, opened: null };
+  const file = path.join(projectDir(s?.cwd ?? cwd), 'bridge-pointer.json');
+  const before = readJson(file)?.sessionId || null;
+  const up = s ? await start(s.cwd) : await launch(cwd);
+  const after = readJson(file)?.sessionId || null;
+  return { server: up, started: true, opened: after && after !== before ? after : null };
+}
+
+/**
+ * Makes chat the folder's last one in its pointer (what starting it again brings back), in place of the empty chat a
+ * new server opened with, which was archived.
+ */
+export function adopt(cwd, chat) {
+  const file = path.join(projectDir(cwd), 'bridge-pointer.json');
+  const p = readJson(file);
+  if (p) fs.writeFileSync(file, JSON.stringify({ ...p, sessionId: chat }));
 }
 
 /** Stops the folder's server, and its chats' Claudes with it. Returns its row. */

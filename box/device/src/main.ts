@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chatsServer } from './chats.js';
+import { startAgents } from '@otto/cli/sessions';
 import { configPath, loadConfig } from './config.js';
 import { exposedFile } from '@otto/cli/expose';
 import { servePort } from './ports.js';
@@ -35,6 +36,10 @@ if (config.status) startSampling();
 let rtc = false;
 await rtcLib().then(m => { rtc = !!m; });
 
+// The agents that can start a chat here (cli/src/sessions.ts startAgents), for the app's new chat: looked at once
+// now, and again every few minutes, the hub told when it changed (an agent installed, Codex paired).
+let starts: { agent: string; label: string }[] = config.chats ? await startAgents().catch(() => []) : [];
+
 const info = () => ({
   ...(config.label ? { label: config.label } : {}), // the name the app shows
   host: os.hostname(),
@@ -42,6 +47,7 @@ const info = () => ({
   arch: process.arch,
   version: process.env.OTTO_VERSION || version(),
   agents: ['claude'].filter(has),
+  starts,
   cwd: config.cwd.replace(os.homedir(), '~'),
   hub: !config.localPort || !!config.botsPort, // the relay's machine, or the assistant's container
   serves: [
@@ -70,6 +76,15 @@ link.on('pipe', (service: string, s: net.Socket) => {
   s.destroy();
 });
 link.start();
+if (config.chats) {
+  setInterval(() => {
+    void startAgents().then(now => {
+      if (JSON.stringify(now) === JSON.stringify(starts)) return;
+      starts = now;
+      if (link.state === 'linked') link.sendInfo();
+    }).catch(() => {});
+  }, 5 * 60_000).unref();
+}
 if (config.localPort) proxy(config, link);
 
 const stop = () => { link.stop(); setTimeout(() => process.exit(0), 300); };

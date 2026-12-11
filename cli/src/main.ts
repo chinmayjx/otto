@@ -125,9 +125,13 @@ a command that lists and opens another agent's chats; --device: on that machine)
                                            a message into that session (text from stdin when not given), headed
                                            with who sent it and how to reply (otto send otto_voice): live into a
                                            running one, else it's continued in the background (claude --bg --resume)
-  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [text]
-                                           a new chat in the background there (claude --bg, never Remote Control),
-                                           headed like a message; --cwd is a folder on that machine
+  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [--permission-mode P] [text]
+                                           a new chat there, the agent's own (Claude Code: on the folder's Remote
+                                           Control server, made or started for it; Codex: in its remote-control
+                                           daemon; Antigravity: agy -p; else a provider's), headed like a message,
+                                           that answers on its own and opens in the agent's app: prints its link.
+                                           --cwd: an existing folder on that machine; the agent names the chat
+                                           unless --name; --permission-mode (Claude Code): auto unless given
   otto sessions open [--device D] [--agent A] <session_…|id>
                                            brings a claude.ai chat back so it answers (its Remote Control server
                                            started, or asked to take it back), then prints its link; --agent: a

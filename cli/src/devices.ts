@@ -224,7 +224,7 @@ export async function setup(config: Config, a: Args, out: Out) {
     `ExecStart=${process.execPath} ${main}`,
     'Restart=always',
     'RestartSec=3',
-    '# Chats it starts (claude --bg) belong to Claude Code\'s own background service: a restart of this one leaves them be.',
+    '# What it starts for chats (Remote Control servers in tmux, an agy turn) lives on: a restart of this one leaves them be.',
     'KillMode=process',
     '',
     '[Install]',

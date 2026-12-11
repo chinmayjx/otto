@@ -7,9 +7,15 @@
 //   over; `agy remote-control serve` (the machine's instance) gives the others the instance's own link.
 // - antigravity-oauth-token: only its id_token_email, the account the links name (see LINK).
 // Which log a process writes is read from its open files (/proc/<pid>/fd; Linux only for now).
+//
+// A new chat (start) is `agy -p <text> --output-format stream-json` in the folder: print mode runs the first turn and
+// keeps the conversation, and its first line names it (init, conversation_id). That line is all start waits for: agy
+// goes on with the turn on its own (detached, its output to a file, so nothing breaks when Otto stops reading), and the
+// chat opens on the machine's instance like any other.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME } from '../lib.mjs';
+import { HOME, unheaded } from '../lib.mjs';
 
 const DIR = process.env.OTTO_AGY_DIR || path.join(HOME, '.gemini/antigravity-cli');
 /**
@@ -78,6 +84,9 @@ function running() {
   return out;
 }
 
+/** The machine's instance's remote-control link (agy remote-control serve), or null while it isn't running. */
+const instanceOf = procs => procs.find(p => p.serve && p.link)?.link ?? null;
+
 const when = s => Date.parse(String(s).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')) || 0;
 
 /**
@@ -98,7 +107,7 @@ export function list({ since = 0 } = {}) {
   try {
     const procs = running();
     const live = new Map(procs.filter(p => !p.serve && p.conversation && p.link).map(p => [p.conversation, p.link]));
-    const instance = procs.find(p => p.serve && p.link)?.link ?? null;
+    const instance = instanceOf(procs);
     const email = account();
     const rows = d.prepare(`select conversation_id, title, preview, last_modified_time, workspace_uris, status from conversation_summaries
       where parent_conversation_id = '' and killed = 0 order by last_modified_time desc limit 200`).all();
@@ -108,7 +117,7 @@ export function list({ since = 0 } = {}) {
       const link = live.get(r.conversation_id);
       return {
         agent: 'antigravity', id: r.conversation_id, name: null,
-        title: (r.title || r.preview || '').split('\n')[0].slice(0, 120) || null,
+        title: (unheaded(r.title) || unheaded(r.preview)).split('\n')[0].slice(0, 120) || null,
         cwd, lastActive: when(r.last_modified_time),
         state: link || instance ? (busy(r) ? 'busy' : 'idle') : 'not running',
         remote: !!(link || instance), chat: r.conversation_id,
@@ -119,4 +128,60 @@ export function list({ since = 0 } = {}) {
 }
 
 export async function send() { throw new Error('messages into Antigravity chats are not supported yet: open the chat'); }
-export async function start() { throw new Error('starting Antigravity chats is not supported yet'); }
+/** The agy CLI: on PATH, else where its installer puts it (otto-device's PATH can be a service's). */
+function agyBin() {
+  for (const d of [...(process.env.PATH ?? '').split(':'), path.join(HOME, '.local/bin'), '/usr/local/bin', '/opt/homebrew/bin']) {
+    const f = d && path.join(d, 'agy');
+    try { if (f) { fs.accessSync(f, fs.constants.X_OK); return f; } } catch {}
+  }
+  return null;
+}
+
+/** Whether new chats can start here: the agy CLI is installed. */
+export function canStart() { return !!agyBin(); }
+
+const START_MS = Number(process.env.OTTO_AGY_START_MS) || 60_000;
+
+/**
+ * A new chat in cwd: agy's print mode, with text as the first message, left running its first turn. Antigravity names
+ * it. Returns { agent, id (the conversation), cwd, url (while the machine's instance runs), how, detail } as soon as
+ * the conversation exists.
+ */
+export async function start({ text, cwd, model }) {
+  const bin = agyBin();
+  if (!bin) throw new Error('Antigravity (agy) is not installed here');
+  const dir = path.join(process.env.XDG_STATE_HOME || path.join(HOME, '.local/state'), 'otto');
+  fs.mkdirSync(dir, { recursive: true });
+  const out = path.join(dir, `agy-start-${Date.now()}-${process.pid}.jsonl`);
+  const fd = fs.openSync(out, 'w');
+  let exited = null;
+  try {
+    const child = spawn(bin, ['-p', text, '--output-format', 'stream-json', ...(model ? ['--model', model] : [])],
+      { cwd, detached: true, stdio: ['ignore', fd, fd] });
+    child.on('exit', code => { exited = code ?? 'a signal'; });
+    child.on('error', e => { exited = e.message; });
+    child.unref();
+  } finally { fs.closeSync(fd); }
+  const end = Date.now() + START_MS;
+  try {
+    for (;;) {
+      let said = '';
+      try { said = fs.readFileSync(out, 'utf8'); } catch {}
+      const id = said.match(/"conversation_id":"([0-9a-f-]{36})"/)?.[1];
+      if (id) {
+        const instance = instanceOf(running());
+        return {
+          agent: 'antigravity', id, cwd, ...(instance ? { url: LINK(instance, id, account()) } : {}), how: 'started',
+          detail: `a new Antigravity chat in ${cwd} (agy -p, answering in the background)${instance ? '' : "; it opens once the machine's instance runs (agy remote-control serve)"}`,
+        };
+      }
+      if (exited !== null) throw new Error(`agy stopped (${exited}) before the conversation started: ${said.trim().split('\n').pop()?.slice(0, 300) || 'it said nothing'}`);
+      if (Date.now() > end) throw new Error(`agy didn't start the conversation in ${START_MS / 1000} s`);
+      await new Promise(r => setTimeout(r, 200));
+    }
+  } finally {
+    // Its output isn't needed past the first line: the conversation is agy's to keep. (On Linux it writes on into
+    // the unlinked file, then that's gone too.)
+    try { fs.unlinkSync(out); } catch {}
+  }
+}

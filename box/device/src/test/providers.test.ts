@@ -23,7 +23,7 @@ if (verb === 'list') out({ sessions: [
 ] });
 else if (verb === 'open') rest[0] === 'ses_a' ? out({ url: 'https://oc.example/a' }) : (process.stderr.write('no session ' + rest[0] + '\\n'), process.exit(1));
 else if (verb === 'send') out({ how: 'live', detail: 'sent' });
-else if (verb === 'start') out({ id: 'ses_new', cwd: rest[1], detail: 'a new one' });
+else if (verb === 'start') out({ id: rest.includes('--name') ? 'ses_named' : 'ses_a', cwd: rest[1], detail: 'a new one', ...(rest.includes('--name') ? { url: 'https://oc.example/named' } : {}) });
 else process.exit(2);
 `);
 
@@ -81,8 +81,31 @@ test("send finds the chat in the provider's list and hands it the text on stdin;
   assert.equal(s.body.id, 'ses_a');
   assert.deepEqual(asked().at(-1), { verb: 'send', rest: ['ses_a'], input: 'hello\nthere' });
 
-  const n = await ask('POST', '/sessions', { text: 'build it', cwd: path.join(root, 'proj'), name: 'n1', agent: 'fakecode' });
+  // The older route still starts one (its name passed on; the provider's own link)
+  const proj = path.join(root, 'proj');
+  fs.mkdirSync(proj, { recursive: true });
+  const n = await ask('POST', '/sessions', { text: 'build it', cwd: proj, name: 'n1', agent: 'fakecode' });
   assert.equal(n.status, 200);
-  assert.equal(n.body.id, 'ses_new');
-  assert.deepEqual(asked().at(-1), { verb: 'start', rest: ['--cwd', path.join(root, 'proj'), '--name', 'n1'], input: 'build it' });
+  assert.deepEqual([n.body.agent, n.body.id, n.body.url], ['fakecode', 'ses_named', 'https://oc.example/named']);
+  assert.deepEqual(asked().at(-1), { verb: 'start', rest: ['--cwd', proj, '--name', 'n1'], input: 'build it' });
+});
+
+test("start: a provider's new chat, its link from its list when the answer has none; what's wrong with the ask is a 400", async () => {
+  const r = await ask('POST', '/sessions/start', { agent: 'fakecode', cwd: '~/proj', text: 'make it' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { agent: 'fakecode', id: 'ses_a', cwd: path.join(root, 'proj'), url: 'https://oc.example/a', how: 'started', detail: 'a new one' });
+  assert.deepEqual(asked().filter(c => c.verb === 'start').at(-1), { verb: 'start', rest: ['--cwd', path.join(root, 'proj')], input: 'make it' });
+  const nofolder = await ask('POST', '/sessions/start', { agent: 'fakecode', cwd: '~/nowhere', text: 'x' });
+  assert.deepEqual([nofolder.status, nofolder.body], [400, 'no such folder: ~/nowhere']);
+  assert.equal((await ask('POST', '/sessions/start', { agent: 'fakecode', cwd: '~/proj' })).status, 400);
+  assert.equal((await ask('POST', '/sessions/start', { cwd: '~/proj', text: 'x' })).status, 400);
+  assert.equal((await ask('POST', '/sessions/start', { agent: 'nope', cwd: '~/proj', text: 'x' })).status, 404);
+});
+
+test('the agents that can start chats: a provider unless its config says start = false', async () => {
+  const { startAgents } = await import('@otto/cli/sessions');
+  assert.deepEqual((await startAgents()).filter(a => a.agent === 'fakecode'), [{ agent: 'fakecode', label: 'FakeCode' }]);
+  const was = fs.readFileSync(process.env.OTTO_CONFIG!, 'utf8');
+  fs.writeFileSync(process.env.OTTO_CONFIG!, was + 'start = false\n');
+  try { assert.deepEqual((await startAgents()).filter(a => a.agent === 'fakecode'), []); } finally { fs.writeFileSync(process.env.OTTO_CONFIG!, was); }
 });

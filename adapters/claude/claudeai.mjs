@@ -1,9 +1,16 @@
 // claude.ai's sessions API, as this machine's signed-in Claude Code (its OAuth token): the chats of the Remote Control
-// servers here, with their titles, and bringing a chat back to its server. The same calls the CLI makes.
+// servers here, with their titles, bringing a chat back to its server, and a new chat on one. The same calls the CLI
+// and the Claude apps make.
+//
+// A new chat is what the Claude app does when you start one on a machine: POST /v1/sessions with the server's device
+// (environment_id), a title, and its first events (the user's message); the server sees the work and starts a Claude
+// for it in its folder. The title is claude.ai's own name for a chat that starts with that message
+// (dust/generate_title_and_branch, as the CLI asks it when it hands a session to the cloud).
 //
 // The token is the CLI's own: ~/.claude/.credentials.json on Linux, the "Claude Code-credentials" Keychain item on a
 // Mac. The CLI refreshes it when it runs; a machine where no Claude has run for a while may hold an expired one, and
 // then these calls fail (the chats still list, from what's on disk, without their titles).
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -66,6 +73,40 @@ export async function chats() {
     cache = { at: Date.now(), rows: cache.rows, error: String(e.message ?? e) };
   }
   return cache.rows;
+}
+
+/** claude.ai's name for a chat that starts with text, or null when it can't say. */
+export async function nameFor(text) {
+  const o = org();
+  if (!o) return null;
+  try {
+    const r = await api('POST', `/api/organizations/${o}/dust/generate_title_and_branch`, { first_session_message: String(text).slice(0, 4000) });
+    return typeof r.title === 'string' && r.title.trim() ? r.title.trim() : null;
+  } catch { return null; }
+}
+
+/**
+ * A new chat on a Remote Control server (env: its device), text its first message: its id (session_…). The server
+ * picks it up and starts its Claude. permissionMode: the mode it starts in (else the server's own); model: its model.
+ */
+export async function createChat({ env, text, title, model, permissionMode }) {
+  const events = [];
+  if (permissionMode) {
+    events.push({ type: 'event', data: { type: 'control_request', request_id: `set-mode-${crypto.randomUUID()}`, request: { subtype: 'set_permission_mode', mode: permissionMode } } });
+  }
+  events.push({ type: 'event', data: { type: 'user', uuid: crypto.randomUUID(), session_id: '', parent_tool_use_id: null, message: { role: 'user', content: text } } });
+  const s = await api('POST', '/v1/sessions', {
+    environment_id: env, ...(title ? { title } : {}), session_context: { sources: [], outcomes: [], ...(model ? { model } : {}) }, events,
+  });
+  if (!/^session_[A-Za-z0-9]+$/.test(s.id ?? '')) throw new Error(`claude.ai made no chat: ${JSON.stringify(s).slice(0, 200)}`);
+  changed();
+  return s.id;
+}
+
+/** Archives a chat (as the app's Archive does): its server stops its Claude. */
+export async function archive(chat) {
+  await api('POST', `/v1/sessions/${chat}/archive`, {});
+  changed();
 }
 
 /** Asks claude.ai again on the next chats() (a chat was brought back). */

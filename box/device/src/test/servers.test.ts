@@ -1,6 +1,8 @@
 // Remote Control servers (adapters/claude/servers.mjs): listed from Claude Code's pointers, started in tmux and
-// stopped. A fake `claude` stands in (it records itself in the pointer and sleeps), on a tmux server of the test's own.
+// stopped, and a new chat on one. A fake `claude` stands in (it records itself in the pointer and sleeps), on a tmux
+// server of the test's own, and a fake claude.ai.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -12,6 +14,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-servers-'));
 const claudeDir = path.join(root, 'claude');
 const folder = path.join(root, 'work', 'proj');
 const other = path.join(root, 'work', 'gone');
+const fresh = path.join(root, 'work', 'fresh');
 const dirName = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-');
 const pointer = (cwd: string) => path.join(claudeDir, 'projects', dirName(cwd), 'bridge-pointer.json');
 const hasTmux = (() => { try { execFileSync('tmux', ['-V']); return true; } catch { return false; } })();
@@ -22,6 +25,7 @@ const tmux = (...args: string[]) => execFileSync('tmux', ['-S', sock, ...args], 
 let servers: typeof import('@otto/cli/sessions');
 let api: http.Server;
 const calls: string[] = [];
+const made: { url: string; body: any }[] = [];
 const sleepers: ChildProcess[] = [];
 
 before(async () => {
@@ -29,17 +33,19 @@ before(async () => {
   for (const cwd of [folder, other]) fs.mkdirSync(path.dirname(pointer(cwd)), { recursive: true });
   fs.writeFileSync(pointer(folder), JSON.stringify({ sessionId: 'session_01Last', environmentId: 'env_1', source: 'standalone', pid: 999999 }));
   fs.writeFileSync(pointer(other), JSON.stringify({ sessionId: 'session_02', environmentId: 'env_2', source: 'standalone' }));
-  fs.writeFileSync(path.join(root, 'claude.json'), JSON.stringify({ projects: { [folder]: {}, [other]: {} } }));
+  fs.writeFileSync(path.join(root, 'claude.json'), JSON.stringify({ projects: { [folder]: {}, [other]: {} }, oauthAccount: { organizationUuid: 'org-1' } }));
   // The fake: records its pid (and, on Linux, its start time) in its folder's pointer, as the real server does.
   const fake = path.join(root, 'fake-claude');
   fs.writeFileSync(fake, `#!/bin/sh
 [ "$1" = remote-control ] || exit 2
 f="${claudeDir}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')/bridge-pointer.json"
 [ -n "$FAKE_FAIL" ] && { echo "Error: not signed in"; exit 1; }
+# A folder that never had a server: a new device, and the empty chat a new server opens with.
+[ -f "$f" ] || { mkdir -p "$(dirname "$f")"; printf '{"sessionId":"session_05Opened","environmentId":"env_new","source":"standalone"}' > "$f"; }
 start=$( [ -r /proc/$$/stat ] && awk '{print $22}' /proc/$$/stat || echo "")
 env=$(sed 's/.*"environmentId":"\\([^"]*\\)".*/\\1/' "$f")
 chat=$(sed 's/.*"sessionId":"\\([^"]*\\)".*/\\1/' "$f")
-printf '{"sessionId":"%s","environmentId":"%s","source":"standalone","pid":%s,"procStart":"%s"}' "$chat" "$env" $$ "$start" > "$f"
+printf '{"sessionId":"%s","environmentId":"%s","source":"standalone","pid":%s,"procStart":"%s","dir":"%s"}' "$chat" "$env" $$ "$start" "$(pwd)" > "$f"
 # The chat it brings back gets its Claude (here: this same process, recorded as the chat's).
 mkdir -p "${claudeDir}/sessions"
 printf '{"pid":%s,"procStart":"%s","sessionId":"u-1","bridgeSessionId":"%s","cwd":"%s","status":"idle"}' $$ "$start" "$chat" "$(pwd)" > "${claudeDir}/sessions/$$.json"
@@ -55,6 +61,16 @@ exec sleep 600
       { id: 'session_01Last', title: 'Ship it', environment_id: 'env_1', session_status: 'idle', updated_at: new Date().toISOString() },
       { id: 'session_09Other', title: 'Elsewhere', environment_id: 'env_9', updated_at: new Date().toISOString() }] });
     if (req.url === '/v1/sessions/session_01Last') return json({ environment_id: 'env_1' });
+    if (req.method === 'POST' && (req.url === '/v1/sessions' || req.url?.includes('/dust/generate_title_and_branch'))) {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        made.push({ url: req.url!, body: JSON.parse(body) });
+        json(req.url === '/v1/sessions' ? { id: 'session_07New' } : { title: 'Named by claude.ai' });
+      });
+      return;
+    }
+    if (req.method === 'POST' && req.url?.endsWith('/archive')) return json({ session_status: 'archived' });
     if (req.url === '/v1/environments/env_1/bridge/reconnect') {
       const child = spawn('sleep', ['600'], { stdio: 'ignore', detached: true });
       sleepers.push(child);
@@ -133,4 +149,28 @@ test("a chat is brought back: its stopped server started with it, then asked to 
 
 test('a chat of no server here is refused', async () => {
   await assert.rejects(servers.openChat('nope'), /a claude.ai chat id/);
+});
+
+test('a new chat in a folder that never had a server: one is made for it, the chat made on it, its own empty one archived', { skip: !hasTmux && 'no tmux' }, async () => {
+  fs.mkdirSync(fresh, { recursive: true });
+  const r = await servers.startSession({ agent: 'claude', cwd: fresh, text: 'Build the thing\nwith care', permissionMode: 'auto' });
+  assert.deepEqual([r.agent, r.id, r.cwd, r.url, r.how], ['claude', 'session_07New', fresh, 'https://claude.ai/code/session_07New', 'server started']);
+  assert.ok(tmux('ls').includes('rcf-' + crypto.createHash('sha1').update(fresh).digest('hex').slice(0, 10)), 'the server runs in its tmux session');
+  assert.equal(made[0].body.first_session_message, 'Build the thing\nwith care');
+  const create = made.find(m => m.url === '/v1/sessions')!.body;
+  assert.equal(create.environment_id, 'env_new');
+  assert.equal(create.title, 'Named by claude.ai');
+  assert.deepEqual(create.events.map((e: any) => e.data.type), ['control_request', 'user']);
+  assert.equal(create.events[0].data.request.mode, 'auto');
+  assert.deepEqual(create.events[1].data.message, { role: 'user', content: 'Build the thing\nwith care' });
+  assert.ok(calls.some(c => c.startsWith('POST /v1/sessions/session_05Opened/archive')), 'the server\'s own empty chat is archived');
+  assert.ok(!calls.some(c => c.includes('session_07New/archive')));
+  assert.equal(JSON.parse(fs.readFileSync(pointer(fresh), 'utf8')).sessionId, 'session_07New', 'the new chat is the one a restart brings back');
+  // Again, with the server up: only the chat is made, nothing archived; a name given is its title.
+  const before = calls.length;
+  const again = await servers.startSession({ agent: 'claude', cwd: fresh, text: 'More', name: 'my name' });
+  assert.equal(again.how, 'started');
+  assert.equal(made.at(-1)!.body.title, 'my name');
+  assert.ok(!calls.slice(before).some(c => c.includes('/archive')));
+  await servers.stopServer(fresh);
 });

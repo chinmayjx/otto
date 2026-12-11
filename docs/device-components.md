@@ -24,7 +24,12 @@ its link (a pipe it dials; nothing listens on a device).
 | status | HTTP: `status`, one JSON shape (uptime, load, CPU and its last 30 minutes, memory, disks, memory by program, temperatures, battery) | `box/device/src/status.ts`: CPU from `os.cpus()` everywhere; `/proc` and `/sys` on Linux, `vm_stat`, `sysctl`, `pmset` on macOS |
 
 A device says which it offers in its info (`serves`: `sessions`, `exec`, `files`, `terminal`, `desktop`, `status`,
-and `rtc` when it can stream its desktop over WebRTC, below), and the app shows exactly those.
+and `rtc` when it can stream its desktop over WebRTC, below), and the app shows exactly those. With `sessions`, its
+info also has `starts`: the agents that can start a new chat there, `[{agent, label}]` (Claude Code where it's
+installed, with tmux; Codex where it's paired with the ChatGPT app; Antigravity where `agy` is; each
+`[providers.<name>]` unless it says `start = false`). The app's new chat posts `{agent, cwd, text}` to
+`/devices/<name>/sessions/start` and gets `{agent, id, cwd, url?, how}` back, `url` opening the chat in that agent's
+own app (`box/device/src/chats.ts`).
 
 ## Where the app reaches them
 
