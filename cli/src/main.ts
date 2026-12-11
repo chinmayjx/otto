@@ -218,7 +218,7 @@ async function main(argv: string[]) {
           // The relay names the page's tab ("tab: t12"): its link, for the user
           const text = await (await run('open', { url: need(a._[0], 'a URL'), new: a.new, name: a.name })).text();
           return out(text.replace(/^tab: (\S+)$/m, (line, id) => {
-            try { return `link: ${goLink(doorBase(), 'phone', 'browser', id)}`; } catch { return line; }
+            try { return `link: ${goLink(doorBase(), 'browser', { tab: id })}`; } catch { return line; }
           }));
         }
         case 'name': return out(await (await run('name', { name: need(a._.join(' ') || undefined, 'a name') })).text());

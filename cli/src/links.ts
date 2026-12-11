@@ -1,10 +1,12 @@
-// Links into the Otto app: https://<door>/go/<machine>/<what>/<target>, for an agent to hand the user ("tap this").
+// Links into the Otto app: https://<door>/go/<what>?<parameters>, for an agent to hand the user ("tap this").
+// The route names what opens; everything else is a query parameter, URL-encoded whole, so a link is easy to write
+// by hand (one rule: encode the value):
 //
-//   /go/<machine>/files/<absolute path>     a folder opens in Files, a file in the viewer (with its folder behind it)
-//   /go/<machine>/terminal[/<target>]       the machine's Terminal, at a tmux window ("session:@3", or "session")
-//   /go/<machine>/desktop                   its Desktop
-//   /go/<machine>/chat/<id>[?agent=<a>]     a chat, woken first if it's asleep, through its agent (claude by default)
-//   /go/phone/browser/<tab id>              a tab of the phone's browser
+//   /go/files?machine=<m>&path=<path>              a folder opens in Files, a file in the viewer (its folder behind it)
+//   /go/terminal?machine=<m>[&window=<s:@id>]      the machine's Terminal, at a tmux window
+//   /go/desktop?machine=<m>                        its Desktop
+//   /go/chat?machine=<m>&id=<id>[&agent=<a>]       a chat, woken first if it's asleep, through its agent (claude)
+//   /go/browser?tab=<tab id>                       a tab of the phone's browser
 //
 // A link only takes the user somewhere: nothing in one runs anything. `otto terminal fill` types a command into a
 // tmux window without pressing Enter, and gives the window's link; the Enter is the user's. The host is the hub's
@@ -31,14 +33,13 @@ export function machineName(t = readToml(configFile())): string {
   return String(t.device?.name ?? os.hostname()).toLowerCase();
 }
 
-/** A link: /go/<machine>/<what>[/<target>]. A path keeps its slashes; anything else is one segment. */
-export function goLink(base: string, machine: string, what: string, target?: string, query?: Record<string, string>): string {
-  // ':' and '@' are fine in a path (tmux's session:@3 stays readable)
-  const seg = (s: string) => encodeURIComponent(s).replace(/%3A/g, ':').replace(/%40/g, '@');
-  let p = `/go/${seg(machine)}/${what}`;
-  if (target) p += what === 'files' ? target.split('/').map(seg).join('/') : `/${seg(target)}`;
-  const q = query && Object.keys(query).length ? '?' + new URLSearchParams(query).toString() : '';
-  return base + p + q;
+/** Encoded for a URL, the brackets, quotes, ! and * too: chat apps end a bare link at a ')'. */
+export const enc = (s: string) => encodeURIComponent(s).replace(/[()'!*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+
+/** A link: /go/<what>?<parameters>, in the order given; empty ones left out. */
+export function goLink(base: string, what: string, params: Record<string, string | undefined> = {}): string {
+  const qs = Object.entries(params).filter(([, v]) => v).map(([k, v]) => `${k}=${enc(v!)}`).join('&');
+  return `${base}/go/${what}${qs ? `?${qs}` : ''}`;
 }
 
 const expand = (p: string) => p.replace(/^~(?=\/|$)/, os.homedir());
@@ -55,18 +56,18 @@ export function link(what: string | undefined, args: { _: string[]; device?: str
       const abs = args.device ? expand(x) : path.resolve(expand(x));
       if (!args.device && !fs.existsSync(abs)) throw new OttoError(`${abs} doesn't exist`);
       if (!abs.startsWith('/')) throw new OttoError(`a path on ${machine} from its root, please: ${x}`);
-      return goLink(base, machine, 'files', abs);
+      return goLink(base, 'files', { machine, path: abs });
     }
     case 'terminal':
-      return goLink(base, machine, 'terminal', x ?? (args.device ? undefined : currentWindow()));
+      return goLink(base, 'terminal', { machine, window: x ?? (args.device ? undefined : currentWindow()) });
     case 'desktop':
-      return goLink(base, machine, 'desktop');
+      return goLink(base, 'desktop', { machine });
     case 'chat':
       if (!x) throw new OttoError('otto link chat <id> [--agent <agent>]');
-      return goLink(base, machine, 'chat', x, args.agent && args.agent !== 'claude' ? { agent: args.agent } : undefined);
+      return goLink(base, 'chat', { machine, id: x, agent: args.agent && args.agent !== 'claude' ? args.agent : undefined });
     case 'tab':
       if (!x) throw new OttoError('otto link tab <tab id> (otto browser open prints its tab\'s link)');
-      return goLink(base, 'phone', 'browser', x);
+      return goLink(base, 'browser', { tab: x });
     default:
       throw new OttoError('otto link file|terminal|desktop|chat|tab …');
   }
@@ -117,5 +118,5 @@ export function terminalFill(command: string, opts: { window?: string } = {}): s
   }
   tmux('send-keys', '-t', target, 'C-u'); // an empty prompt first
   tmux('send-keys', '-t', target, '-l', '--', command);
-  return goLink(base, machineName(t), 'terminal', target);
+  return goLink(base, 'terminal', { machine: machineName(t), window: target });
 }

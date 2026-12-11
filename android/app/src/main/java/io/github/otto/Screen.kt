@@ -606,50 +606,62 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     }
 
     private val linkScope = MainScope()
+    private val GO_ROUTES = setOf("files", "terminal", "desktop", "chat", "browser")
 
     /** The tmux window a link asked for (session:@id), for Terminal's next load. */
     private var linkWindow: String? = null
 
     /**
-     * A link into the app (otto link, cli/src/links.ts): /go/<machine>/files/<path>, …/terminal[/<window>],
-     * …/desktop, …/chat/<id>[?agent=], /go/phone/browser/<tab>. It only goes somewhere: nothing in it runs.
+     * A link into the app (otto link, cli/src/links.ts): /go/<what>?<parameters>: files?machine=&path=,
+     * terminal?machine=[&window=], desktop?machine=, chat?machine=&id=[&agent=], browser?tab=. Values are decoded
+     * %XX only (a + stays a plus). Stable 74's links had the machine and target in the path (/go/<machine>/files/…,
+     * …/terminal/<window>, …/chat/<id>, /go/phone/browser/<tab>): those still open. A link only goes somewhere:
+     * nothing in it runs.
      */
     private fun openGo(u: Uri) {
         val seg = u.pathSegments // decoded
-        val machine = seg.getOrNull(1) ?: return
-        val rest = seg.drop(3)
+        val q = (u.encodedQuery ?: "").split('&').mapNotNull { kv ->
+            val i = kv.indexOf('=')
+            if (i <= 0) null else kv.substring(0, i) to Uri.decode(kv.substring(i + 1))
+        }.toMap()
+        val current = seg.size == 2 && seg[1] in GO_ROUTES
+        val what = if (current) seg[1] else seg.getOrNull(2)
+        val machine = (if (current) q["machine"] else seg.getOrNull(1))?.takeIf { it.isNotEmpty() }
+        val rest = if (current) emptyList() else seg.drop(3)
+        if (machine == null && what != "browser") return toast(ctx, "This Otto link names no machine")
         closeViewer()
-        when (seg.getOrNull(2)) {
+        when (what) {
             "files" -> {
-                filesModel.machine(machine)
+                val path = q["path"] ?: ("/" + rest.joinToString("/"))
+                filesModel.machine(machine!!)
                 select(FILES)
-                linkScope.launch { openFileLink(machine, "/" + rest.joinToString("/")) }
+                linkScope.launch { openFileLink(machine, path) }
             }
             "terminal", "desktop" -> {
-                val section = if (seg[2] == "terminal") TERMINAL else DESKTOP
+                val section = if (what == "terminal") TERMINAL else DESKTOP
                 sectionPrefs.edit().putString("device:$section", machine).apply()
-                if (section == TERMINAL) linkWindow = rest.firstOrNull()
+                if (section == TERMINAL) linkWindow = q["window"] ?: rest.firstOrNull()
                 select(section)
             }
             "browser" -> {
-                rest.firstOrNull()?.let { send(BrowserService.MSG_SELECT, "id", it) }
+                (q["tab"] ?: rest.firstOrNull())?.let { send(BrowserService.MSG_SELECT, "id", it) }
                 select(BROWSER)
             }
             "chat" -> {
-                val chat = rest.firstOrNull() ?: return
-                val agent = u.getQueryParameter("agent") ?: "claude"
+                val chat = q["id"] ?: rest.firstOrNull() ?: return toast(ctx, "This Otto link names no chat")
+                val agent = q["agent"] ?: "claude"
                 openSection(CHATS)
                 toast(ctx, "Opening the chat…")
                 linkScope.launch {
                     try {
-                        ops.openUrl(withContext(Dispatchers.IO) { DevicesApi.open(machine, chat, agent) })
+                        ops.openUrl(withContext(Dispatchers.IO) { DevicesApi.open(machine!!, chat, agent) })
                     } catch (e: Exception) {
                         toast(ctx, "The chat didn't open: ${e.message}")
                     }
                 }
             }
             else -> {
-                filesModel.machine(machine)
+                filesModel.machine(machine!!)
                 select(FILES)
             }
         }
