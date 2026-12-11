@@ -236,6 +236,12 @@ test('linked: online with its info, and its chats pass through the hub', async (
   assert.deepEqual(list.sessions, [{ id: 's1', name: 'one' }]);
   assert.match(got.url, /^\/sessions\?since=\d+&limit=5$/);
 
+  const found = await (await fetch(api + '/devices/alpha/sessions/search?q=' + encodeURIComponent('the parser & co') + '&limit=7')).json();
+  assert.deepEqual(found.sessions, [{ id: 's1', name: 'one' }]);
+  assert.equal(got.method, 'GET');
+  assert.equal(got.url, '/sessions/search?q=the+parser+%26+co&limit=7');
+  assert.equal((await fetch(api + '/devices/alpha/sessions/search?q=x', { method: 'POST', body: '{}' })).status, 405);
+
   const r = await fetch(api + '/devices/alpha/sessions/send', { method: 'POST', body: JSON.stringify({ chat: 'x', text: 'hi' }) });
   assert.equal(r.status, 404);
   assert.deepEqual(JSON.parse(got.body), { chat: 'x', text: 'hi' });

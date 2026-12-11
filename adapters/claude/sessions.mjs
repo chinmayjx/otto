@@ -19,8 +19,8 @@ import net from 'node:net';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { HOME, titleOf } from '../lib.mjs';
-import { chats as claudeChats } from './claudeai.mjs';
+import { HOME, grepFiles, snippet, titleOf } from '../lib.mjs';
+import { chats as claudeChats, knownChats, remember, sessionsOf } from './claudeai.mjs';
 import { alive, list as listServers, open as openChat } from './servers.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
@@ -176,28 +176,86 @@ export async function list({ since = 0 } = {}) {
   return out;
 }
 
+/**
+ * What a transcript says about its session (readHead, customName, fromApp), kept while the file is unchanged: listing
+ * reads only the transcripts that changed since, not a gigabyte of them each time.
+ */
+const facts = new Map();
+function factsOf(t) {
+  const had = facts.get(t.file);
+  if (had && had.mtime === t.mtime) return had;
+  const f = { mtime: t.mtime, head: readHead(t.file), name: customName(t.file), app: fromApp(t.file) };
+  facts.set(t.file, f);
+  return f;
+}
+
 /** The sessions from what's on disk alone (see list()). */
 function listLocal({ since = 0 } = {}) {
   const live = running(), files = transcripts(), out = [];
+  for (const r of live.values()) if (r.bridgeSessionId) remember(r.bridgeSessionId, r.sessionId);
   for (const id of new Set([...live.keys(), ...files.keys()])) {
     const r = live.get(id), t = files.get(id);
     if (!r && t.mtime < since) continue;
-    const h = t ? readHead(t.file) : { title: null, cwd: null, headless: false };
+    const f = t ? factsOf(t) : null;
+    const h = f ? f.head : { title: null, cwd: null, headless: false };
     if (!r && h.headless) continue;
     const named = r?.nameSource && r.nameSource !== 'derived' ? r.name : null;
     out.push({
       agent: 'claude', id,
-      name: (t && customName(t.file)) || named || r?.name || null,
+      name: f?.name || named || r?.name || null,
       title: h.title,
       cwd: r?.cwd ?? h.cwd,
       lastActive: Math.max(t?.mtime ?? 0, r?.updatedAt ?? 0),
       state: r ? (r.status === 'busy' ? 'busy' : 'idle') : 'not running',
-      remote: r ? !!r.bridgeSessionId : !!t && fromApp(t.file),
+      remote: r ? !!r.bridgeSessionId : !!f?.app,
       ...(r?.bridgeSessionId ? { chat: r.bridgeSessionId } : {}),
       ...(r ? { pid: r.pid } : {}),
     });
   }
   return out;
+}
+
+/** What a transcript line says (the user's words or Claude's), for a search: null for tool output, commands, notes. */
+function spoken(e) {
+  const c = e.message?.content;
+  const unwrap = s => s.replace(/^\[From [^\]\n]* via Otto\.[^\]\n]*\]\s*/, '');
+  if (typeof c === 'string') return e.type === 'user' && !/^\s*</.test(c) ? unwrap(c) : null;
+  if (!Array.isArray(c)) return null;
+  const text = c.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n');
+  return text && !(e.type === 'user' && /^\s*</.test(text)) ? unwrap(text) : null;
+}
+
+/**
+ * The sessions whose conversation mentions text (any case): [{ id (its transcript's), chat (its claude.ai id, when it's
+ * a Claude app chat), snippet (around the newest mention), at (ms) }]. A Claude app chat is listed by its claude.ai id,
+ * so each such transcript's chat is found (its running record, else claude.ai's events: sessionsOf).
+ */
+export async function search(text) {
+  const hits = new Map();
+  for (const { file, line } of await grepFiles(PROJECTS, text)) {
+    if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    if ((e.type !== 'user' && e.type !== 'assistant') || e.isSidechain || e.isMeta) continue;
+    const said = spoken(e), s = said && snippet(said, text);
+    if (!s) continue;
+    const id = path.basename(file, '.jsonl'), at = Date.parse(e.timestamp ?? '') || 0, had = hits.get(id);
+    if (!had || at > had.at) hits.set(id, { id, snippet: s, at });
+  }
+  if (!hits.size) return [];
+  const chatOf = new Map(Object.entries(knownChats()));
+  for (const r of running().values()) if (r.bridgeSessionId) chatOf.set(r.sessionId, r.bridgeSessionId);
+  // Claude app chats not known yet: claude.ai is asked which they are (once each)
+  const files = transcripts();
+  const unknown = [...hits.keys()].some(id => !chatOf.has(id) && files.has(id) && factsOf(files.get(id)).app);
+  const envs = unknown ? new Set(listServers().map(sv => sv.env)) : new Set();
+  const rows = envs.size ? await claudeChats() : null;
+  if (rows) {
+    for (const [chat, session] of Object.entries(await sessionsOf(rows.filter(r => envs.has(r.env)).map(r => r.id)))) {
+      if (!chatOf.has(session)) chatOf.set(session, chat);
+    }
+  }
+  return [...hits.values()].map(h => (chatOf.has(h.id) ? { ...h, chat: chatOf.get(h.id) } : h));
 }
 
 /**

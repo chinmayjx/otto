@@ -22,6 +22,8 @@
 //   POST   /joins/<id>/approve|deny           settles one
 //   POST   /invites                           an invite code: {code, expires}
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
+//   GET    /devices/<name>/sessions/search?q=…[&limit=N]  its chats that mention q (name, folder, conversation):
+//                                             {sessions}, each with match and snippet
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
 //   POST   /devices/<name>/sessions/open      {chat, agent?}: brings a chat back so it answers (a provider's, with agent): {chat, cwd, url, how}
@@ -30,6 +32,9 @@
 //   POST   /devices/<name>/servers/start|stop {cwd}: starts or stops one; its row
 //   GET    /devices/<name>/files/<list|info|raw>?path=…   its files (box/device/src/files.ts), streamed; the app only
 //   GET    /devices/<name>/status             how it's doing (box/device/src/status.ts); the app only
+//   GET    /devices/<name>/desktop/windows    its desktop's apps and windows; POST {op: focus | maximize | close, id}
+//                                             acts on one (box/device/src/windows.ts); the app only
+//   GET    /devices/<name>/desktop/apps       the apps installed there to start (POST .../windows {op: launch}); the app only
 //   GET    /devices/<name>/desktop/lock       whether its (Mac's) screen is locked; POST .../desktop/unlock with the
 //                                             phone's fingerprint-signed answer (box/device/src/unlock.ts); the app only
 //   any    /devices/<name>/fwd/<service>/…    a service on it, passed through (box/device/src/forward.ts); the app only
@@ -267,7 +272,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -311,7 +316,12 @@ export class Devices implements DeviceCheck {
       send(r.status, r.body);
       return true;
     }
-    if (!toChat && req.method === 'GET') {
+    if (toChat === '/search') {
+      if (req.method !== 'GET') return send(405, 'GET only'), true;
+      const q = new URLSearchParams({ q: u.searchParams.get('q') ?? '' });
+      if (u.searchParams.get('limit')) q.set('limit', u.searchParams.get('limit')!);
+      r = await this.request(name, 'GET', `/sessions/search?${q}`, undefined, 30_000);
+    } else if (!toChat && req.method === 'GET') {
       const since = u.searchParams.get('all') ? 0 : Date.now() - RECENT;
       const q = new URLSearchParams({ since: String(since) });
       if (u.searchParams.get('limit')) q.set('limit', u.searchParams.get('limit')!);
@@ -341,7 +351,8 @@ export class Devices implements DeviceCheck {
 
   /**
    * A machine's files and status, for the app: GET /devices/<name>/files/<list|info|raw>?path=… and /status,
-   * POST /devices/<name>/rtc (the desktop page's WebRTC offer, answered by the machine), GET .../desktop/lock and POST
+   * POST /devices/<name>/rtc (the desktop page's WebRTC offer, answered by the machine), GET and POST
+   * .../desktop/windows (its desktop's windows, switched, maximized, closed: box/device/src/windows.ts), GET .../desktop/lock and POST
    * .../desktop/unlock (a Mac's lock screen, unlocked with the phone's fingerprint: box/device/src/unlock.ts; the machine
    * is told the phone asks, x-otto-from: phone), and any request to
    * /devices/<name>/fwd/<service>/… (a service on that machine it passes through: on the hub's host, the artifact hub
@@ -352,10 +363,10 @@ export class Devices implements DeviceCheck {
   serveComponent(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const u = new URL(req.url ?? '/', 'http://x');
     if (this.serveForward(req, res, { kind: 'phone' })) return true;
-    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc|\/desktop\/(?:lock|unlock))$/);
+    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc|\/desktop\/(?:lock|unlock|windows|apps))$/);
     if (!m) return false;
     if (m[2].startsWith('/desktop/')) {
-      const want = m[2] === '/desktop/lock' ? 'GET' : 'POST';
+      const want = m[2] === '/desktop/windows' ? (req.method === 'GET' ? 'GET' : 'POST') : m[2] === '/desktop/lock' || m[2] === '/desktop/apps' ? 'GET' : 'POST';
       if (req.method !== want) { res.writeHead(405, { 'content-type': 'text/plain' }); return res.end(`${want} only\n`), true; }
       this.proxy(m[1], req, res, m[2], { 'x-otto-from': 'phone' });
       return true;

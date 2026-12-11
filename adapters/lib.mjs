@@ -35,3 +35,75 @@ export function titleOf(text) {
 }
 
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Searching what the agents keep on disk (their transcripts), for `otto sessions search` and the app's Chats search.
+
+const RG = [process.env.OTTO_RG, '/opt/homebrew/bin/rg', '/usr/local/bin/rg', '/usr/bin/rg', '/bin/rg'].filter(Boolean);
+let rgFound;
+/** ripgrep, if this machine has it: OTTO_RG, a usual place, else rg on the PATH (a LaunchAgent's PATH is short). */
+function rg() {
+  if (rgFound !== undefined) return rgFound;
+  rgFound = RG.find(f => { try { fs.accessSync(f, fs.constants.X_OK); return true; } catch { return false; } }) ?? null;
+  if (!rgFound) for (const d of (process.env.PATH ?? '').split(path.delimiter)) {
+    const f = path.join(d, 'rg');
+    try { fs.accessSync(f, fs.constants.X_OK); rgFound = f; break; } catch {}
+  }
+  return rgFound;
+}
+
+/** Lines longer than this are a tool's output or a file, not something said: left out of a search. */
+const LONG = 20_000;
+
+/**
+ * The lines of the *.jsonl files under dir that contain text (any case): [{ file, line }]. ripgrep when there is one
+ * (a gigabyte of transcripts in about a tenth of a second), else read here.
+ */
+export async function grepFiles(dir, text) {
+  if (!text) return [];
+  try { fs.accessSync(dir); } catch { return []; }
+  const bin = rg();
+  if (!bin) return grepHere(dir, text);
+  const { execFile } = await import('node:child_process');
+  return new Promise(resolve => {
+    execFile(bin, ['--ignore-case', '--fixed-strings', '--null', '--with-filename', '--no-line-number', '--no-heading',
+      '--max-columns', String(LONG), '--glob', '*.jsonl', '--no-messages', '-e', text, dir],
+    { maxBuffer: 64 << 20, timeout: 20_000 }, (_err, stdout) => {
+      const out = [];
+      for (const l of String(stdout ?? '').split('\n')) {
+        const i = l.indexOf('\0');
+        if (i > 0 && !l.includes('[Omitted long line')) out.push({ file: l.slice(0, i), line: l.slice(i + 1) });
+      }
+      resolve(out);
+    });
+  });
+}
+
+function grepHere(dir, text) {
+  const needle = text.toLowerCase(), out = [];
+  const walk = d => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.jsonl')) {
+        let body;
+        try { body = fs.readFileSync(p, 'utf8'); } catch { continue; }
+        if (!body.toLowerCase().includes(needle)) continue;
+        for (const line of body.split('\n')) if (line.length <= LONG && line.toLowerCase().includes(needle)) out.push({ file: p, line });
+      }
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** Around text's first place in s (any case), on one line, for a search result: null when it isn't there. */
+export function snippet(s, text, before = 50, after = 90) {
+  const flat = String(s).replace(/\s+/g, ' ').trim();
+  const i = flat.toLowerCase().indexOf(text.toLowerCase());
+  if (i < 0) return null;
+  const start = Math.max(0, i - before), end = Math.min(flat.length, i + text.length + after);
+  const cut = flat.slice(start, end).replace(start ? /^\S*\s/ : /^/, '').replace(end < flat.length ? /\s\S*$/ : /$/, '');
+  return (start ? '…' : '') + cut + (end < flat.length ? '…' : '');
+}

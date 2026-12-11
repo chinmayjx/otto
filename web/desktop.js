@@ -17,6 +17,8 @@
 //   long-press, release      right click
 // Each gesture leaves a trail that fades (Trail, below): a dot and a ring where a click landed (a right click in its
 // own colour), the finger's path for a drag or a scroll, so it's plain whether and where a touch went through.
+// The app's bar above it shows the app and window in front, with the others in its menu (one opened from there comes
+// maximized), and a ⋮ menu to maximize or restore it, close it or quit its app (windows.ts on the machine).
 // ⌨ opens the phone's keyboard, with Esc, Tab, Ctrl, ⌘ and arrows above it. Ctrl and ⌘ hold for the next key (both for
 // Ctrl+⌘+F); ⌘ is Super, which a Mac takes as Command (⌘ Space: Spotlight).
 //
@@ -29,7 +31,7 @@
 // (box/device/src/desktop.ts), through the hub.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, deviceLock, deviceRtc, deviceSocket, deviceUnlock, esc, hubRoundTrip, rtcPath, whyNot } from './ui.js';
+import { app, deviceApps, deviceLock, deviceRtc, deviceSocket, deviceUnlock, deviceWindow, deviceWindows, esc, hubRoundTrip, rtcPath, send as nativeSend, whyNot } from './ui.js';
 
 const NOVNC = './vendor/novnc';
 
@@ -68,7 +70,6 @@ export async function desktop({ device = '', box = '' } = {}) {
       <button id="info" aria-label="Connection"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.01"/></svg></button>
       <div id="spacer" style="flex:1"></div>
       <button id="zoom" aria-label="Zoom out: show the whole desktop" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3 20.5 20.5M7.5 10.5h6"/><path class="plus" d="M10.5 7.5v6"/></svg></button>
-      <button id="dock" aria-label="Dock: the pointer to the middle of the bottom edge, where a hidden dock shows"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M7 16.5h10"/><path d="M12 8v4.5M10 10.5l2 2 2-2"/></svg></button>
       <button id="hover" aria-label="Hover: a tap only moves the pointer; long-press clicks" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5.5 3.5v15l4-3.8 2.7 5.8 2.6-1.2-2.7-5.7h5.4Z"/></svg></button>
       <button id="mode" aria-label="Switch between mobile and desktop"><svg class="phone" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M11 18.5h2"/></svg><svg class="monitor" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="12.5" rx="1.8"/><path d="M9 20.5h6M12 16.5v4"/></svg><span id="modelabel">Mobile</span></button>
     </div>
@@ -452,21 +453,30 @@ export async function desktop({ device = '', box = '' } = {}) {
 
   const trail = new Trail($('trail'), view);
 
-  // Dock: a dock or panel that hides until the pointer reaches the bottom edge (macOS, a hidden taskbar). The pointer
-  // glides down onto the edge's middle (macOS wants movement into the edge, not a jump), and the view pans there.
-  $('dock').addEventListener('click', () => {
-    if (!fbW) return;
-    const x = Math.round(fbW / 2), vw = view.clientWidth, vh = view.clientHeight;
-    const maxOx = Math.max(0, fbW * scale - vw);
-    if (maxOx && (x * scale < ox + 40 || x * scale > ox + vw - 40)) { ox = x * scale - vw / 2; localStorage.setItem('desktop.ox', String(Math.round(ox))); }
-    oy = Math.max(0, fbH * scale - vh); follow = false;
-    layout();
-    const r = view.getBoundingClientRect();
-    ring(r.left + x0 + x * scale, r.top + y0 + (fbH - 1) * scale);
-    const from = fbH - 80, steps = 8;
-    for (let i = 0; i <= steps; i++) setTimeout(() => send(x, Math.round(from + (fbH - 1 - from) * i / steps), 0), i * 25);
-    setTimeout(() => send(x, fbH - 1, 0), 400); // once more at rest, for docks that wait for the pointer to stop
-  });
+  // Windows: the desktop's apps and windows for the app's Desktop bar (Screen.kt showDesktop): the one in front as
+  // the bar's title, the rest in its menu, and maximize and close beside it. Asked every few seconds, and at once
+  // after an action or when the app asks (window.ccmDesktop(): the menu opened); acting: ccmDesktop(op, id), op one of
+  // focus, open (maximized), maximize, close, quit, launch (an installed app: box/device/src/windows.ts). The installed
+  // apps, for the menu's search: window.ccmDesktopApps(), answered as desktopApps.
+  let winBusy = false;
+  const windows = async () => {
+    if (gone || winBusy || !device) return;
+    winBusy = true;
+    try { nativeSend('desktopBar', { state: await deviceWindows(device) }); } finally { winBusy = false; }
+  };
+  window.ccmDesktop = async (op, id) => {
+    if (op) {
+      const r = await deviceWindow(device, op, id);
+      if (r.status !== 200) nativeSend('desktopBar', { state: { error: (r.text || `the hub said ${r.status}`).trim() } });
+      setTimeout(windows, op === 'close' || op === 'quit' ? 800 : 250); // a closing app may ask to save first
+    }
+    await windows();
+  };
+  window.ccmDesktopApps = async () => {
+    if (!gone && device) nativeSend('desktopApps', { state: await deviceApps(device) });
+  };
+  windows();
+  every(windows, 4000);
 
   // Gestures.
   let g = null, fling = 0;
@@ -605,6 +615,8 @@ export async function desktop({ device = '', box = '' } = {}) {
 
   return () => {
     gone = true;
+    delete window.ccmDesktop;
+    delete window.ccmDesktopApps;
     stop.abort();
     timers.forEach(clearInterval);
     clearInterval(sheetTimer);

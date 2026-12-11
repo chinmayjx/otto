@@ -14,6 +14,18 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -29,6 +41,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,8 +74,8 @@ import io.github.otto.Clips
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -133,6 +147,9 @@ data class ChatItem(
     val agentLabel: String? = null,
     /** A provider's chat that its provider brings back first (its server started) when it's opened. */
     val wake: Boolean = false,
+    /** A search found it: by its name or folder ("title"), or by what was said in it ("text"); around the words. */
+    val match: String? = null,
+    val snippet: String? = null,
 ) {
     /** Where it opens: the link its machine gives (Codex, Antigravity), else a claude.ai chat's; none for a chat that
      * runs only on its machine. */
@@ -149,8 +166,13 @@ data class ChatItem(
             o.str("cwd") ?: "", o.optDouble("lastActive", 0.0), o.str("state") ?: "", o.optBoolean("remote"), o.str("chat"),
             o.str("server"), o.str("agent") ?: "claude", o.str("url"),
             o.optJSONArray("urls")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
-            o.str("agentLabel"), o.optBoolean("wake"))
+            o.str("agentLabel"), o.optBoolean("wake"), o.str("match"), o.str("snippet"))
     }
+
+    /** As its machine sent it (for keeping a pinned chat), without a search's match. */
+    fun json(): JSONObject = JSONObject().put("device", device).put("id", id).put("name", name).put("title", title).put("cwd", cwd)
+        .put("lastActive", lastActive).put("state", state).put("remote", remote).put("chat", chat).put("server", server)
+        .put("agent", agent).put("url", link).put("urls", JSONArray(links)).put("agentLabel", agentLabel).put("wake", wake)
 }
 
 /** A string field; null when it's missing or JSON null (optString would give "null"). */
@@ -176,6 +198,9 @@ object DevicesApi {
 
     fun list(): String = call(quick, "GET", "/devices")
     fun chats(device: String, limit: Int): String = call(quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit&all=1")
+    /** A search waits longer: a machine's first one asks claude.ai which chat each transcript is. */
+    private val searching: OkHttpClient by lazy { Clips.client().newBuilder().connectTimeout(5, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build() }
+    fun search(device: String, q: String): String = call(searching, "GET", "/devices/${enc(device)}/sessions/search?q=${enc(q)}&limit=60")
     /** Brings a chat back so it answers (a claude.ai chat by its session_…, a provider's by its id); its link. */
     fun open(device: String, chat: String, agent: String = "claude"): String {
         val body = JSONObject().put("chat", chat)
@@ -238,9 +263,56 @@ class DevicesModel(private val ctx: Context) {
     private val scope = MainScope()
     private var loop: Job? = null
 
+    /** Each machine's last answer (its chats, whether it has older ones, its text for Store "chats"), by name. */
+    private val got = mutableMapOf<String, List<ChatItem>>()
+    private val gotMore = mutableMapOf<String, Boolean>()
+    private val raw = mutableMapOf<String, String>()
+
+    /** What the search box says, and what the machines found for it (each machine's as it answers). */
+    var query by mutableStateOf("")
+        private set
+    var found by mutableStateOf<List<ChatItem>>(emptyList())
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    /** The words the machines were last asked about (found is theirs). */
+    var searched by mutableStateOf("")
+        private set
+    private var searchJob: Job? = null
+
+    /** The pinned chats, in the order they were pinned: each as last seen, for when it isn't in the list. */
+    var pins by mutableStateOf<Map<String, ChatItem>>(emptyMap())
+        private set
+    private val chatPrefs get() = ctx.getSharedPreferences("chats", Context.MODE_PRIVATE)
+
     init {
         Store.read(ctx, "devices")?.let { runCatching { devices = mark(DevicesApi.parseDevices(it)) } }
+        // The chats as they were last time, at once: each machine's answer replaces its own as it comes
+        Store.read(ctx, "chats")?.let { text ->
+            runCatching {
+                val o = JSONObject(text)
+                for (k in o.keys()) { raw[k] = o.getString(k); got[k] = DevicesApi.parseChats(k, raw[k]!!) }
+                chats = sorted(merged())
+            }
+        }
+        chatPrefs.getString("pinned", null)?.let { text ->
+            runCatching {
+                val o = JSONObject(text)
+                pins = o.keys().asSequence().associateWith { k -> o.getJSONObject(k).let { ChatItem.parse(it.getString("device"), it) } }
+            }
+        }
     }
+
+    /** The machines whose chats are listed: online ones that have chats. */
+    private fun chatMachines(ds: List<DeviceItem>) = ds.filter { it.online && it.isMachine && it.hasChats && "claude" in it.agents }.map { it.name }
+
+    /** Every listed machine's chats (all those known, before the machines are). */
+    private fun merged(): List<ChatItem> {
+        val on = chatMachines(devices).toSet()
+        return got.filterKeys { devices.isEmpty() || it in on }.values.flatten()
+    }
+
+    private fun sorted(list: List<ChatItem>) = list.sortedWith(compareBy<ChatItem>({ if (it.running) 0 else 1 }, { -it.lastActive }))
 
     private val prefs get() = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE)
     @Volatile
@@ -299,32 +371,82 @@ class DevicesModel(private val ctx: Context) {
         }
     }
 
+    /**
+     * Asks every machine for its chats, and shows each machine's as it answers (a slow one doesn't hold up the rest);
+     * a machine that doesn't answer keeps what it sent last.
+     */
     private suspend fun refresh() {
         busy = true
         try {
-            var older = false
-            val (ds, list, failed) = withContext(Dispatchers.IO) {
-                val ds = mark(DevicesApi.parseDevices(DevicesApi.list()))
-                val machines = ds.filter { it.online && it.isMachine && it.hasChats && "claude" in it.agents }
-                val got = machines.map { d ->
-                    async { d.name to runCatching { DevicesApi.chats(d.name, limit).let { DevicesApi.parseChats(d.name, it) to DevicesApi.hasMore(it) } }.getOrNull() }
-                }.awaitAll()
-                older = got.any { it.second?.second == true }
-                Triple(ds, got.flatMap { it.second?.first ?: emptyList() }, got.filter { it.second == null }.map { it.first })
-            }
+            val ds = withContext(Dispatchers.IO) { mark(DevicesApi.parseDevices(DevicesApi.list())) }
             if (ds != devices) devices = ds
-            chats = steady(list)
-            more = older
-            chatsError = null
-            chatsNote = if (failed.isEmpty()) null else "${failed.joinToString()} didn't answer"
-            fetched = true
             hubDown = false
+            val machines = chatMachines(ds)
+            val failed = mutableListOf<String>()
+            coroutineScope {
+                machines.map { name ->
+                    launch {
+                        val text = withContext(Dispatchers.IO) { runCatching { DevicesApi.chats(name, limit) }.getOrNull() }
+                        val list = text?.let { runCatching { DevicesApi.parseChats(name, it) }.getOrNull() }
+                        if (list == null) failed += name
+                        else { got[name] = list; gotMore[name] = DevicesApi.hasMore(text); raw[name] = text }
+                        // Until the list has an order, it's sorted as it fills in; after, rows keep their places
+                        chats = if (order.isEmpty()) sorted(merged()) else steady(merged())
+                    }
+                }.joinAll()
+            }
+            chats = steady(merged())
+            more = machines.any { gotMore[it] == true }
+            chatsError = null
+            chatsNote = if (failed.isEmpty()) null else "${failed.joinToString { title(it) }} didn't answer"
+            fetched = true
+            val keep = JSONObject().apply { raw.filterKeys { it in machines }.forEach { (k, v) -> put(k, v) } }.toString()
+            withContext(Dispatchers.IO) { Store.write(ctx, "chats", keep) }
         } catch (e: Exception) {
             chatsError = e.message ?: e.toString()
+            hubDown = true
         } finally {
             busy = false
             pulled = false
         }
+    }
+
+    /** The search box changed: every online machine asked (after a pause in typing), each one's finds shown as it answers. */
+    fun search(q: String) {
+        query = q
+        searchJob?.cancel()
+        val text = q.trim()
+        if (text.length < 2) { found = emptyList(); searched = ""; searching = false; return }
+        searchJob = scope.launch {
+            delay(350)
+            searching = true
+            val each = mutableMapOf<String, List<ChatItem>>()
+            try {
+                coroutineScope {
+                    chatMachines(devices).map { name ->
+                        launch {
+                            val r = withContext(Dispatchers.IO) { runCatching { DevicesApi.search(name, text) }.getOrNull() }
+                            r?.let { runCatching { each[name] = DevicesApi.parseChats(name, it) } }
+                            found = each.values.flatten().sortedByDescending { it.lastActive }
+                            searched = text
+                        }
+                    }.joinAll()
+                }
+                searched = text
+            } finally {
+                if (query.trim() == text) searching = false
+            }
+        }
+    }
+
+    fun isPinned(c: ChatItem) = key(c) in pins
+
+    /** Pins it at the top of Chats, or takes it off. */
+    fun togglePin(c: ChatItem) {
+        val k = key(c)
+        pins = if (k in pins) pins - k else pins + (k to c.copy(match = null, snippet = null))
+        val o = JSONObject().apply { pins.forEach { (k2, v) -> put(k2, v.json()) } }
+        chatPrefs.edit().putString("pinned", o.toString()).apply()
     }
 
     /** How to show a machine: its label, else its name. */
@@ -341,7 +463,7 @@ class DevicesModel(private val ctx: Context) {
     private var order = listOf<String>()
     private var hiddenAt = 0L
 
-    private fun key(c: ChatItem) = "${c.device}/${c.id}"
+    fun key(c: ChatItem) = "${c.device}/${c.id}"
 
     /**
      * Live ones first, then the newest; once shown, a chat keeps its place. New ones come in at the top, except older
@@ -391,35 +513,63 @@ class DevicesModel(private val ctx: Context) {
 }
 
 /**
- * The Chats section: every machine's chats in one list (live ones first, then the newest), each with its machine and
- * folder. A claude.ai chat opens at its link (https://claude.ai/code/<session>), in whichever app the phone gives such
- * links to; one that's asleep (its Remote Control server stopped, or its Claude gone) is brought back first, and says
- * "starting…" meanwhile. A chat that runs only on its machine has no link, and says so. New chats: ask the assistant.
+ * The Chats section: every machine's chats in one list (pinned ones first, then live ones, then the newest), each with
+ * its machine and folder. A claude.ai chat opens at its link (https://claude.ai/code/<session>), in whichever app the
+ * phone gives such links to; one that's asleep (its Remote Control server stopped, or its Claude gone) is brought back
+ * first, and says "starting…" meanwhile. A chat that runs only on its machine has no link, and says so. New chats: ask
+ * the assistant. The search box finds chats by name or folder at once, and the machines find them by what was said
+ * in them. A long press: Pin / Unpin.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsScreen(model: DevicesModel) {
     val cs = MaterialTheme.colorScheme
+    val sheets = remember { Sheets() }
+    val listState = rememberLazyListState()
+    val ui = rememberCoroutineScope()
     var machine by remember { mutableStateOf<String?>(null) }
     // Machines that list chats (offline ones dimmed), with how many chats each has
     val counts = model.chats.groupingBy { it.device }.eachCount()
     val machines = (model.devices.filter { it.isMachine && it.hasChats && "claude" in it.agents }.map { it.name to it.online } +
         counts.keys.map { it to true }).distinctBy { it.first }
     if (machine != null && machines.none { it.first == machine }) machine = null
-    val list = model.chats.filter { machine == null || it.device == machine }
-    val live = list.filter { it.url != null && it.running }
-    val rest = list.filter { it !in live }
+    val mine = { c: ChatItem -> machine == null || c.device == machine }
+    val q = model.query.trim()
+    val searchingNow = q.length >= 2
+    val list = model.chats.filter(mine)
+    // Pinned: each one as listed now, else as it was last seen (an older chat than the list reaches)
+    val known = machines.map { it.first }.toSet()
+    val pinned = model.pins.map { (k, saved) -> model.chats.firstOrNull { model.key(it) == k } ?: saved }
+        .filter { mine(it) && (it.device in known || known.isEmpty()) }
+    val pinnedKeys = model.pins.keys
+    val rest0 = list.filter { model.key(it) !in pinnedKeys }
+    val live = rest0.filter { it.url != null && it.running }
+    val rest = rest0.filter { it !in live }
     val startOfYesterday = java.time.LocalDate.now().minusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
     val recent = rest.filter { it.lastActive >= startOfYesterday }
     val earlier = rest.filter { it.lastActive < startOfYesterday }
+    // A search: what the machines found, and (until they answer) the chats here whose name or folder match
+    val results = if (!searchingNow) emptyList() else {
+        val needle = q.lowercase()
+        val here = (model.chats + pinned).distinctBy { model.key(it) }.filter {
+            it.label.lowercase().contains(needle) || folderName(it.cwd)?.lowercase()?.contains(needle) == true
+        }
+        val theirs = if (model.searched == q) model.found else emptyList()
+        val keys = theirs.map { model.key(it) }.toSet()
+        // A machine's find carries the chat's state as of the search; the list's is newer
+        (theirs.map { f -> model.chats.firstOrNull { model.key(it) == model.key(f) }?.copy(match = f.match, snippet = f.snippet) ?: f } +
+            here.filter { model.key(it) !in keys }).filter(mine).sortedByDescending { it.lastActive }
+    }
+    Box(Modifier.fillMaxSize()) {
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(2.dp)) {
-                if (model.busy && !model.fetched) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                if ((model.busy && !model.fetched && list.isEmpty()) || (searchingNow && model.searching)) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
+            SearchBox(model.query, onChange = { model.search(it) })
             // The machine filter stays put above the list (it's the main filter), rather than scrolling away under the top bar
             if (machines.size > 1) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)) {
                     item { FilterChip("All", model.chats.size, machine == null, true) { machine = null } }
                     items(machines, key = { it.first }) { (m, online) ->
                         FilterChip(model.title(m), counts[m] ?: 0, machine == m, online) { machine = if (machine == m) null else m }
@@ -428,27 +578,33 @@ fun ChatsScreen(model: DevicesModel) {
             }
             PullToRefreshBox(isRefreshing = model.pulled, onRefresh = { model.pull() }, modifier = Modifier.weight(1f)) {
                 val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = if (machines.size > 1) 4.dp else 8.dp, bottom = navBar + 12.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = navBar + 12.dp)) {
+                    // A chat just pinned: the list goes to the top, where it now is
+                    val onLong = { c: ChatItem -> sheets.show { ChatSheet(c, model, sheets) { ui.launch { listState.animateScrollToItem(0) } } } }
+                    if (searchingNow) {
+                        item(key = "h:results") { SectionHeader("Results", if (results.isEmpty()) null else "${results.size}") }
+                        when {
+                            results.isNotEmpty() -> item(key = "g:results") { Group(results, model, machine == null, q, onLong) }
+                            model.searching || model.searched != q -> item { Empty("Searching…") }
+                            else -> item { Empty("No chats mention \"$q\".") }
+                        }
+                        if (results.isNotEmpty() && (model.searching || model.searched != q)) item(key = "searching") {
+                            Text("Searching what was said…", fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
+                        }
+                        return@LazyColumn
+                    }
                     when {
-                        model.chatsError != null && list.isEmpty() -> item { Empty("Couldn't list the chats: ${model.chatsError}") }
-                        model.fetched && list.isEmpty() -> item { Empty("No chats yet. Ask the assistant to start one.") }
-                        !model.fetched && list.isEmpty() -> item { Empty("Loading…") }
+                        model.chatsError != null && list.isEmpty() && pinned.isEmpty() -> item { Empty("Couldn't list the chats: ${model.chatsError}") }
+                        model.fetched && list.isEmpty() && pinned.isEmpty() -> item { Empty("No chats yet. Ask the assistant to start one.") }
+                        !model.fetched && list.isEmpty() && pinned.isEmpty() -> item { Empty("Loading…") }
                     }
                     model.chatsNote?.let { n ->
                         item(key = "note") { Text(n, fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) }
                     }
-                    for ((title, rows) in listOf("Live" to live, "Today & yesterday" to recent, "Earlier" to earlier)) {
+                    for ((title, rows) in listOf("Pinned" to pinned, "Live" to live, "Today & yesterday" to recent, "Earlier" to earlier)) {
                         if (rows.isEmpty()) continue
                         item(key = "h:$title") { SectionHeader(title, if (title == "Live") "${rows.size}" else null) }
-                        item(key = "g:$title") {
-                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerLow)
-                                .border(1.dp, cs.outlineVariant, RoundedCornerShape(14.dp))) {
-                                rows.forEachIndexed { i, c ->
-                                    if (i > 0) HorizontalDivider(Modifier.padding(start = 14.dp), color = cs.outlineVariant)
-                                    ChatRow(c, model, showDevice = machine == null)
-                                }
-                            }
-                        }
+                        item(key = "g:$title") { Group(rows, model, machine == null, null, onLong) }
                     }
                     // The end of the list in view: the next page of older chats (again once it's in, if still in view)
                     if (model.more && list.isNotEmpty()) item(key = "more") {
@@ -463,6 +619,56 @@ fun ChatsScreen(model: DevicesModel) {
                 }
             }
         }
+    }
+    SheetHost(sheets)
+    }
+}
+
+/** Chats in a rounded group, with dividers. */
+@Composable
+private fun Group(rows: List<ChatItem>, model: DevicesModel, showDevice: Boolean, query: String?, onLong: (ChatItem) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerLow)
+        .border(1.dp, cs.outlineVariant, RoundedCornerShape(14.dp))) {
+        rows.forEachIndexed { i, c ->
+            if (i > 0) HorizontalDivider(Modifier.padding(start = 14.dp), color = cs.outlineVariant)
+            ChatRow(c, model, showDevice, query, onLong = { onLong(c) })
+        }
+    }
+}
+
+/** The search box above the list: words to look for in the chats' names, folders and what was said in them. */
+@Composable
+private fun SearchBox(value: String, onChange: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp).clip(RoundedCornerShape(12.dp))
+        .background(cs.surfaceContainerHigh).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Ic.search, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f).padding(vertical = 11.dp)) {
+            if (value.isEmpty()) Text("Search chats", fontSize = 15.sp, color = cs.onSurfaceVariant.copy(alpha = 0.8f))
+            BasicTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface, fontSize = 15.sp),
+                cursorBrush = SolidColor(cs.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+        }
+        if (value.isNotEmpty()) Box(Modifier.size(32.dp).clip(CircleShape).clickable { onChange(""); focus.clearFocus() }, contentAlignment = Alignment.Center) {
+            Icon(Ic.close, "Clear", Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+        }
+    }
+}
+
+/** A chat's long-press sheet: Pin or Unpin (more to come). */
+@Composable
+private fun ChatSheet(c: ChatItem, model: DevicesModel, sheets: Sheets, pinned: () -> Unit) {
+    SheetTitle(c.label)
+    val on = model.isPinned(c)
+    SheetRow(if (on) Ic.unpin else Ic.pin, if (on) "Unpin" else "Pin", if (on) "Take it off the top of Chats" else "Keep it at the top of Chats") {
+        sheets.dismiss()
+        model.togglePin(c)
+        if (!on) pinned()
     }
 }
 
@@ -511,8 +717,9 @@ private fun providerTint(agent: String): Pair<Color, Color> {
 private val SCHEDULED = Regex("^schedule ([^:\\s]+):")
 
 /** A chat: its name and status, then labels for its machine, folder and agent; tapping opens it (bringing it back first). */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
+private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean, query: String? = null, onLong: () -> Unit = {}) {
     val cs = MaterialTheme.colorScheme
     val ops = LocalOps.current
     val ctx = LocalContext.current
@@ -520,7 +727,7 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
     val scheduled = SCHEDULED.find(c.label)?.groupValues?.get(1)
     val awake = c.url != null && c.running
     Column(Modifier.fillMaxWidth()
-        .clickable {
+        .combinedClickable(onLongClick = onLong) {
             if (c.url == null) toast(ctx, "This chat has no link: it runs only on ${model.title(c.device)}")
             else model.open(c, go = { ops.openUrl(it) }, onError = { toast(ctx, "Couldn't open it: $it") })
         }
@@ -532,6 +739,12 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(10.dp))
             StatusPill(c, model.isOpening(c))
+        }
+        // A search's find: what was said around the words, the words in bold
+        if (query != null && c.snippet != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(highlight(c.snippet, query, cs.onSurface), fontSize = 13.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(5.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -546,6 +759,21 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean) {
             Label(AGENTS[c.agent] ?: c.agentLabel ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
         }
     }
+}
+
+/** text with each place it says words (any case) in bold. */
+private fun highlight(text: String, words: String, color: Color) = buildAnnotatedString {
+    val lower = text.lowercase()
+    val w = words.lowercase()
+    var at = 0
+    while (w.isNotEmpty()) {
+        val i = lower.indexOf(w, at)
+        if (i < 0) break
+        append(text.substring(at, i))
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = color)) { append(text.substring(i, i + w.length)) }
+        at = i + w.length
+    }
+    append(text.substring(at))
 }
 
 /** A small label under a chat's name: filled, or outlined when it has no fill. */

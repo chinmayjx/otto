@@ -37,6 +37,8 @@ object Ic {
     val folder = icon("folder", "M3.5 7A2 2 0 0 1 5.5 5h3.6l2 2h7.4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z")
     val file = icon("file", "M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M14 3v5h5")
     val copy = icon("copy", rect(8f, 8f, 12f, 12f, 1.5f), "M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8")
+    val pin = icon("pin", "M9 3.5h6l-.8 5.6 3.3 3.4v1.8h-11v-1.8l3.3-3.4z", "M12 14.3V21")
+    val unpin = icon("unpin", "M9 3.5h6l-.8 5.6 3.3 3.4v1.8h-11v-1.8l3.3-3.4z", "M12 14.3V21", "M4 4l16 16")
     val close = icon("close", "M6 6l12 12M18 6 6 18")
     val check = icon("check", "m5 12.5 4.5 4.5L19 7.5")
     val power = icon("power", "M12 3v9", "M6.3 6.8a8 8 0 1 0 11.4 0")

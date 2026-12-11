@@ -4,7 +4,11 @@
 //
 //   GET  /sessions?since=MS&limit=N   {sessions, more}: running ones and those active since MS, newest first; at most
 //                                     N of each agent's, so one agent's many chats don't push another's out (more: some
-//                                     agent has older ones; ask again with a bigger N for them)
+//                                     agent has older ones; ask again with a bigger N for them). From the last list at
+//                                     once (it's refreshed behind it, when older than a few seconds): a phone opening
+//                                     Chats shouldn't wait for every transcript and claude.ai
+//   GET  /sessions/search?q=…&limit=N {sessions}: the chats whose name, folder or conversation mentions q, newest first,
+//                                     each with match (title | text) and a snippet (cli/src/sessions.ts searchSessions)
 //   POST /sessions                    {text, cwd?, name?, model?, agent?}: a new chat, in the background (claude --bg;
 //                                     agent: another one, built in or a provider's)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
@@ -17,12 +21,16 @@
 //   GET  /status                      how it's doing (status.ts)
 //   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
 //   POST /rtc                         {sdp, what: "desktop"}: the desktop on a direct WebRTC path instead (rtc.ts)
+//   GET  /desktop/windows             its desktop's apps and windows, which is in front (windows.ts)
+//   POST /desktop/windows             {op: focus | open | maximize | close | quit | launch, id}: one brought to the
+//                                     front, maximized, closed; its app quit; an installed app started
+//   GET  /desktop/apps                the apps installed to start (windows.ts)
 //   GET  /desktop/lock                whether the Mac's screen is locked, with a nonce to sign (unlock.ts); the phone's only
 //   POST /desktop/unlock              {nonce, key, sig}: the phone's fingerprint-signed unlock, typed in (unlock.ts)
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
-import { deliver, listServers, listSessions, openChat, openProvided, startServer, startSession, stopServer } from '@otto/cli/sessions';
+import { deliver, listServers, listSessions, openChat, openProvided, searchSessions, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -31,6 +39,7 @@ import { run } from './exec.js';
 import { serveFiles } from './files.js';
 import { serveForward } from './forward.js';
 import { status } from './status.js';
+import { listApps, listWindows, windowAction } from './windows.js';
 import { attachTerminal } from './terminal.js';
 import type { DeviceConfig } from './config.js';
 
@@ -41,7 +50,25 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
   // the assistant on the hub needs every machine anyway, and it can already start a chat on any of them, so a list
   // only made the machines ask each other's leave. A machine is cut off by revoking its key; exec = false turns it off here.
   const takesFrom = (from: string) => !!from;
-  let cached: { since: number; at: number; list: any[] } | null = null;
+  // Every chat (since 0), kept: a list is answered from it, filtered, and it's refreshed behind the answer when older
+  // than CACHE_MS. Starting, sending to or opening a chat drops it (stale()), so the next list is the new state.
+  let cached: { at: number; list: any[] } | null = null;
+  let refreshing: Promise<any[]> | null = null;
+  let generation = 0;
+  const refresh = () => {
+    if (refreshing) return refreshing;
+    const g = generation;
+    const p = listSessions(0).then(list => { if (g === generation) cached = { at: Date.now(), list }; return list; });
+    refreshing = p;
+    void p.catch(() => {}).finally(() => { if (refreshing === p) refreshing = null; });
+    return p;
+  };
+  const allChats = async () => {
+    if (!cached) return refresh();
+    if (Date.now() - cached.at > CACHE_MS) void refresh().catch(e => log(`chats: listing failed: ${e.message ?? e}`));
+    return cached.list;
+  };
+  const stale = () => { generation++; cached = null; refreshing = null; };
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const send = (code: number, body: unknown) => {
@@ -54,6 +81,27 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       if (u.pathname === '/status' && config.status) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         return void res.end(JSON.stringify(await status()));
+      }
+      if (u.pathname === '/desktop/windows') {
+        if (!config.desktopVnc) return send(404, `${config.name} has no desktop`);
+        const desk = { vnc: config.desktopVnc };
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          return void res.end(JSON.stringify(await listWindows(desk)));
+        }
+        if (req.method !== 'POST') return send(405, 'GET or POST');
+        const body = JSON.parse((await read(req)).toString('utf8') || '{}');
+        try {
+          await windowAction(desk, String(body.op ?? ''), String(body.id ?? ''));
+        } catch (e: any) { return send(e.status ?? 502, e.message); }
+        log(`desktop: ${body.op} ${String(body.id).slice(0, 40)}`);
+        return send(200, { ok: true });
+      }
+      if (u.pathname === '/desktop/apps') {
+        if (!config.desktopVnc) return send(404, `${config.name} has no desktop`);
+        if (req.method !== 'GET') return send(405, 'GET only');
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return void res.end(JSON.stringify(listApps()));
       }
       if (u.pathname === '/desktop/lock' || u.pathname === '/desktop/unlock') {
         if (!config.desktopVnc || !config.desktopDisplay) return send(404, `${config.name} has no Mac desktop to unlock`);
@@ -83,18 +131,23 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         if (typeof body.cwd !== 'string' || !body.cwd) return send(400, "cwd, please: the server's folder");
         const start = u.pathname.endsWith('/start');
         const s = await (start ? startServer : stopServer)(body.cwd);
-        cached = null;
+        stale();
         log(`servers: ${start ? 'started' : 'stopped'} ${s.cwd}`);
         return send(200, s);
+      }
+      if (u.pathname === '/sessions/search' && req.method === 'GET') {
+        const q = (u.searchParams.get('q') ?? '').trim();
+        if (!q) return send(400, 'q, please: the words to look for');
+        const limit = Math.min(Number(u.searchParams.get('limit')) || 50, 200);
+        return send(200, { sessions: await searchSessions(q, await allChats(), limit) });
       }
       if (u.pathname === '/sessions' && req.method === 'GET') {
         const since = Number(u.searchParams.get('since') ?? 0) || 0;
         const limit = Number(u.searchParams.get('limit')) || 0;
-        // Phones polling the grid shouldn't each rescan every transcript.
-        if (!cached || cached.since !== since || Date.now() - cached.at > CACHE_MS) cached = { since, at: Date.now(), list: await listSessions(since) };
+        const list = (await allChats()).filter(s => s.state !== 'not running' || s.lastActive >= since);
         const taken = new Map<string, number>();
         let more = false;
-        const sessions = !limit ? cached.list : cached.list.filter(s => {
+        const sessions = !limit ? list : list.filter(s => {
           const n = taken.get(s.agent) ?? 0;
           taken.set(s.agent, n + 1);
           if (n >= limit) more = true;
@@ -129,21 +182,21 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       if (u.pathname === '/sessions/open') {
         const agent = body.agent && body.agent !== 'claude' ? String(body.agent) : null;
         const r = agent ? await openProvided(agent, String(body.chat ?? '')) : await openChat(String(body.chat ?? ''));
-        cached = null;
+        stale();
         log(`chats: opened ${r.chat} (${r.how})`);
         return send(200, r);
       }
       if (u.pathname === '/sessions/send') {
         if (!body.chat || !body.text) return send(400, 'chat and text, please');
         const r = await deliver(String(body.chat), String(body.text));
-        cached = null;
+        stale();
         log(`chats: sent to ${r.session.id.slice(0, 8)} (${r.how})`);
         return send(200, { id: r.session.id, name: r.session.name, title: r.session.title, cwd: r.session.cwd, how: r.how, detail: r.detail });
       }
       if (u.pathname === '/sessions') {
         if (!body.text) return send(400, 'text, please: what the new chat should do');
         const r = await startSession({ text: String(body.text), cwd: body.cwd ?? config.cwd, name: body.name, model: body.model, agent: body.agent || undefined });
-        cached = null;
+        stale();
         log(`chats: started ${r.id.slice(0, 8)} in ${r.cwd}`);
         return send(200, r);
       }

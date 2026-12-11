@@ -206,6 +206,11 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     private var refocus = false // the window's next focus goes on to the section in view (see Root.onWindowFocusChanged)
     private var terminalState: JSONObject? = null
     private var terminalList: LinearLayout? = null
+    // Desktop: the machine's windows as the page last said (web/desktop.js), and its menu while open
+    private var desktopState: JSONObject? = null
+    private var desktopList: LinearLayout? = null
+    private var desktopApps: JSONObject? = null // the machine's installed apps, for the menu's search ({apps} or {error})
+    private var desktopQuery = "" // what's typed in the menu's search
 
     init {
         scrim.setBackgroundColor(0x80000000.toInt())
@@ -230,7 +235,20 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         artifacts = compose.view(ctx, ops) { ArtifactsScreen(artifactsModel) }
         body.addView(artifacts, underBar())
         // Desktop: the app's own VNC view (web/desktop.js); connected when first opened.
-        desktop = AppWeb.create(ctx, object : AppWeb.Ops {})
+        desktop = AppWeb.create(ctx, object : AppWeb.Ops {
+            override fun desktopBar(state: JSONObject?) {
+                // An action's error alone keeps the windows known, with the error said over them until the next list
+                val had = desktopState
+                desktopState = if (state != null && !state.has("windows") && state.has("error") && had?.has("windows") == true)
+                    JSONObject(had.toString()).put("error", state.optString("error")) else state
+                if (tab == DESKTOP && viewer == null) showDesktop()
+            }
+
+            override fun desktopApps(state: JSONObject?) {
+                desktopApps = state
+                if (desktopList != null && desktopQuery.isNotEmpty()) fillDesktopList()
+            }
+        })
         body.addView(desktop, underBar())
         // Terminal: the box's tmux windows (web/terminal.js); connected when first opened.
         terminal = AppWeb.create(ctx, object : AppWeb.Ops {
@@ -330,6 +348,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             when {
                 viewer != null -> viewerBar?.onLabel?.invoke()
                 tab == TERMINAL -> terminalMenu()
+                tab == DESKTOP -> desktopMenu()
                 else -> startEdit()
             }
         }
@@ -440,7 +459,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         more.scaleType = ImageView.ScaleType.CENTER
         more.background = pressable(dp(20))
         more.contentDescription = "Options"
-        onPress(more) { if (viewer != null) viewerMenu() else optionsMenu() }
+        onPress(more) { if (viewer != null) viewerMenu() else if (tab == DESKTOP) desktopOptions() else optionsMenu() }
         bar.addView(more, LinearLayout.LayoutParams(dp(36), dp(40)).apply { marginStart = dp(2) })
         // Files' buttons, on the right: each runs the page's ccmFiles(action). They keep their places (Up and Home dim
         // when they don't apply) so nothing moves under a finger; the page says what applies (AppWeb op "filesBar").
@@ -1101,19 +1120,19 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         if (!browser && finding) endFind()
         if (!browser && editing) endEdit()
         val plain = browser && !finding && !editing // the browser's usual bar: address, tabs, ⋮
-        tabBlock.visibility = if (v || plain || tab == TERMINAL) View.VISIBLE else View.GONE
+        tabBlock.visibility = if (v || plain || tab == TERMINAL || tab == DESKTOP) View.VISIBLE else View.GONE
         // A viewer's tab is just its title and version, on the bar itself; Browser's address and Terminal's
         // windows are blocks.
         tabBlock.background = if (v) pressable(dp(9)) else rounded(BrowserService.FIELD, dp(9))
-        tabChevron.visibility = if (!v && tab == TERMINAL) View.VISIBLE else View.GONE
+        tabChevron.visibility = if (!v && (tab == TERMINAL || tab == DESKTOP)) View.VISIBLE else View.GONE
         tabsButton.visibility = if (plain) View.VISIBLE else View.GONE
         findRow.visibility = if (browser && finding) View.VISIBLE else View.GONE
         addressRow.visibility = if (browser && editing) View.VISIBLE else View.GONE
         editPanel.visibility = addressRow.visibility
         filesButtons.visibility = if (!v && tab == FILES) View.VISIBLE else View.GONE
         home.visibility = if (v) View.VISIBLE else View.GONE
-        more.visibility = if ((v && viewerBar != null) || plain) View.VISIBLE else View.GONE
-        if (v) showViewerTab() else if (tab == TERMINAL) showTerminals() else if (tab == BROWSER) showTabs()
+        more.visibility = if ((v && viewerBar != null) || plain || (!v && tab == DESKTOP)) View.VISIBLE else View.GONE
+        if (v) showViewerTab() else if (tab == TERMINAL) showTerminals() else if (tab == DESKTOP) showDesktop() else if (tab == BROWSER) showTabs()
     }
 
     /** The tab block as the open viewer's tab: its title, and its version under it. */
@@ -1431,6 +1450,206 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         if (terminalList != null) fillTerminalList()
     }
 
+    /** The Desktop bar: the app in front and its window's title, and whether maximize and close apply to it. */
+    private fun showDesktop() {
+        val s = desktopState
+        val wins = s?.optJSONArray("windows")
+        val all = (0 until (wins?.length() ?: 0)).map { wins!!.optJSONObject(it) }
+        val cur = all.firstOrNull { it.optBoolean("active") }
+        tabMark.visibility = View.GONE
+        tabTitle.hint = null
+        tabTitle.text = cur?.optString("app")?.ifEmpty { null } ?: "Desktop"
+        tabHost.text = when {
+            s == null -> "Connecting…"
+            s.has("error") -> s.optString("error")
+            cur != null && cur.optString("title").isNotEmpty() -> cur.optString("title")
+            all.isEmpty() -> "No windows open"
+            cur == null -> "${all.size} open"
+            else -> if (s.has("note")) "Its windows: allow Accessibility" else ""
+        }
+        tabHost.visibility = if (tabHost.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        tabBlock.contentDescription = "Desktop windows"
+        tabCount.text = all.size.toString()
+        tabCount.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+        if (desktopList != null) fillDesktopList()
+    }
+
+    /** The window (or app) in front, as the page last said. */
+    private fun desktopFront(): JSONObject? = desktopState?.optJSONArray("windows")?.let { a -> (0 until a.length()).map { a.optJSONObject(it) } }
+        ?.firstOrNull { it.optBoolean("active") }
+
+    /** Asks the page to have its machine do op to a window (the bar follows from its next list). */
+    private fun desktopAct(op: String, id: String) =
+        desktop.evaluateJavascript("window.ccmDesktop?.(${JSONObject.quote(op)}, ${JSONObject.quote(id)})", null)
+
+    /**
+     * The Desktop's ⋮: for the window in front, Maximize (Restore size when it is), Close window, and Quit its app. A
+     * window opened from the block's menu comes maximized, so these are for the rest. An app alone (a Mac that hasn't
+     * allowed Accessibility, which lists no windows) can only be quit.
+     */
+    private fun desktopOptions() {
+        val cur = desktopFront()
+        val box = menuBox()
+        if (cur == null) {
+            box.addView(line(13f, BrowserService.MUTED).apply {
+                text = if (desktopState?.has("error") == true) desktopState!!.optString("error") else "No window in front"
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            })
+            showMenuAtEnd(box, dp(264))
+            return
+        }
+        val id = cur.optString("id")
+        val app = cur.optString("app")
+        val can = desktopState?.optJSONObject("can")
+        val window = !id.startsWith("app:")
+        fun item(icon: Int, name: String, sub: String?, op: String) =
+            box.addView(menuItem(icon, name, sub, false, { menu?.dismiss(); desktopAct(op, id) }, null))
+        if (window && can?.optBoolean("maximize") == true) {
+            if (cur.optBoolean("maximized")) item(R.drawable.ccm_maximize, "Restore size", "As it was before", "maximize")
+            else item(R.drawable.ccm_maximize, "Maximize", "Fill the screen", "maximize")
+        }
+        if (window && can?.optBoolean("close") == true) item(R.drawable.ccm_close, "Close window", cur.optString("title").ifEmpty { null }, "close")
+        item(R.drawable.ccm_power, "Quit $app", "It may ask to save first", "quit")
+        if (desktopState?.has("note") == true) box.addView(line(12f, BrowserService.MUTED).apply {
+            isSingleLine = false
+            maxLines = 4
+            text = desktopState!!.optString("note")
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+        })
+        showMenuAtEnd(box, dp(264))
+    }
+
+    /**
+     * The Desktop block's menu: the machine's apps and their windows, the one in front marked; a tap opens one,
+     * maximized. Its search finds among them and among the apps installed there, to start one (it comes maximized too).
+     */
+    private fun desktopMenu() {
+        desktop.evaluateJavascript("window.ccmDesktop?.(); window.ccmDesktopApps?.()", null)
+        desktopQuery = ""
+        desktopApps = null // this machine's, asked for just now
+        val box = menuBox()
+        val find = LinearLayout(ctx)
+        find.gravity = Gravity.CENTER_VERTICAL
+        find.setPadding(dp(10), 0, dp(4), 0)
+        find.background = rounded(Color.argb(14, 255, 255, 255), dp(12))
+        find.addView(icon(R.drawable.ccm_find, BrowserService.MUTED), LinearLayout.LayoutParams(dp(18), dp(18)))
+        val field = EditText(ctx)
+        field.isSingleLine = true
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        field.setTextColor(BrowserService.TEXT)
+        field.setHintTextColor(BrowserService.MUTED)
+        field.hint = "Search apps"
+        field.contentDescription = "Search apps"
+        field.imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_FULLSCREEN
+        field.inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        field.setPadding(dp(10), 0, dp(4), 0)
+        field.background = null
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                desktopQuery = s?.toString()?.trim() ?: ""
+                fillDesktopList()
+            }
+        })
+        // Go: the first of what it found
+        field.setOnEditorActionListener { _, _, _ ->
+            desktopList?.let { l -> (0 until l.childCount).map { l.getChildAt(it) }.firstOrNull { it.isClickable }?.performClick() }
+            true
+        }
+        find.addView(field, LinearLayout.LayoutParams(0, dp(42), 1f))
+        box.addView(find, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
+        val scroll = maxHeightScroll((panel.height * 0.6f).toInt())
+        val list = LinearLayout(ctx)
+        list.orientation = LinearLayout.VERTICAL
+        desktopList = list
+        scroll.addView(list)
+        box.addView(scroll)
+        fillDesktopList()
+        showMenu(box, bar.width - dp(16), true)
+        menu?.setOnDismissListener {
+            desktopList = null
+            desktopQuery = ""
+        }
+    }
+
+    /** Whether each word typed is in one of these (any case). */
+    private fun matches(q: String, vararg of: String): Boolean {
+        val hay = of.joinToString(" ").lowercase(Locale.ROOT)
+        return q.lowercase(Locale.ROOT).split(Regex("\\s+")).all { hay.contains(it) }
+    }
+
+    private fun fillDesktopList() {
+        val list = desktopList ?: return
+        list.removeAllViews()
+        val s = desktopState
+        val wins = s?.optJSONArray("windows")
+        fun note(text: String) {
+            val t = line(12.5f, BrowserService.MUTED)
+            t.isSingleLine = false
+            t.maxLines = 4
+            t.text = text
+            t.setPadding(dp(10), dp(10), dp(10), dp(8))
+            list.addView(t)
+        }
+        fun heading(text: String) {
+            val head = line(11f, BrowserService.MUTED)
+            head.text = text.uppercase(Locale.ROOT)
+            head.letterSpacing = 0.04f
+            head.setPadding(dp(10), dp(8), dp(10), dp(3))
+            list.addView(head)
+        }
+        // Opened from here: to the front, maximized (the ⋮ menu puts it back to its size)
+        val pick = { w: JSONObject -> {
+            desktopAct("open", w.optString("id"))
+            menu?.dismiss()
+            Unit
+        } }
+        val all = (0 until (wins?.length() ?: 0)).map { wins!!.optJSONObject(it) }
+        val q = desktopQuery
+        if (q.isNotEmpty()) {
+            // What's open that matches, then the installed apps that do (an open one again: a new window of it)
+            val open = all.filter { matches(q, it.optString("app"), it.optString("title")) }
+            if (open.isNotEmpty()) heading("Open")
+            for (w in open) {
+                val title = w.optString("title")
+                list.addView(menuItem(R.drawable.ccm_tab_desktop, title.ifEmpty { w.optString("app") }, if (title.isEmpty()) null else w.optString("app"),
+                    w.optBoolean("active"), pick(w), null))
+            }
+            val a = desktopApps
+            val apps = a?.optJSONArray("apps")
+            val found = (0 until (apps?.length() ?: 0)).map { apps!!.optJSONObject(it) }
+                .filter { matches(q, it.optString("name"), it.optString("also")) }
+                .sortedBy { if (it.optString("name").lowercase(Locale.ROOT).startsWith(q.lowercase(Locale.ROOT))) 0 else 1 }
+            if (found.isNotEmpty()) heading("Apps")
+            for (app in found.take(30)) list.addView(menuItem(R.drawable.ccm_plus, app.optString("name"), null, false, {
+                desktopAct("launch", app.optString("id"))
+                menu?.dismiss()
+            }, null))
+            when {
+                a == null -> note("Looking for the apps…")
+                a.has("error") -> note(a.optString("error"))
+                open.isEmpty() && found.isEmpty() -> note("No app called \"$q\"")
+            }
+            return
+        }
+        if (all.isEmpty()) {
+            note(if (s == null) "Waiting for the desktop…" else if (s.has("error")) s.optString("error") else "No windows open")
+            return
+        }
+        for (app in all.map { it.optString("app") }.distinct()) {
+            val group = all.filter { it.optString("app") == app }
+            // An app with no window listed (its windows unseen, or none open): the app itself, a row of its own
+            if (group.size == 1 && group[0].optString("title").isEmpty()) {
+                list.addView(menuItem(R.drawable.ccm_tab_desktop, app, null, group[0].optBoolean("active"), pick(group[0]), null))
+                continue
+            }
+            heading(app)
+            for (w in group) list.addView(menuItem(R.drawable.ccm_tab_desktop, w.optString("title").ifEmpty { app }, null, w.optBoolean("active"), pick(w), null))
+        }
+        if (s!!.has("note")) note(s.optString("note"))
+    }
+
     private fun terminalMenu() {
         terminal.evaluateJavascript("window.ccmTerminal?.()", null)
         val box = menuBox()
@@ -1735,10 +1954,15 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         check.visibility = if (on) View.VISIBLE else View.INVISIBLE
         desktopRow.addView(check, LinearLayout.LayoutParams(dp(20), dp(20)))
         item(R.drawable.ccm_open, "Open in Chrome", null, page) { openOutside(url) }
-        showMenu(list, dp(264), false)
+        showMenuAtEnd(list, dp(264))
+    }
+
+    /** A ⋮ menu: under ⋮, at the bar's right end. */
+    private fun showMenuAtEnd(content: View, width: Int) {
+        showMenu(content, width, false)
         menu?.window?.let { w ->
             val lp = w.attributes
-            lp.x = max(dp(8), lp.x + bar.width - dp(16) - dp(264)) // under ⋮, at the bar's right end
+            lp.x = max(dp(8), lp.x + bar.width - dp(16) - width)
             w.attributes = lp
         }
     }
