@@ -81,8 +81,16 @@ function running() {
 const when = s => Date.parse(String(s).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')) || 0;
 
 /**
+ * Whether a conversation is at work: its status says so, or it changed in the last few seconds. A conversation the
+ * machine's instance runs (one taken over from the web app, no agy process of its own) isn't known to have its status
+ * kept up to date; its last change does move on while it answers (seen 2026-12-11), so that counts too.
+ */
+const busy = r => /RUNNING/.test(r.status) || Date.now() - when(r.last_modified_time) < 20_000;
+
+/**
  * Antigravity's conversations active since `since` (ms), and those open in a running agy: { agent: 'antigravity', id,
- * name, title, cwd, lastActive, state: busy | idle | not running, remote, chat, url }.
+ * name, title, cwd, lastActive, state: busy | idle | not running, remote, chat, url }. With the machine's instance
+ * running (agy remote-control serve) every conversation can be taken up, so none is "not running".
  */
 export function list({ since = 0 } = {}) {
   const d = db();
@@ -102,7 +110,7 @@ export function list({ since = 0 } = {}) {
         agent: 'antigravity', id: r.conversation_id, name: null,
         title: (r.title || r.preview || '').split('\n')[0].slice(0, 120) || null,
         cwd, lastActive: when(r.last_modified_time),
-        state: link ? (/RUNNING/.test(r.status) ? 'busy' : 'idle') : 'not running',
+        state: link || instance ? (busy(r) ? 'busy' : 'idle') : 'not running',
         remote: !!(link || instance), chat: r.conversation_id,
         ...(link || instance ? { url: LINK(link ?? instance, r.conversation_id, email) } : {}),
       };

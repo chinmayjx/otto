@@ -12,7 +12,9 @@
 //
 // Listed: the user's own threads from the Codex TUI and the ChatGPT app, not archived (not `codex exec` runs, subagents,
 // reviews or other tools' threads). A chat is "idle" (answers when opened) while the remote-control daemon runs: its
-// control socket, ~/.codex/app-server-control/app-server-control.sock, points at a live socket.
+// control socket, ~/.codex/app-server-control/app-server-control.sock, points at a live socket. With the daemon down a
+// chat is "not running" and wake: open(id) starts the daemon (codex remote-control start) before its link is used.
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, grepFiles, snippet } from '../lib.mjs';
@@ -56,7 +58,7 @@ export function list({ since = 0 } = {}) {
       agent: 'codex', id: r.id, name: r.name || null,
       title: (r.title || r.first_user_message || '').split('\n')[0].slice(0, 120) || null,
       cwd: r.cwd || null, lastActive: Number(r.updated_at_ms) || 0,
-      state: up && host ? 'idle' : 'not running', remote: !!host, chat: r.id,
+      state: up && host ? 'idle' : 'not running', remote: !!host, chat: r.id, ...(host && !up ? { wake: true } : {}),
       ...(host ? { url: link(r.id, host), urls: [link(r.id, host), link(r.id, `slingshot:${host}:8765`)] } : {}),
     }));
   } catch { return []; } finally { d.close(); }
@@ -84,6 +86,31 @@ export async function search(text) {
     if (!had || at > had.at) hits.set(id, { id, snippet: s, at });
   }
   return [...hits.values()];
+}
+
+/** The codex CLI: on PATH, else where npm and Homebrew put it (otto-device's PATH can be a service's). */
+function codexBin() {
+  for (const d of [...(process.env.PATH ?? '').split(':'), '/usr/bin', '/usr/local/bin', '/opt/homebrew/bin', path.join(HOME, '.local/bin')]) {
+    const f = d && path.join(d, 'codex');
+    if (f && fs.existsSync(f)) return f;
+  }
+  return 'codex';
+}
+
+/**
+ * A chat made ready to answer: the remote-control daemon started if it's down (so the ChatGPT app finds its host),
+ * then its link. { chat, cwd, url, how: opened | started }.
+ */
+export async function open(id) {
+  const chat = list().find(c => c.id === id);
+  if (!chat) throw Object.assign(new Error(`no Codex chat ${id} here`), { status: 404 });
+  if (!chat.url) throw new Error("this machine isn't paired with the ChatGPT app (codex remote-control pair)");
+  if (daemonUp()) return { chat: id, cwd: chat.cwd ?? '', url: chat.url, how: 'opened' };
+  await new Promise((resolve, reject) => execFile(codexBin(), ['remote-control', 'start', '--json'], { timeout: 60_000 },
+    (err, stdout, stderr) => err ? reject(new Error(`codex remote-control start: ${String(stderr || err.message).trim().slice(0, 300)}`)) : resolve(stdout)));
+  for (let i = 0; i < 60 && !daemonUp(); i++) await new Promise(r => setTimeout(r, 500));
+  if (!daemonUp()) throw new Error("Codex's remote-control daemon didn't come up");
+  return { chat: id, cwd: chat.cwd ?? '', url: chat.url, how: 'started' };
 }
 
 export async function send() { throw new Error('messages into Codex chats are not supported yet: open the chat in the ChatGPT app'); }

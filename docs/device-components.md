@@ -115,13 +115,19 @@ vnc = "127.0.0.1:5901"
   password stays on the Mac. Screen Sharing listens on every network the Mac is on, not loopback only.
   With it, `otto-display` (`install/desktop/macos/otto-display.m`): a virtual display for the phone, which macOS draws
   with the lid closed too (started before the lid closes, the Mac stays awake on it, as with an external screen).
-  `[device.desktop] display = "1080x2160"` makes the device pass on only that display (`box/device/src/vnc-crop.ts`):
+  `[device.desktop] display = "1080x2160"` makes the device pass on only one display (`box/device/src/vnc-crop.ts`):
   Screen Sharing streams every display as one framebuffer, so the device asks it for raw pixels of that display,
-  cuts them and compresses them itself (ZRLE), and moves the pointer onto it. The app's Mobile/Desktop button sets the
-  display's resolution: Screen Sharing can't resize, so the device writes the size to
-  `~/.local/state/otto/display-size` and signals otto-display (SIGUSR1). macOS also scrolls about a pixel per VNC wheel
-  click, so the device sends 40 for each of the app's, and a pointer within 6 px of an edge goes to the edge (the Dock,
-  a full-screen app's menu bar).
+  cuts them and compresses them itself (ZRLE), and moves the pointer onto it. Which display follows the lid: open, the
+  Mac's own screen (what someone at the Mac sees), shrunk on the Mac by a whole factor to about 1600 px on its long
+  side (a 3024x1964 panel: halved, each pixel the average of its 2x2 block) with the pointer scaled back up; shut,
+  Otto's display, as it is. The device asks macOS where the displays are (`osascript`: NSScreen and CoreGraphics; Otto's
+  is the one with vendor id 0x4f54) when the session starts and whenever Screen Sharing's framebuffer changes, and
+  believes the answer only if it fills that framebuffer; otherwise Otto's display is taken to be the rightmost one.
+  The app's Mobile/Desktop button sets Otto's display's resolution: Screen Sharing can't resize, so the device writes
+  the size to `~/.local/state/otto/display-size` and signals otto-display (SIGUSR1). While the Mac's own screen is
+  shown the button is turned down (that screen can't be reshaped, and resizing the unseen one would move windows on the
+  Mac for nothing). macOS also scrolls about a pixel per VNC wheel click, so the device sends 40 for each of the app's,
+  and a pointer within 6 px of an edge goes to the edge (the Dock, a full-screen app's menu bar).
 
   The session with Screen Sharing is kept warm for 10 minutes after the app leaves the desktop
   (`OTTO_DESKTOP_WARM_MS`), so coming back skips the login and Screen Sharing's black first frames; with no one

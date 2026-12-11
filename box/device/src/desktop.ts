@@ -6,7 +6,7 @@
 //   vnc = "127.0.0.1:5901"
 //   user = "<login>"                                  (macOS: log in as this user, Apple's way)
 //   password_file = "~/.config/otto/desktop-password" (only for a server that asks for one)
-//   display = "1080x2160"                            (macOS: only Otto's virtual display; vnc-crop.ts)
+//   display = "1080x2160"                            (macOS: one display, the lid decides which; vnc-crop.ts)
 //
 // linux-virtual (install/desktop/linux-virtual.sh): TigerVNC's own display with an XFCE session, no password (it
 // listens on loopback only). macOS: Screen Sharing's server, 127.0.0.1:5900. With a user, the device logs in as that
@@ -137,7 +137,7 @@ export class Session {
       const head = await fromUp.take(24);
       const name = await fromUp.take(head.readUInt32BE(20));
       const crop = new Cropper(displaySize() ?? c.display!, up, null, log);
-      crop.init(head);
+      await crop.init(head);
       const s = new Session(key, up, crop, name, log);
       up.on('close', () => s.end('the VNC server closed the session'));
       crop.fromServer(fromUp).catch((e: Error) => s.end(e.message));
