@@ -82,3 +82,50 @@ export async function envOf(chat) {
 export async function reconnect(env, chat) {
   await api('POST', `/v1/environments/${env}/bridge/reconnect`, { session_id: chat.replace(/^session_/, 'cse_') });
 }
+
+// Which local session (transcript, ~/.claude/projects/<folder>/<id>.jsonl) each claude.ai chat is. A transcript
+// doesn't say, and claude.ai's chat list doesn't either; a running chat's record does (bridgeSessionId), and so do
+// a chat's first events on claude.ai (session_id). It never changes, so it's asked once per chat and kept.
+const KNOWN = path.join(process.env.XDG_STATE_HOME || path.join(HOME, '.local/state'), 'otto', 'claude-chats.json');
+let known = null;
+
+function loadKnown() {
+  if (!known) { try { known = JSON.parse(fs.readFileSync(KNOWN, 'utf8')) ?? {}; } catch { known = {}; } }
+  return known;
+}
+
+function saveKnown() {
+  try {
+    fs.mkdirSync(path.dirname(KNOWN), { recursive: true });
+    fs.writeFileSync(KNOWN + '.tmp', JSON.stringify(known));
+    fs.renameSync(KNOWN + '.tmp', KNOWN);
+  } catch {}
+}
+
+/** The chats known so far, by their local session: { id: session_… }. */
+export function knownChats() {
+  return Object.fromEntries(Object.entries(loadKnown()).map(([chat, session]) => [session, chat]));
+}
+
+/** Chat (session_…) runs as local session id: seen in its running record. */
+export function remember(chat, session) {
+  const k = loadKnown();
+  if (k[chat] !== session) { k[chat] = session; saveKnown(); }
+}
+
+/** The local session of each of these chats, where it's known or claude.ai says: { session_…: id }. */
+export async function sessionsOf(chatIds) {
+  const k = loadKnown(), missing = chatIds.filter(c => !k[c]);
+  let added = false;
+  for (let i = 0; i < missing.length; i += 8) {
+    await Promise.all(missing.slice(i, i + 8).map(async c => {
+      try {
+        const events = (await api('GET', `/v1/sessions/${c}/events?limit=20`)).data ?? [];
+        const s = events.map(e => e.session_id).find(x => typeof x === 'string' && /^[0-9a-f-]{36}$/.test(x));
+        if (s) { k[c] = s; added = true; }
+      } catch {} // asked again next time
+    }));
+  }
+  if (added) saveKnown();
+  return Object.fromEntries(chatIds.filter(c => k[c]).map(c => [c, k[c]]));
+}

@@ -118,6 +118,9 @@ a command that lists and opens another agent's chats; --device: on that machine)
                                            running ones and those active in the last 3 days (--all: every one),
                                            newest first: id, name and title, folder, last active, busy/idle/not
                                            running, remote (a Remote Control chat); --device all: every online device
+  otto sessions search [--device D|all] [--limit N] [--json] <words>
+                                           chats whose name, folder or conversation mentions the words (Claude Code,
+                                           Codex: what was said; other agents: names), newest first, with a snippet
   otto sessions send [--device D] <id|name> [text]
                                            a message into that session (text from stdin when not given), headed
                                            with who sent it and how to reply (otto send otto_voice): live into a

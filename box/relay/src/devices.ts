@@ -22,6 +22,8 @@
 //   POST   /joins/<id>/approve|deny           settles one
 //   POST   /invites                           an invite code: {code, expires}
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
+//   GET    /devices/<name>/sessions/search?q=…[&limit=N]  its chats that mention q (name, folder, conversation):
+//                                             {sessions}, each with match and snippet
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
 //   POST   /devices/<name>/sessions/open      {chat, agent?}: brings a chat back so it answers (a provider's, with agent): {chat, cwd, url, how}
@@ -267,7 +269,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -311,7 +313,12 @@ export class Devices implements DeviceCheck {
       send(r.status, r.body);
       return true;
     }
-    if (!toChat && req.method === 'GET') {
+    if (toChat === '/search') {
+      if (req.method !== 'GET') return send(405, 'GET only'), true;
+      const q = new URLSearchParams({ q: u.searchParams.get('q') ?? '' });
+      if (u.searchParams.get('limit')) q.set('limit', u.searchParams.get('limit')!);
+      r = await this.request(name, 'GET', `/sessions/search?${q}`, undefined, 30_000);
+    } else if (!toChat && req.method === 'GET') {
       const since = u.searchParams.get('all') ? 0 : Date.now() - RECENT;
       const q = new URLSearchParams({ since: String(since) });
       if (u.searchParams.get('limit')) q.set('limit', u.searchParams.get('limit')!);

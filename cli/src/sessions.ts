@@ -38,7 +38,12 @@ interface Adapter {
   list(o: { since: number }): AgentSession[] | Promise<AgentSession[]>;
   send(id: string, text: string): Promise<{ how: 'live' | 'resumed'; detail: string }>;
   start(o: { text: string; cwd: string; name: string; model?: string; permissionMode?: string }): Promise<Started>;
+  /** The chats whose conversation mentions text: by the id they're listed under, or (a Claude app chat) its chat. */
+  search?(text: string): Promise<{ id: string; chat?: string; snippet: string; at: number }[]>;
 }
+
+/** A chat a search found: where it matched (its name or folder, else what was said), and around the words. */
+export type Found = AgentSession & { match: 'title' | 'text'; snippet?: string };
 
 const ADAPTERS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../adapters');
 const AGENTS = ['claude', 'codex', 'antigravity'];
@@ -94,6 +99,34 @@ export async function listSessions(since: number): Promise<AgentSession[]> {
   const agents = [...AGENTS, ...providers().map(p => p.name).filter(n => !AGENTS.includes(n))];
   const all = (await Promise.all(agents.map(async a => { try { return await (await adapter(a)).list({ since }); } catch { return []; } }))).flat();
   return all.filter(s => !bots.has(s.id)).sort((a, b) => b.lastActive - a.lastActive);
+}
+
+/**
+ * The chats (of `list`, else all of this machine's) that match text, any case: in their name, title or folder's name,
+ * or in what was said in them (the agents that can search their transcripts: Claude Code, Codex). Newest first; at
+ * most limit.
+ */
+export async function searchSessions(text: string, list?: AgentSession[], limit = 50): Promise<Found[]> {
+  const q = text.trim().toLowerCase();
+  if (!q) return [];
+  const [rows, found] = await Promise.all([
+    list ?? listSessions(0),
+    Promise.all(AGENTS.map(async a => {
+      try { const ad = await builtin(a); return ad.search ? (await ad.search(text.trim())).map(h => ({ ...h, agent: a })) : []; } catch { return []; }
+    })),
+  ]);
+  const hits = new Map<string, { snippet: string }>();
+  for (const h of found.flat()) {
+    hits.set(`${h.agent}/${h.id}`, h);
+    if (h.chat) hits.set(`${h.agent}/${h.chat}`, h);
+  }
+  const out: Found[] = [];
+  for (const s of rows) {
+    const named = [s.name, s.title, s.cwd ? path.basename(s.cwd) : null].some(t => t?.toLowerCase().includes(q));
+    const hit = hits.get(`${s.agent}/${s.id}`) ?? (s.chat ? hits.get(`${s.agent}/${s.chat}`) : undefined);
+    if (named || hit) out.push({ ...s, match: named ? 'title' : 'text', ...(hit ? { snippet: hit.snippet } : {}) });
+  }
+  return out.sort((a, b) => b.lastActive - a.lastActive).slice(0, limit);
 }
 
 const label = (s: AgentSession) => [s.name, s.title].filter(Boolean).join(': ') || '(untitled)';
@@ -203,6 +236,13 @@ async function remoteList(config: Config, device: string, a: Args): Promise<Agen
   return (await (await relay(config, 'GET', `/devices/${encodeURIComponent(device)}/sessions?${q}`)).json()).sessions;
 }
 
+/** A device's chats that match text, through the hub. */
+async function remoteSearch(config: Config, device: string, text: string, limit?: number): Promise<Found[]> {
+  const q = new URLSearchParams({ q: text });
+  if (limit) q.set('limit', String(limit));
+  return (await (await relay(config, 'GET', `/devices/${encodeURIComponent(device)}/sessions/search?${q}`)).json()).sessions;
+}
+
 const asJson = (list: (AgentSession & { device?: string })[]) => JSON.stringify(list.map(s => ({ ...s, lastActive: new Date(s.lastActive).toISOString() })), null, 2);
 
 export async function sessions(config: Config, cmd: string | undefined, a: Args, out: Out) {
@@ -230,6 +270,25 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       if (a.limit) list = list.slice(0, Number(a.limit));
       if (a.json) return out(JSON.stringify(list.map(s => ({ ...s, lastActive: new Date(s.lastActive).toISOString() })), null, 2));
       return out(list.length ? table(list) : `no sessions${a.all ? '' : ' in the last 3 days (--all for older ones)'}`);
+    }
+    case 'search': case 'find': {
+      const text = a._.join(' ').trim();
+      if (!text) throw new OttoError('search for what? otto sessions search [--device D|all] <words>');
+      const limit = a.limit ? Number(a.limit) : undefined;
+      let found: (Found & { device?: string })[];
+      const notes: string[] = [];
+      if (device === 'all') {
+        const up = (await listDevices(config)).filter(d => d.state === 'online');
+        const lists = await Promise.all(up.map(async d => {
+          try { return (await remoteSearch(config, d.name, text, limit)).map(s => ({ ...s, device: d.name })); } catch (e: any) { notes.push(`${d.name}: ${e.message}`); return []; }
+        }));
+        found = lists.flat().sort((x, y) => y.lastActive - x.lastActive);
+      } else if (device && device !== config.device) found = await remoteSearch(config, device, text, limit);
+      else found = await searchSessions(text, undefined, limit);
+      if (limit) found = found.slice(0, limit);
+      if (a.json) return out(asJson(found));
+      const lines = found.length ? [table(found), ...found.filter(s => s.snippet).map(s => `${s.id.startsWith('session_') ? s.id : s.id.slice(0, 8)}: ${s.snippet}`)] : [`no chats mention "${text}"`];
+      return out([...lines, ...notes].join('\n'));
     }
     case 'send': {
       const [query, ...words] = a._;
@@ -270,7 +329,7 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out(`started "${r.name}" (${String(r.id).slice(0, 8)}) in ${folder(r.cwd)}${device ? ` on ${device}` : ''}: ${r.detail}`);
     }
   }
-  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text] | otto sessions open [--device D] <session_…>');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--cwd DIR] [--name N] [text] | otto sessions open [--device D] <session_…>');
 }
 
 /** A device's servers, through the hub. */

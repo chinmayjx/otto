@@ -15,7 +15,7 @@
 // control socket, ~/.codex/app-server-control/app-server-control.sock, points at a live socket.
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME } from '../lib.mjs';
+import { HOME, grepFiles, snippet } from '../lib.mjs';
 
 const CODEX = process.env.CODEX_HOME || path.join(HOME, '.codex');
 const link = (thread, host) => `codex://threads/${thread}?hostId=${encodeURIComponent(host)}`;
@@ -60,6 +60,30 @@ export function list({ since = 0 } = {}) {
       ...(host ? { url: link(r.id, host), urls: [link(r.id, host), link(r.id, `slingshot:${host}:8765`)] } : {}),
     }));
   } catch { return []; } finally { d.close(); }
+}
+
+/**
+ * The chats whose conversation mentions text (any case), from Codex's transcripts (~/.codex/sessions/…/rollout-…-<thread
+ * id>.jsonl): [{ id (the thread), snippet (around the newest mention), at (ms) }]. The user's words and Codex's replies
+ * only: not instructions Codex was given (AGENTS.md, environment context), nor tool output.
+ */
+export async function search(text) {
+  const hits = new Map();
+  for (const { file, line } of await grepFiles(path.join(CODEX, 'sessions'), text)) {
+    if (!line.includes('"type":"response_item"') || !/"role":"(user|assistant)"/.test(line)) continue;
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    const p = e.payload;
+    if (p?.type !== 'message' || (p.role !== 'user' && p.role !== 'assistant') || !Array.isArray(p.content)) continue;
+    const said = p.content.filter(b => typeof b?.text === 'string').map(b => b.text).join('\n');
+    if (p.role === 'user' && /^\s*(<|# AGENTS\.md instructions)/.test(said)) continue;
+    const s = snippet(said, text);
+    const id = path.basename(file, '.jsonl').match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)?.[0];
+    if (!s || !id) continue;
+    const at = Date.parse(e.timestamp ?? '') || 0, had = hits.get(id);
+    if (!had || at > had.at) hits.set(id, { id, snippet: s, at });
+  }
+  return [...hits.values()];
 }
 
 export async function send() { throw new Error('messages into Codex chats are not supported yet: open the chat in the ChatGPT app'); }
