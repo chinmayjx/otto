@@ -1,20 +1,24 @@
-// Links into the Otto app (otto link): their shape, and where the door's address comes from.
+// Links into the Otto app (otto link): /go/<what>?<parameters>, and where the door's address comes from.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { doorBase, goLink } from '../links.js';
 
 const base = 'https://door.example.com';
 
-test('a file keeps its slashes; odd characters are escaped', () => {
-  assert.equal(goLink(base, 'lenovo', 'files', '/home/me/a b#c.txt'), `${base}/go/lenovo/files/home/me/a%20b%23c.txt`);
-  assert.equal(goLink(base, 'lenovo', 'files', '/'), `${base}/go/lenovo/files/`);
+test('every link: the route names what opens, the rest are parameters', () => {
+  assert.equal(goLink(base, 'files', { machine: 'lenovo', path: '/home/me/x.md' }), `${base}/go/files?machine=lenovo&path=%2Fhome%2Fme%2Fx.md`);
+  assert.equal(goLink(base, 'terminal', { machine: 'devbox', window: 'phone:@3' }), `${base}/go/terminal?machine=devbox&window=phone%3A%403`);
+  assert.equal(goLink(base, 'terminal', { machine: 'devbox', window: undefined }), `${base}/go/terminal?machine=devbox`);
+  assert.equal(goLink(base, 'desktop', { machine: 'devbox' }), `${base}/go/desktop?machine=devbox`);
+  assert.equal(goLink(base, 'chat', { machine: 'lenovo', id: 'a/b', agent: 'opencode' }), `${base}/go/chat?machine=lenovo&id=a%2Fb&agent=opencode`);
+  assert.equal(goLink(base, 'browser', { tab: 't12' }), `${base}/go/browser?tab=t12`);
 });
 
-test('a tmux window stays readable; other targets are one segment', () => {
-  assert.equal(goLink(base, 'devbox', 'terminal', 'phone:@3'), `${base}/go/devbox/terminal/phone:@3`);
-  assert.equal(goLink(base, 'devbox', 'terminal'), `${base}/go/devbox/terminal`);
-  assert.equal(goLink(base, 'phone', 'browser', 't12'), `${base}/go/phone/browser/t12`);
-  assert.equal(goLink(base, 'lenovo', 'chat', 'a/b', { agent: 'opencode' }), `${base}/go/lenovo/chat/a%2Fb?agent=opencode`);
+test('a value is encoded whole: brackets, quotes and + too, and it decodes back exactly', () => {
+  assert.equal(goLink(base, 'files', { machine: 'm', path: '/a/report (final)!+.md' }), `${base}/go/files?machine=m&path=%2Fa%2Freport%20%28final%29%21%2B.md`);
+  const odd = '/a/ü & é?#=%.txt';
+  const raw = new URL(goLink(base, 'files', { machine: 'm', path: odd })).search.split('&')[1].slice(5);
+  assert.equal(decodeURIComponent(raw), odd);
 });
 
 test('the door: the phone\'s pairing door first, else this machine\'s link; its port kept', () => {

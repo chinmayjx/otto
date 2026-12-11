@@ -5,15 +5,19 @@ machines, a terminal window, a desktop, a chat, a tab of the phone's browser. Th
 clickable in any chat app, and the app claims it on the phone.
 
 ```
-https://<door>/go/<machine>/files/<absolute path>     a folder opens in Files, a file in the viewer (its folder behind it)
-https://<door>/go/<machine>/terminal[/<session:@id>]  the machine's Terminal, at that tmux window
-https://<door>/go/<machine>/desktop                   its Desktop
-https://<door>/go/<machine>/chat/<id>[?agent=<a>]     a chat, woken first if it's asleep
-https://<door>/go/phone/browser/<tab id>              a tab of the phone's browser
+https://<door>/go/files?machine=<m>&path=<path>          a folder opens in Files, a file in the viewer (its folder behind it)
+https://<door>/go/terminal?machine=<m>[&window=<s:@id>]  the machine's Terminal, at that tmux window
+https://<door>/go/desktop?machine=<m>                    its Desktop
+https://<door>/go/chat?machine=<m>&id=<id>[&agent=<a>]   a chat, woken first if it's asleep (agent: claude by default)
+https://<door>/go/browser?tab=<tab id>                   a tab of the phone's browser
 ```
 
-`<door>` is the hub's door (`[phone] door_url` on the hub, `[device] relay` elsewhere). A file that's gone opens
-the nearest folder that's still there.
+The route names what opens; everything else is a query parameter, each value URL-encoded whole, so a link is easy
+to write by hand: `path` is the file's absolute path as it is, encoded (`/home/me/report (final).md` →
+`%2Fhome%2Fme%2Freport%20%28final%29.md`). The app decodes only `%XX` (a `+` stays a plus). `<door>` is the hub's door
+(`[phone] door_url` on the hub, `[device] relay` elsewhere). A file that's gone opens the nearest folder that's
+still there. The first links (stable 74) carried the machine and target in the path (`/go/<machine>/files/…`); the
+app still opens those.
 
 ## Making them
 
