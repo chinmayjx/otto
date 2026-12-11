@@ -52,29 +52,34 @@ function xDisplay(desk: Desk): string {
   return `:${port >= 5900 && port < 6000 ? port - 5900 : 0}`;
 }
 
-/** An app's name from its window class (google-chrome.Google-chrome → Google Chrome), for the ones without a nicer one. */
+/** An app's name from its window class (instance, class): google-chrome, Google-chrome → Google Chrome; a second
+ * profile's (Chrome started with its own --user-data-dir names its instance after it) with the profile after it. */
 const NAMES: Record<string, string> = { 'xfce4-terminal': 'Terminal', thunar: 'Files', 'xfce4-settings-manager': 'Settings', mousepad: 'Mousepad', 'google-chrome': 'Google Chrome', code: 'VS Code', firefox: 'Firefox' };
-function appName(cls: string): string {
-  const [inst, klass = inst] = cls.split('.');
-  const known = NAMES[inst.toLowerCase()] ?? NAMES[klass.toLowerCase()];
-  return known ?? klass.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+function appName(inst: string, klass: string): string {
+  const profile = inst.match(/\((.+)\)\s*$/)?.[1]?.split('/').pop()?.replace(/^\./, '');
+  const base = inst.replace(/\s*\(.*\)\s*$/, '');
+  const name = NAMES[base.toLowerCase()] ?? NAMES[klass.toLowerCase()] ?? klass.replace(/[-_]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+  return profile ? `${name} · ${profile}` : name;
 }
 
 const hex = (s: string) => parseInt(s, 16);
 
 async function linuxList(desk: Desk): Promise<Windows> {
   const env = { DISPLAY: xDisplay(desk) };
-  const [list, root] = await Promise.all([run('wmctrl', ['-l', '-x'], env), run('xprop', ['-root', '_NET_ACTIVE_WINDOW'], env).catch(() => '')]);
+  const [list, root] = await Promise.all([run('wmctrl', ['-l'], env), run('xprop', ['-root', '_NET_ACTIVE_WINDOW'], env).catch(() => '')]);
   const activeId = root.match(/#\s*(0x[0-9a-f]+)/i)?.[1];
   const windows: Win[] = [];
   for (const line of list.split('\n')) {
-    const m = line.match(/^(0x[0-9a-f]+)\s+(-?\d+)\s+(\S+)\s+\S+\s?(.*)$/i);
+    // id, workspace, the client's host (one word), the title
+    const m = line.match(/^(0x[0-9a-f]+)\s+(-?\d+)\s+\S+\s?(.*)$/i);
     if (!m || m[2] === '-1') continue; // on every workspace: the panel, the desktop
-    windows.push({ id: m[1], app: appName(m[3]), title: m[4].trim(), active: !!activeId && hex(m[1]) === hex(activeId) });
+    windows.push({ id: m[1], app: '', title: m[3].trim(), active: !!activeId && hex(m[1]) === hex(activeId) });
   }
   await Promise.all(windows.map(async w => {
-    const state = await run('xprop', ['-id', w.id, '_NET_WM_STATE'], env).catch(() => '');
-    w.maximized = state.includes('_NET_WM_STATE_MAXIMIZED_VERT') && state.includes('_NET_WM_STATE_MAXIMIZED_HORZ');
+    const p = await run('xprop', ['-id', w.id, 'WM_CLASS', '_NET_WM_STATE'], env).catch(() => '');
+    const [inst = '', klass = inst] = [...(p.match(/WM_CLASS\(STRING\) = (.*)/)?.[1] ?? '').matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(x => x[1]);
+    w.app = inst || klass ? appName(inst, klass) : w.title;
+    w.maximized = p.includes('_NET_WM_STATE_MAXIMIZED_VERT') && p.includes('_NET_WM_STATE_MAXIMIZED_HORZ');
   }));
   const active = windows.find(w => w.active)?.id ?? null;
   return { platform: 'linux', windows, active, can: { windows: true, maximize: true, close: true } };
