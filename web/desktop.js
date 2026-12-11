@@ -116,7 +116,16 @@ export async function desktop({ device = '', box = '' } = {}) {
     path = direct.channel ? { via: 'direct', pc: direct.pc } : { via: 'hub', why: direct.why };
     showPath();
     const r = rfb = new RFB($('target'), direct.channel ?? deviceSocket(device, 'desktop'), { shared: true });
-    if (direct.pc) r.addEventListener('disconnect', () => direct.pc.close());
+    if (direct.pc) {
+      r.addEventListener('disconnect', () => direct.pc.close());
+      // The machine's end gone without a goodbye (its Otto restarted, the Mac asleep): the data channel stays "open"
+      // while nothing comes, and the page showed the last picture for good. The connection's own state says so in
+      // seconds: dropped, and so reconnected.
+      direct.pc.addEventListener('connectionstatechange', () => {
+        if (['disconnected', 'failed', 'closed'].includes(direct.pc.connectionState) && r === rfb && !r.dropped &&
+          r._rfbConnectionState !== 'disconnected') r.disconnect();
+      });
+    }
     const flip = r._display.flip.bind(r._display); // one call per frame drawn
     r._display.flip = (...a) => { frames++; return flip(...a); };
     r.scaleViewport = false;
