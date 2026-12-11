@@ -9,7 +9,7 @@
 import { devboxStatus, downCard } from './devbox.js';
 import { app, deviceSocket, send as nativeSend, whyNot } from './ui.js';
 
-export async function terminal({ device = '', box = '' } = {}) {
+export async function terminal({ device = '', box = '', window: linked = '' } = {}) {
   const KEY_SEL = `terminal-window:${device}`;
   const [{ Terminal }, { FitAddon }] = await Promise.all([
     import('./vendor/xterm/xterm.js'), import('./vendor/xterm/addon-fit.js')]);
@@ -36,8 +36,9 @@ export async function terminal({ device = '', box = '' } = {}) {
   term.loadAddon(fit);
   term.open(screen);
 
-  let selected = '';
-  try { selected = localStorage.getItem(KEY_SEL) || ''; } catch {}
+  // The window last shown on this machine; a link's (otto link terminal), when it names one
+  let selected = linked;
+  try { selected ||= localStorage.getItem(KEY_SEL) || ''; } catch {}
   const control = msg => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
   window.ccmTerminal = target => control(target ? { op: 'select', target } : { op: 'list' });
   const poll = setInterval(() => control({ op: 'list' }), 3000);

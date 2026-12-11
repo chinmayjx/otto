@@ -11,6 +11,7 @@ import { exec } from './exec.js';
 import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
 import { expose, unexpose } from './expose.js';
+import { link, terminalFill, doorBase, goLink } from './links.js';
 import { loadConfig, session, relay, browser, phone, saveShot, desktopShot, pairing, pairingLink, OttoError } from './lib.js';
 
 const HELP = `otto: the phone, its browser and the box's desktop, for agents and people
@@ -142,6 +143,18 @@ Exposed ports (a port on this machine at a web address of its own, through the h
   otto expose --list [--json]              every exposed name on the hub: its address, machine and port
   otto unexpose <name>                     takes this machine's name back
 
+Links for the user (they open the Otto app there; a link only takes them somewhere, it never runs anything):
+  otto link file <path>                    a folder opens in Files, a file in the viewer
+  otto link terminal [session:@id]         the Terminal at a tmux window (this one, inside tmux)
+  otto link desktop                        the Desktop
+  otto link chat <id> [--agent A]          a chat (woken if it's asleep)
+  otto link tab <tab id>                   a tab of the phone's browser (otto browser open prints its link)
+                                           --device D: a link to that machine's instead of this one's
+  otto terminal fill "<command>" [--window session:@id]
+                                           types it at a prompt in this machine's tmux (a window called "otto"
+                                           in the app's terminal session, unless --window), without Enter, and
+                                           prints that window's link: the user checks it and presses Enter
+
 Another machine:
   otto exec --device D [--cwd DIR] [--timeout S] -- <command>
                                            runs it there (bash -lc; 60 s, up to 600), its output here, its exit
@@ -201,7 +214,13 @@ async function main(argv: string[]) {
       cmd = ALIASES[cmd] ?? cmd;
       const run = (c: string, args: Record<string, unknown> = {}) => browser(config, s, c, args);
       switch (cmd) {
-        case 'open': return out(await (await run('open', { url: need(a._[0], 'a URL'), new: a.new, name: a.name })).text());
+        case 'open': {
+          // The relay names the page's tab ("tab: t12"): its link, for the user
+          const text = await (await run('open', { url: need(a._[0], 'a URL'), new: a.new, name: a.name })).text();
+          return out(text.replace(/^tab: (\S+)$/m, (line, id) => {
+            try { return `link: ${goLink(doorBase(), 'phone', 'browser', id)}`; } catch { return line; }
+          }));
+        }
         case 'name': return out(await (await run('name', { name: need(a._.join(' ') || undefined, 'a name') })).text());
         case 'snapshot': return out(await (await run('snapshot', { depth: num(a.depth) })).text());
         case 'click': return out(await (await run('click', { ref: a._[0], text: a.text, selector: a.selector })).text());
@@ -284,6 +303,13 @@ async function main(argv: string[]) {
       }
       break;
     }
+
+    case 'link':
+      return out(link(cmd, a as any));
+
+    case 'terminal':
+      if (cmd === 'fill') return out(terminalFill(need(a._.join(' ') || undefined, 'a command'), { window: a.window }));
+      break;
 
     case 'desktop':
       if (cmd === 'screenshot') return out(saveShot(config, 'desktop', desktopShot(config), 'png'));

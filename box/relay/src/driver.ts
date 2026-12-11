@@ -117,7 +117,8 @@ export class Driver {
           if (!/ERR_CLEARTEXT_NOT_PERMITTED|ERR_ABORTED/.test(e.message)) throw e;
           await p.waitForURL(u => u.protocol === 'https:' && u.href !== before, { timeout: NAV_TIMEOUT, waitUntil: 'domcontentloaded' }).catch(() => { throw e; });
         }
-        return { text: await where(p) + this.nameHint(session) };
+        const tab = this.phone.tabOf(await this.targetOf(p).catch(() => ''));
+        return { text: await where(p) + (tab ? `\ntab: ${tab}` : '') + this.nameHint(session) };
       }
       case 'snapshot':
         return { text: `${await where(page!)}\n${await page!.ariaSnapshot({ mode: 'ai', depth: a.depth })}` };

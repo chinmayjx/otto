@@ -79,6 +79,12 @@ import io.github.otto.ui.FilesScreen
 import io.github.otto.ui.NativeBack
 import io.github.otto.ui.ScreenOps
 import io.github.otto.ui.Target
+import io.github.otto.ui.FilesApi
+import io.github.otto.ui.DevicesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.otto.ui.Viewer
 import io.github.otto.ui.ViewerBarState
 import org.json.JSONArray
@@ -561,6 +567,10 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         val u = Uri.parse(url)
         val path = u.path ?: ""
         when {
+            Links.isGo(ctx, u) -> {
+                openGo(u)
+                open()
+            }
             Links.isArtifactHost(ctx, u) -> {
                 val hash = Links.viewerHash(u)
                 if (hash != null) showViewer(hash, root = true)
@@ -593,6 +603,83 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             }
             else -> open(url)
         }
+    }
+
+    private val linkScope = MainScope()
+
+    /** The tmux window a link asked for (session:@id), for Terminal's next load. */
+    private var linkWindow: String? = null
+
+    /**
+     * A link into the app (otto link, cli/src/links.ts): /go/<machine>/files/<path>, …/terminal[/<window>],
+     * …/desktop, …/chat/<id>[?agent=], /go/phone/browser/<tab>. It only goes somewhere: nothing in it runs.
+     */
+    private fun openGo(u: Uri) {
+        val seg = u.pathSegments // decoded
+        val machine = seg.getOrNull(1) ?: return
+        val rest = seg.drop(3)
+        closeViewer()
+        when (seg.getOrNull(2)) {
+            "files" -> {
+                filesModel.machine(machine)
+                select(FILES)
+                linkScope.launch { openFileLink(machine, "/" + rest.joinToString("/")) }
+            }
+            "terminal", "desktop" -> {
+                val section = if (seg[2] == "terminal") TERMINAL else DESKTOP
+                sectionPrefs.edit().putString("device:$section", machine).apply()
+                if (section == TERMINAL) linkWindow = rest.firstOrNull()
+                select(section)
+            }
+            "browser" -> {
+                rest.firstOrNull()?.let { send(BrowserService.MSG_SELECT, "id", it) }
+                select(BROWSER)
+            }
+            "chat" -> {
+                val chat = rest.firstOrNull() ?: return
+                val agent = u.getQueryParameter("agent") ?: "claude"
+                openSection(CHATS)
+                toast(ctx, "Opening the chat…")
+                linkScope.launch {
+                    try {
+                        ops.openUrl(withContext(Dispatchers.IO) { DevicesApi.open(machine, chat, agent) })
+                    } catch (e: Exception) {
+                        toast(ctx, "The chat didn't open: ${e.message}")
+                    }
+                }
+            }
+            else -> {
+                filesModel.machine(machine)
+                select(FILES)
+            }
+        }
+    }
+
+    /**
+     * A file in the viewer (its folder in Files under it), a folder in Files; gone: the nearest folder that's there.
+     * When not even / answers, the link likely came in while the app was still getting back to the hub (a cold
+     * start): it tries again for a few seconds.
+     */
+    private suspend fun openFileLink(machine: String, path: String) {
+        repeat(8) {
+            var p = path
+            while (true) {
+                val info = try { withContext(Dispatchers.IO) { FilesApi.info(ctx, p) } } catch (_: Exception) { null }
+                if (info != null) {
+                    if (p != path) toast(ctx, "$path isn't on $machine any more")
+                    if (info.kind == "dir") filesModel.go(info.path)
+                    else {
+                        filesModel.go(info.parent)
+                        showRoot(Target.File(info.path))
+                    }
+                    return
+                }
+                if (p == "/" || p.isEmpty()) break
+                p = p.substringBeforeLast('/').ifEmpty { "/" }
+            }
+            kotlinx.coroutines.delay(1500)
+        }
+        toast(ctx, "$path: $machine didn't answer")
     }
 
     /** Out of the way at once, for something opening under it (a share sheet, an app). */
@@ -1529,8 +1616,12 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             }
             return
         }
-        val url = AppWeb.URL + "#$route?device=${Uri.encode(d)}" + if (isBoxName(d)) "&box=1" else ""
+        val window = if (section == TERMINAL) linkWindow.also { linkWindow = null } else null
+        val url = AppWeb.URL + "#$route?device=${Uri.encode(d)}" + (if (isBoxName(d)) "&box=1" else "") +
+            (window?.let { "&window=${Uri.encode(it)}" } ?: "")
         if (web.url != url) web.loadUrl(url)
+        // the same link again, after another window was picked: back to the link's
+        else if (window != null) web.evaluateJavascript("window.ccmTerminal && ccmTerminal(${JSONObject.quote(window)})", null)
     }
 
     private fun pickFromSheet(id: Int, d: DeviceItem?) {

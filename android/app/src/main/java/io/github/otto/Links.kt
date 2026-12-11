@@ -33,8 +33,20 @@ object Links {
         return extraHosts.any { it.equals(host, ignoreCase = true) }
     }
 
+    /**
+     * A link into the app (otto link): /go/<machine>/… on the hub's door, the hub, or a host built in. Its host
+     * is the one the phone is paired with, so a link from another Otto hub goes on to the browser.
+     */
+    fun isGo(ctx: Context, u: Uri): Boolean {
+        if (!(u.path ?: "").startsWith("/go/")) return false
+        val p = Pairing.load(ctx)
+        if (p != null && (sameOrigin(u, p.door.replaceFirst(Regex("^ws"), "http")) || sameOrigin(u, p.hubUrl))) return true
+        val host = u.host ?: return false
+        return extraHosts.any { it.equals(host, ignoreCase = true) }
+    }
+
     /** A link this app opens itself (the rest go on to the browser). */
-    fun isOurs(ctx: Context, u: Uri) = isHub(ctx, u) || isArtifactHost(ctx, u)
+    fun isOurs(ctx: Context, u: Uri) = isGo(ctx, u) || isHub(ctx, u) || isArtifactHost(ctx, u)
 
     /** An artifact link's route in the app's viewer (web/): /a/<id>[/v<n>], /p/<id>[/v<n>] or /v/<version id>. */
     fun viewerHash(u: Uri): String? {

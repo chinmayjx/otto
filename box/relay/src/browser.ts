@@ -81,6 +81,11 @@ export class Browser {
     return p ? [...p.tabs.keys()] : [];
   }
 
+  /** The app's id for a live tab (t<n>: it stays when the tab sleeps and wakes; its target doesn't). */
+  tabOf(targetId: string): string | null {
+    return this.phone()?.tabs.get(targetId)?.tab ?? null;
+  }
+
   /** Whether a live tab is in the session's own group. */
   mine(session: string, targetId: string): boolean {
     const g = this.phone()?.tabs.get(targetId)?.group;

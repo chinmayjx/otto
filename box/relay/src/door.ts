@@ -47,6 +47,12 @@ export function wsSocket(ws: WebSocket, address: string, pongMs = PONG_MS): net.
 export function listenDoor(host: string, port: number, link: (s: net.Socket) => void, pipe: (s: net.Socket) => void, log = console.log) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 << 20, perMessageDeflate: false });
   const server = http.createServer((req, res) => {
+    // A link into the Otto app (otto link: /go/<machine>/…) opened somewhere the app isn't: a page that says so.
+    // It shows nothing but the link itself.
+    if (req.method === 'GET' && req.url?.startsWith('/go/')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return void res.end(GO_PAGE);
+    }
     const ok = req.url === '/health';
     res.writeHead(ok ? 200 : 404, { 'content-type': 'text/plain' });
     res.end(ok ? 'ok\n' : 'not found\n');
@@ -62,3 +68,13 @@ export function listenDoor(host: string, port: number, link: (s: net.Socket) => 
   server.listen(port, host, () => log(`door on ${host}:${port} (the tunnel over WebSockets)`));
   return server;
 }
+
+const GO_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light"><title>Otto link</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1.2rem}code{word-break:break-all}</style>
+<h1>An Otto link</h1>
+<p>It opens a machine's files, terminal, desktop, a chat or a browser tab in the Otto app. Open it on your phone, with
+Otto's links turned on (Settings → Apps → Otto → Open by default).</p>
+<p><code id="u"></code></p>
+<script>document.getElementById('u').textContent = location.href</script>
+`;
