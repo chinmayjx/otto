@@ -178,7 +178,7 @@ class PageSockets(private val ctx: Context) {
     companion object {
         private const val TAG = "PageSockets"
         private val SOCKET = Regex("^/devices/[\\w.%-]{1,200}/(terminal|desktop)$")
-        private val GET = Regex("^/devices/[\\w.%-]{1,200}/(status|desktop/lock|desktop/windows)$")
+        private val GET = Regex("^/devices/[\\w.%-]{1,200}/(status|desktop/lock|desktop/windows|desktop/apps)$")
         private val POST = Regex("^/devices/[\\w.%-]{1,200}/(rtc|desktop/windows)$")
         private val JSON_TYPE = "application/json".toMediaType()
 

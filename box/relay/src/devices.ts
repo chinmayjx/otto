@@ -34,6 +34,7 @@
 //   GET    /devices/<name>/status             how it's doing (box/device/src/status.ts); the app only
 //   GET    /devices/<name>/desktop/windows    its desktop's apps and windows; POST {op: focus | maximize | close, id}
 //                                             acts on one (box/device/src/windows.ts); the app only
+//   GET    /devices/<name>/desktop/apps       the apps installed there to start (POST .../windows {op: launch}); the app only
 //   GET    /devices/<name>/desktop/lock       whether its (Mac's) screen is locked; POST .../desktop/unlock with the
 //                                             phone's fingerprint-signed answer (box/device/src/unlock.ts); the app only
 //   any    /devices/<name>/fwd/<service>/…    a service on it, passed through (box/device/src/forward.ts); the app only
@@ -362,10 +363,10 @@ export class Devices implements DeviceCheck {
   serveComponent(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const u = new URL(req.url ?? '/', 'http://x');
     if (this.serveForward(req, res, { kind: 'phone' })) return true;
-    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc|\/desktop\/(?:lock|unlock|windows))$/);
+    const m = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/files\/(?:list|info|raw)|\/status|\/rtc|\/desktop\/(?:lock|unlock|windows|apps))$/);
     if (!m) return false;
     if (m[2].startsWith('/desktop/')) {
-      const want = m[2] === '/desktop/windows' ? (req.method === 'GET' ? 'GET' : 'POST') : m[2] === '/desktop/lock' ? 'GET' : 'POST';
+      const want = m[2] === '/desktop/windows' ? (req.method === 'GET' ? 'GET' : 'POST') : m[2] === '/desktop/lock' || m[2] === '/desktop/apps' ? 'GET' : 'POST';
       if (req.method !== want) { res.writeHead(405, { 'content-type': 'text/plain' }); return res.end(`${want} only\n`), true; }
       this.proxy(m[1], req, res, m[2], { 'x-otto-from': 'phone' });
       return true;

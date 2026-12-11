@@ -31,7 +31,7 @@
 // (box/device/src/desktop.ts), through the hub.
 
 import { devboxStatus, downCard } from './devbox.js';
-import { app, deviceLock, deviceRtc, deviceSocket, deviceUnlock, deviceWindow, deviceWindows, esc, hubRoundTrip, rtcPath, send as nativeSend, whyNot } from './ui.js';
+import { app, deviceApps, deviceLock, deviceRtc, deviceSocket, deviceUnlock, deviceWindow, deviceWindows, esc, hubRoundTrip, rtcPath, send as nativeSend, whyNot } from './ui.js';
 
 const NOVNC = './vendor/novnc';
 
@@ -456,7 +456,8 @@ export async function desktop({ device = '', box = '' } = {}) {
   // Windows: the desktop's apps and windows for the app's Desktop bar (Screen.kt showDesktop): the one in front as
   // the bar's title, the rest in its menu, and maximize and close beside it. Asked every few seconds, and at once
   // after an action or when the app asks (window.ccmDesktop(): the menu opened); acting: ccmDesktop(op, id), op one of
-  // focus, open (maximized), maximize, close, quit (box/device/src/windows.ts).
+  // focus, open (maximized), maximize, close, quit, launch (an installed app: box/device/src/windows.ts). The installed
+  // apps, for the menu's search: window.ccmDesktopApps(), answered as desktopApps.
   let winBusy = false;
   const windows = async () => {
     if (gone || winBusy || !device) return;
@@ -470,6 +471,9 @@ export async function desktop({ device = '', box = '' } = {}) {
       setTimeout(windows, op === 'close' || op === 'quit' ? 800 : 250); // a closing app may ask to save first
     }
     await windows();
+  };
+  window.ccmDesktopApps = async () => {
+    if (!gone && device) nativeSend('desktopApps', { state: await deviceApps(device) });
   };
   windows();
   every(windows, 4000);
@@ -612,6 +616,7 @@ export async function desktop({ device = '', box = '' } = {}) {
   return () => {
     gone = true;
     delete window.ccmDesktop;
+    delete window.ccmDesktopApps;
     stop.abort();
     timers.forEach(clearInterval);
     clearInterval(sheetTimer);

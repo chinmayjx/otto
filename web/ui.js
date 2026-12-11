@@ -112,6 +112,14 @@ export async function deviceWindows(device) {
   try { return JSON.parse(r.text); } catch { return { error: 'not an answer' }; }
 }
 
+/** The apps installed on its desktop, to start one: {apps: [{id, name, also?}]} or {error}. */
+export async function deviceApps(device) {
+  if (!pipe) return { error: 'no app to ask' };
+  const r = await appGet(`/devices/${encodeURIComponent(device)}/desktop/apps`);
+  if (r.status !== 200) return { error: r.status === 404 ? "this machine's Otto is too old to list its apps" : (r.text || `the hub said ${r.status}`).trim() };
+  try { return JSON.parse(r.text); } catch { return { error: 'not an answer' }; }
+}
+
 /** A window brought to the front, maximized or closed: {status, text}. */
 export const deviceWindow = (device, op, id) => appPost(`/devices/${encodeURIComponent(device)}/desktop/windows`, JSON.stringify({ op, id }));
 

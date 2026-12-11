@@ -22,7 +22,9 @@
 //   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
 //   POST /rtc                         {sdp, what: "desktop"}: the desktop on a direct WebRTC path instead (rtc.ts)
 //   GET  /desktop/windows             its desktop's apps and windows, which is in front (windows.ts)
-//   POST /desktop/windows             {op: focus | maximize | close, id}: one brought to the front, maximized, closed
+//   POST /desktop/windows             {op: focus | open | maximize | close | quit | launch, id}: one brought to the
+//                                     front, maximized, closed; its app quit; an installed app started
+//   GET  /desktop/apps                the apps installed to start (windows.ts)
 //   GET  /desktop/lock                whether the Mac's screen is locked, with a nonce to sign (unlock.ts); the phone's only
 //   POST /desktop/unlock              {nonce, key, sig}: the phone's fingerprint-signed unlock, typed in (unlock.ts)
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
@@ -37,7 +39,7 @@ import { run } from './exec.js';
 import { serveFiles } from './files.js';
 import { serveForward } from './forward.js';
 import { status } from './status.js';
-import { listWindows, windowAction } from './windows.js';
+import { listApps, listWindows, windowAction } from './windows.js';
 import { attachTerminal } from './terminal.js';
 import type { DeviceConfig } from './config.js';
 
@@ -94,6 +96,12 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         } catch (e: any) { return send(e.status ?? 502, e.message); }
         log(`desktop: ${body.op} ${String(body.id).slice(0, 40)}`);
         return send(200, { ok: true });
+      }
+      if (u.pathname === '/desktop/apps') {
+        if (!config.desktopVnc) return send(404, `${config.name} has no desktop`);
+        if (req.method !== 'GET') return send(405, 'GET only');
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return void res.end(JSON.stringify(listApps()));
       }
       if (u.pathname === '/desktop/lock' || u.pathname === '/desktop/unlock') {
         if (!config.desktopVnc || !config.desktopDisplay) return send(404, `${config.name} has no Mac desktop to unlock`);

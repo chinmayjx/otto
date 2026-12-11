@@ -17,8 +17,14 @@
 //                           maximize, close}, note?}
 //   POST /desktop/windows   {op, id}: {ok: true}, or 404 for a window that's gone. op: focus (to the front), open (to
 //                           the front, maximized: how the app opens one), maximize (again: back to its size), close
-//                           (the window), quit (its app)
-import { execFile } from 'node:child_process';
+//                           (the window), quit (its app), launch (an installed app, by its id from /desktop/apps: its
+//                           first new window comes maximized, as one opened from the app's list)
+//   GET  /desktop/apps      {apps: [{id, name, also?}]}: the apps installed to start, as the desktop's own menu lists
+//                           them (Linux: the .desktop entries it shows; Mac: the .app bundles in the Applications folders)
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 export interface Desk { vnc: string }
 export interface Win { id: string; app: string; title: string; active: boolean; maximized?: boolean }
@@ -41,12 +47,145 @@ export async function listWindows(desk: Desk): Promise<Windows> {
   return mac ? macList() : linuxList(desk);
 }
 
-const OPS = ['focus', 'open', 'maximize', 'close', 'quit'];
+const OPS = ['focus', 'open', 'maximize', 'close', 'quit', 'launch'];
 
 export async function windowAction(desk: Desk, op: string, id: string): Promise<void> {
   if (!OPS.includes(op)) throw Object.assign(new Error(`op: ${OPS.join(', ')}`), { status: 400 });
   if (!id) throw Object.assign(new Error('id, please: the window'), { status: 400 });
+  if (op === 'launch') return launch(desk, id);
   return mac ? macAct(op, id) : linuxAct(desk, op, id);
+}
+
+// Installed apps, to start one.
+
+export interface App { id: string; name: string; also?: string }
+interface Entry extends App { exec?: string; path?: string }
+
+/** The installed apps, read again after a minute (one installed meanwhile shows up). */
+let apps: { at: number; list: Entry[] } | null = null;
+function installed(): Entry[] {
+  if (!apps || Date.now() - apps.at > 60_000) apps = { at: Date.now(), list: mac ? macApps() : linuxApps() };
+  return apps.list;
+}
+
+export function listApps(): { apps: App[] } {
+  return { apps: installed().map(({ id, name, also }) => (also ? { id, name, also } : { id, name })) };
+}
+
+/** Linux: the .desktop entries the desktop's menu shows, the user's own first (they override one of the same id). */
+function linuxApps(): Entry[] {
+  const home = process.env.XDG_DATA_HOME || join(homedir(), '.local/share');
+  const dirs = [home, ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':'),
+    join(homedir(), '.local/share/flatpak/exports/share'), '/var/lib/flatpak/exports/share', '/var/lib/snapd/desktop']
+    .map(d => join(d, 'applications'));
+  const byId = new Map<string, Entry>();
+  for (const dir of [...new Set(dirs)]) {
+    let files: string[];
+    try { files = readdirSync(dir, { recursive: true }) as string[]; } catch { continue; }
+    for (const f of files) {
+      if (!f.endsWith('.desktop')) continue;
+      const id = f.replaceAll('/', '-');
+      if (byId.has(id)) continue;
+      const e = desktopEntry(join(dir, f));
+      byId.set(id, e ? { ...e, id } : { id, name: '' }); // a hidden one still hides the same id further down
+    }
+  }
+  const seen = new Set<string>();
+  return [...byId.values()].filter(e => e.name && !seen.has(e.name) && seen.add(e.name)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** One .desktop file's app, or null for one the menu doesn't show (hidden, not an app, another desktop's own). */
+function desktopEntry(file: string): Omit<Entry, 'id'> | null {
+  let text: string;
+  try { text = readFileSync(file, 'utf8'); } catch { return null; }
+  const at = text.indexOf('[Desktop Entry]');
+  if (at < 0) return null;
+  const body = text.slice(at + 15).split(/^\[/m)[0];
+  const kv: Record<string, string> = {};
+  for (const l of body.split('\n')) { const m = l.match(/^([A-Za-z]+)\s*=\s*(.*)$/); if (m && !(m[1] in kv)) kv[m[1]] = m[2].trim(); }
+  if (kv.Type !== 'Application' || kv.NoDisplay === 'true' || kv.Hidden === 'true' || !kv.Name || !kv.Exec) return null;
+  if (kv.OnlyShowIn && !kv.OnlyShowIn.split(';').includes('XFCE')) return null;
+  if (kv.NotShowIn?.split(';').includes('XFCE')) return null;
+  const also = [kv.GenericName, kv.Keywords?.replace(/;/g, ' ')].filter(Boolean).join(' ').trim();
+  return { name: kv.Name, ...(also ? { also } : {}), exec: kv.Exec, path: file };
+}
+
+/** Mac: the .app bundles in the Applications folders (and a folder's within them: Utilities, an app's own). */
+function macApps(): Entry[] {
+  const out: Entry[] = [];
+  const seen = new Set<string>();
+  const look = (dir: string, deep: boolean) => {
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const n of names) {
+      if (n.endsWith('.app')) {
+        const name = n.slice(0, -4);
+        if (!seen.has(name)) { seen.add(name); out.push({ id: join(dir, n), name }); }
+      } else if (deep && !n.startsWith('.')) look(join(dir, n), false);
+    }
+  };
+  for (const d of ['/Applications', join(homedir(), 'Applications'), '/System/Applications']) look(d, true);
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The command line a .desktop Exec runs, its field codes (%f, %U: the files it's given) left out. */
+function execLine(exec: string): string {
+  return exec.replace(/%[fFuUdDnNvmik]/g, '').replace(/%c/g, '').replace(/%%/g, '%').trim();
+}
+
+/** Starts an installed app (only one from its list), and maximizes its first new window, as one opened from the menu. */
+async function launch(desk: Desk, id: string): Promise<void> {
+  const app = installed().find(a => a.id === id);
+  if (!app) throw new Gone('no such app here');
+  if (mac) {
+    const was = await macFronts().catch(() => null);
+    await run('open', ['-a', app.id]);
+    if (was) void macMaximizeNew(app.name, was).catch(() => {});
+    return;
+  }
+  const env = { DISPLAY: xDisplay(desk) };
+  const ids = async () => new Set((await run('wmctrl', ['-l'], env)).split('\n').map(l => l.split(/\s+/)[0]).filter(Boolean).map(hex));
+  const before = await ids();
+  // gtk-launch starts it as the menu does (its terminal, its D-Bus activation); else its Exec line
+  const [cmd, args] = existsSync('/usr/bin/gtk-launch') ? ['gtk-launch', [id]] : ['sh', ['-c', execLine(app.exec!)]];
+  const child = spawn(cmd, args as string[], { env: { ...process.env, ...env }, detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+  // Its first new window (a few seconds: an app can take a while), maximized and in front
+  for (let i = 0; i < 40; i++) {
+    await new Promise(r => setTimeout(r, 250));
+    const now = (await run('wmctrl', ['-l'], env).catch(() => '')).split('\n').map(l => l.split(/\s+/)).filter(f => f[0] && f[1] !== '-1');
+    const fresh = now.find(f => !before.has(hex(f[0])));
+    if (!fresh) continue;
+    await run('wmctrl', ['-i', '-r', fresh[0], '-b', 'add,maximized_vert,maximized_horz'], env).catch(() => {});
+    await run('wmctrl', ['-i', '-a', fresh[0]], env).catch(() => {});
+    return;
+  }
+}
+
+/** Mac: each app's window count, to tell its new window (null without Accessibility). */
+async function macFronts(): Promise<Record<string, number>> {
+  return jxa(`const se = Application('System Events'); const all = se.processes.whose({ backgroundOnly: false });
+    const names = all.name(); const out = {}; names.forEach((n, i) => { out[n] = all[i].windows.length; }); return JSON.stringify(out);`);
+}
+
+/** Mac: once the app has a window more than it had, its front one fills the screen's visible frame. */
+async function macMaximizeNew(name: string, was: Record<string, number>): Promise<void> {
+  await jxa(`
+    ObjC.import('AppKit');
+    const se = Application('System Events');
+    for (let i = 0; i < 40; i++) {
+      delay(0.25);
+      const p = se.processes.whose({ name: A.name })();
+      if (!p.length) continue;
+      const ws = p[0].windows();
+      if (ws.length <= (A.was[A.name] || 0)) continue;
+      const full = $.NSScreen.screens.objectAtIndex(0).frame, vis = $.NSScreen.mainScreen.visibleFrame;
+      ws[0].position = [vis.origin.x, full.size.height - vis.origin.y - vis.size.height];
+      ws[0].size = [vis.size.width, vis.size.height];
+      return JSON.stringify(true);
+    }
+    return JSON.stringify(false);`, { name, was });
 }
 
 // Linux: wmctrl and xprop on the VNC display.

@@ -209,6 +209,8 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     // Desktop: the machine's windows as the page last said (web/desktop.js), and its menu while open
     private var desktopState: JSONObject? = null
     private var desktopList: LinearLayout? = null
+    private var desktopApps: JSONObject? = null // the machine's installed apps, for the menu's search ({apps} or {error})
+    private var desktopQuery = "" // what's typed in the menu's search
 
     init {
         scrim.setBackgroundColor(0x80000000.toInt())
@@ -240,6 +242,11 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
                 desktopState = if (state != null && !state.has("windows") && state.has("error") && had?.has("windows") == true)
                     JSONObject(had.toString()).put("error", state.optString("error")) else state
                 if (tab == DESKTOP && viewer == null) showDesktop()
+            }
+
+            override fun desktopApps(state: JSONObject?) {
+                desktopApps = state
+                if (desktopList != null && desktopQuery.isNotEmpty()) fillDesktopList()
             }
         })
         body.addView(desktop, underBar())
@@ -1512,10 +1519,46 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         showMenuAtEnd(box, dp(264))
     }
 
-    /** The Desktop block's menu: the machine's apps and their windows, the one in front marked; a tap opens one, maximized. */
+    /**
+     * The Desktop block's menu: the machine's apps and their windows, the one in front marked; a tap opens one,
+     * maximized. Its search finds among them and among the apps installed there, to start one (it comes maximized too).
+     */
     private fun desktopMenu() {
-        desktop.evaluateJavascript("window.ccmDesktop?.()", null)
+        desktop.evaluateJavascript("window.ccmDesktop?.(); window.ccmDesktopApps?.()", null)
+        desktopQuery = ""
+        desktopApps = null // this machine's, asked for just now
         val box = menuBox()
+        val find = LinearLayout(ctx)
+        find.gravity = Gravity.CENTER_VERTICAL
+        find.setPadding(dp(10), 0, dp(4), 0)
+        find.background = rounded(Color.argb(14, 255, 255, 255), dp(12))
+        find.addView(icon(R.drawable.ccm_find, BrowserService.MUTED), LinearLayout.LayoutParams(dp(18), dp(18)))
+        val field = EditText(ctx)
+        field.isSingleLine = true
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        field.setTextColor(BrowserService.TEXT)
+        field.setHintTextColor(BrowserService.MUTED)
+        field.hint = "Search apps"
+        field.contentDescription = "Search apps"
+        field.imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_FULLSCREEN
+        field.inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        field.setPadding(dp(10), 0, dp(4), 0)
+        field.background = null
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                desktopQuery = s?.toString()?.trim() ?: ""
+                fillDesktopList()
+            }
+        })
+        // Go: the first of what it found
+        field.setOnEditorActionListener { _, _, _ ->
+            desktopList?.let { l -> (0 until l.childCount).map { l.getChildAt(it) }.firstOrNull { it.isClickable }?.performClick() }
+            true
+        }
+        find.addView(field, LinearLayout.LayoutParams(0, dp(42), 1f))
+        box.addView(find, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
         val scroll = maxHeightScroll((panel.height * 0.6f).toInt())
         val list = LinearLayout(ctx)
         list.orientation = LinearLayout.VERTICAL
@@ -1523,8 +1566,17 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         scroll.addView(list)
         box.addView(scroll)
         fillDesktopList()
-        showMenu(box, bar.width - dp(16), false)
-        menu?.setOnDismissListener { desktopList = null }
+        showMenu(box, bar.width - dp(16), true)
+        menu?.setOnDismissListener {
+            desktopList = null
+            desktopQuery = ""
+        }
+    }
+
+    /** Whether each word typed is in one of these (any case). */
+    private fun matches(q: String, vararg of: String): Boolean {
+        val hay = of.joinToString(" ").lowercase(Locale.ROOT)
+        return q.lowercase(Locale.ROOT).split(Regex("\\s+")).all { hay.contains(it) }
     }
 
     private fun fillDesktopList() {
@@ -1540,32 +1592,62 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             t.setPadding(dp(10), dp(10), dp(10), dp(8))
             list.addView(t)
         }
-        if (wins == null || wins.length() == 0) {
+        fun heading(text: String) {
+            val head = line(11f, BrowserService.MUTED)
+            head.text = text.uppercase(Locale.ROOT)
+            head.letterSpacing = 0.04f
+            head.setPadding(dp(10), dp(8), dp(10), dp(3))
+            list.addView(head)
+        }
+        // Opened from here: to the front, maximized (the ⋮ menu puts it back to its size)
+        val pick = { w: JSONObject -> {
+            desktopAct("open", w.optString("id"))
+            menu?.dismiss()
+            Unit
+        } }
+        val all = (0 until (wins?.length() ?: 0)).map { wins!!.optJSONObject(it) }
+        val q = desktopQuery
+        if (q.isNotEmpty()) {
+            // What's open that matches, then the installed apps that do (an open one again: a new window of it)
+            val open = all.filter { matches(q, it.optString("app"), it.optString("title")) }
+            if (open.isNotEmpty()) heading("Open")
+            for (w in open) {
+                val title = w.optString("title")
+                list.addView(menuItem(R.drawable.ccm_tab_desktop, title.ifEmpty { w.optString("app") }, if (title.isEmpty()) null else w.optString("app"),
+                    w.optBoolean("active"), pick(w), null))
+            }
+            val a = desktopApps
+            val apps = a?.optJSONArray("apps")
+            val found = (0 until (apps?.length() ?: 0)).map { apps!!.optJSONObject(it) }
+                .filter { matches(q, it.optString("name"), it.optString("also")) }
+                .sortedBy { if (it.optString("name").lowercase(Locale.ROOT).startsWith(q.lowercase(Locale.ROOT))) 0 else 1 }
+            if (found.isNotEmpty()) heading("Apps")
+            for (app in found.take(30)) list.addView(menuItem(R.drawable.ccm_plus, app.optString("name"), null, false, {
+                desktopAct("launch", app.optString("id"))
+                menu?.dismiss()
+            }, null))
+            when {
+                a == null -> note("Looking for the apps…")
+                a.has("error") -> note(a.optString("error"))
+                open.isEmpty() && found.isEmpty() -> note("No app called \"$q\"")
+            }
+            return
+        }
+        if (all.isEmpty()) {
             note(if (s == null) "Waiting for the desktop…" else if (s.has("error")) s.optString("error") else "No windows open")
             return
         }
-        val all = (0 until wins.length()).map { wins.optJSONObject(it) }
         for (app in all.map { it.optString("app") }.distinct()) {
             val group = all.filter { it.optString("app") == app }
-            // Opened from here: to the front, maximized (the ⋮ menu puts it back to its size)
-            val pick = { w: JSONObject -> {
-                desktopAct("open", w.optString("id"))
-                menu?.dismiss()
-                Unit
-            } }
             // An app with no window listed (its windows unseen, or none open): the app itself, a row of its own
             if (group.size == 1 && group[0].optString("title").isEmpty()) {
                 list.addView(menuItem(R.drawable.ccm_tab_desktop, app, null, group[0].optBoolean("active"), pick(group[0]), null))
                 continue
             }
-            val head = line(11f, BrowserService.MUTED)
-            head.text = app.uppercase(Locale.ROOT)
-            head.letterSpacing = 0.04f
-            head.setPadding(dp(10), dp(8), dp(10), dp(3))
-            list.addView(head)
+            heading(app)
             for (w in group) list.addView(menuItem(R.drawable.ccm_tab_desktop, w.optString("title").ifEmpty { app }, null, w.optBoolean("active"), pick(w), null))
         }
-        if (s.has("note")) note(s.optString("note"))
+        if (s!!.has("note")) note(s.optString("note"))
     }
 
     private fun terminalMenu() {

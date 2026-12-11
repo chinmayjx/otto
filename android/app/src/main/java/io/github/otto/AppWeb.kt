@@ -44,7 +44,7 @@ import kotlin.concurrent.thread
  * with the paired hub's and artifact hub's addresses, instead of the file in the assets.
  *
  * The page asks for what a page can't do through CCMNative, a message listener only that origin gets (not the
- * HTML artifacts and files it frames): {op: close | open | download | share | openInBrowser | terminalBar | desktopBar | filesBar}.
+ * HTML artifacts and files it frames): {op: close | open | download | share | openInBrowser | terminalBar | desktopBar | desktopApps | filesBar}.
  */
 object AppWeb {
     private const val TAG = "AppWeb"
@@ -63,6 +63,9 @@ object AppWeb {
 
         /** Desktop: the machine's windows, the one in front, what can be done (web/desktop.js; box/device/src/windows.ts). */
         fun desktopBar(state: JSONObject?) {}
+
+        /** Desktop: the apps installed on the machine, to start one from the menu's search ({apps} or {error}). */
+        fun desktopApps(state: JSONObject?) {}
 
         /** Files: which top-bar buttons apply to the folder on screen. */
         fun filesBar(up: Boolean, home: Boolean, hidden: Boolean) {}
@@ -318,6 +321,7 @@ object AppWeb {
             }
             "terminalBar" -> ops.terminalBar(m.optJSONObject("state"))
             "desktopBar" -> ops.desktopBar(m.optJSONObject("state"))
+            "desktopApps" -> ops.desktopApps(m.optJSONObject("state"))
             "filesBar" -> ops.filesBar(m.optBoolean("up"), m.optBoolean("home"), m.optBoolean("hidden"))
             "openInBrowser" -> {
                 ops.close()
