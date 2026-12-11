@@ -757,7 +757,8 @@ private fun NewChat(model: DevicesModel, first: String?, onClose: () -> Unit, op
         Unit
     }
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
-        Column(Modifier.fillMaxSize().imePadding()) {
+        // No imePadding: the screen's window already makes room for the keyboard (twice, the page was a sliver)
+        Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(2.dp)) { if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) }
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Ic.back, "Back", tint = cs.onSurface) }
