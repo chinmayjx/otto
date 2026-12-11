@@ -69,6 +69,9 @@ function edge(v: number, size: number): number {
 export const DISPLAY_SIZE_FILE = path.join(os.homedir(), '.local/state/otto/display-size');
 
 /** The display's size as last set, if it has been. */
+/** OTTO_DESKTOP_DEBUG=1: each update's rects logged, as the Mac sent them and as the app gets them. */
+const DEBUG = !!process.env.OTTO_DESKTOP_DEBUG;
+
 export function displaySize(): { w: number; h: number } | null {
   try {
     const m = /^(\d+)x(\d+)/.exec(fs.readFileSync(DISPLAY_SIZE_FILE, 'utf8'));
@@ -330,6 +333,7 @@ export class Cropper {
         this.up.write(m);
       } else if (t === 3) { // FramebufferUpdateRequest
         const m = Buffer.concat([Buffer.from([t]), await r.take(9)]);
+        if (DEBUG) this.log(`desktop debug: the app asks ${m[1] ? 'what changed in' : 'all of'} ${m.readUInt16BE(2)},${m.readUInt16BE(4)} ${m.readUInt16BE(6)}x${m.readUInt16BE(8)}`);
         this.up.write(this.request(m[1] === 1, { x: m.readUInt16BE(2), y: m.readUInt16BE(4), w: m.readUInt16BE(6), h: m.readUInt16BE(8) }));
       } else if (t === 4) { // KeyEvent
         this.up.write(Buffer.concat([Buffer.from([t]), await r.take(7)]));
@@ -460,6 +464,7 @@ export class Cropper {
       if (enc !== ENC.raw) throw new Error(`the Mac sent pixels in an encoding this doesn't cut (${enc})`);
       const data = await r.take(rect.w * rect.h * this.bpp);
       const cut = intersect(rect, this.src);
+      if (DEBUG) this.log(`desktop debug: from the Mac ${rect.x},${rect.y} ${rect.w}x${rect.h}${cut ? '' : ' (off the display)'}`);
       if (!cut) continue;
       const on = { x: cut.x - this.src.x, y: cut.y - this.src.y, w: cut.w, h: cut.h }; // on the display
       let at: Rect, pixels: Buffer;
@@ -479,6 +484,7 @@ export class Cropper {
         at = on;
         pixels = slice(data, rect, cut, this.bpp);
       }
+      if (DEBUG) this.log(`desktop debug: to the app ${at.x},${at.y} ${at.w}x${at.h}`);
       if (zrle && this.bpp === 4) out.push(header(at.x, at.y, at.w, at.h, ENC.zrle), await this.zrleRect(deflate, pixels, at.w, at.h));
       else out.push(header(at.x, at.y, at.w, at.h, ENC.raw), pixels);
       count++;
