@@ -76,6 +76,7 @@ export function loadConfig(file = configPath()): Config {
     expose: {
       file: expand(expose.file ?? path.join(path.dirname(expand(devices.registry ?? '~/.config/otto/devices.json')), 'exposed.json')),
       domain: typeof expose.domain === 'string' && expose.domain ? expose.domain.toLowerCase() : null,
+      aliases: Array.isArray(expose.aliases) ? expose.aliases.map((d: unknown) => String(d).toLowerCase()).filter(Boolean) : [],
       port: expose.port ?? null,
       host: expose.host ?? '127.0.0.1',
       reserved: Array.isArray(expose.reserved) ? expose.reserved.map(String) : [],
