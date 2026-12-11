@@ -62,6 +62,7 @@ registry = "${dir}/devices.json"
 state_file = "${dir}/devices-state.json"
 [expose]
 domain = "example.test"
+aliases = ["old.test"]
 port = ${ports.web}
 `);
   const main = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'main.js');
@@ -134,7 +135,7 @@ function web(host: string, p = '/', o: { user?: string | null; method?: string; 
 const post = (body: unknown) => fetch(api + '/expose', { method: 'POST', body: JSON.stringify(body) });
 
 test('names: the default is <machine>-<port>; a name is the first machine\'s; the same machine moves it; reserved ones are refused', () => {
-  const x = new Exposures({ file: path.join(dir, 'unit.json'), domain: 'example.test', port: null, host: '127.0.0.1', reserved: ['ink2'], requireUser: true }, () => {});
+  const x = new Exposures({ file: path.join(dir, 'unit.json'), domain: 'example.test', aliases: [], port: null, host: '127.0.0.1', reserved: ['ink2'], requireUser: true }, () => {});
   assert.deepEqual(x.grant('devbox', 5173), { name: 'devbox-5173' });
   assert.deepEqual(x.grant('devbox', 8787, 'ink'), { name: 'ink' });
   assert.match((x.grant('lenovo', 4096, 'ink') as any).error, /taken: devbox exposes its port 8787/);
@@ -149,7 +150,7 @@ test('names: the default is <machine>-<port>; a name is the first machine\'s; th
   assert.deepEqual(x.remove('ink', 'devbox'), { ok: true });
   assert.equal((x.remove('ink', null) as any).code, 404);
   // Kept across a restart.
-  const y = new Exposures({ file: path.join(dir, 'unit.json'), domain: null, port: null, host: '127.0.0.1', reserved: [], requireUser: true }, () => {});
+  const y = new Exposures({ file: path.join(dir, 'unit.json'), domain: null, aliases: [], port: null, host: '127.0.0.1', reserved: [], requireUser: true }, () => {});
   assert.deepEqual(y.list().map(e => [e.name, e.url]), [['devbox-5173', null]]);
 });
 
@@ -159,6 +160,7 @@ test('a name reaches its machine\'s port: HTTP both ways, headers fixed on the w
     const g = await (await post({ device: 'alpha', port: appPort, name: 'app' })).json();
     assert.equal(g.url, 'https://app.example.test');
 
+    assert.equal((await web('app.old.test', '/x')).status, 200, 'an old domain (aliases) still reaches it');
     const r = await web('app.example.test', '/x?y=1', { headers: { cookie: 'CF_Authorization=secret; app=1', 'cf-access-jwt-assertion': 'jwt' } });
     assert.equal(r.status, 200);
     assert.equal(r.text, 'hello from /x?y=1');

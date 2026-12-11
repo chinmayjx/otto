@@ -31,8 +31,10 @@ const RESERVED = ['hub', 'otto', 'api', 'www', 'door', 'artifacts', 'investing',
 
 export interface ExposeConfig {
   file: string;
-  /** The domain names live under (chinmayjain.me): null, no addresses (the registry still works). */
+  /** The domain names live under (example.com): null, no addresses (the registry still works). */
   domain: string | null;
+  /** Other domains the same names answer under: a hub that moved keeps its old addresses working. */
+  aliases: string[];
   port: number | null;
   host: string;
   reserved: string[];
@@ -135,8 +137,8 @@ export class Exposures {
   /** The machine, port and who is asking for a web request; or the page saying why not. */
   private route(req: http.IncomingMessage): { d: DevicePeer; e: Entry; name: string; user: string } | { code: number; page: string } {
     const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
-    const domain = this.config.domain;
-    const name = domain && host.endsWith(`.${domain}`) ? host.slice(0, -domain.length - 1) : null;
+    const domain = [this.config.domain, ...this.config.aliases].find(d => d && host.endsWith(`.${d}`));
+    const name = domain ? host.slice(0, -domain.length - 1) : null;
     const user = String(req.headers['x-otto-user'] ?? '');
     if (this.config.requireUser && !user) return { code: 403, page: page('Not signed in', 'This address needs the hub\'s login.') };
     if (!name || !NAME.test(name)) return { code: 404, page: page('Not found', `Nothing is exposed at ${esc(host || 'this address')}.`) };
