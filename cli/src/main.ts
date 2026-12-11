@@ -141,7 +141,12 @@ a command that lists and opens another agent's chats; --device: on that machine)
 Memory (every agent's memory, on every machine, read where it's kept; Otto keeps only a log of changes). Each agent
 keeps its own memory as it does; to share what one learned with the others: when you save, change or forget
 something worth sharing (about the user, their setup, how they work, a project), log it here; and every so often
-(otto memory status: when your last sync is old or changes are waiting), catch up on the others':
+(otto memory status: when your last sync is old or changes are waiting), catch up on the others'. You are one of
+claude (Claude Code), codex (Codex), antigravity (Antigravity): that's your --as. Where your own memory is:
+  claude       its memory folder (your memory instructions say where); refs claude:<folder>/<file>.md
+  codex        the memories feature builds your memory from your chats: to keep something, state it plainly in
+               the chat ("Remember: …"); there's nothing to log until it shows in otto memory list --agent codex
+  antigravity  ~/.gemini/GEMINI.md (no memory tool yet): add or remove a line there; ref antigravity:GEMINI.md
   otto memory list [--agent A] [--device D|all] [--scope global|project] [--project P] [--json]
                                            memories as envelopes: ref, title, kind, global or a project (its git
                                            remote), when it changed. Claude Code: ~/.claude/projects/*/memory and

@@ -100,7 +100,11 @@ export async function logChange(config: Config, o: { agent: string; ref: string;
 }
 
 type Cursors = Record<string, Record<string, number>>; // agent here → machine → the last entry it has read there
-const cursors = (): Cursors => { try { return JSON.parse(fs.readFileSync(syncFile(), 'utf8')); } catch { return {}; } };
+interface SyncState { read: Cursors; at: Record<string, number> } // at: when each agent here last synced
+const state = (): SyncState => {
+  try { const j = JSON.parse(fs.readFileSync(syncFile(), 'utf8')); return { read: j.read ?? {}, at: j.at ?? {} }; } catch { return { read: {}, at: {} }; }
+};
+const cursors = (): Cursors => state().read;
 
 /** The machines whose logs to read: this one, and (with a hub) the others that are online. */
 async function machines(config: Config, device?: string): Promise<string[]> {
@@ -108,7 +112,11 @@ async function machines(config: Config, device?: string): Promise<string[]> {
   if (device && device !== 'all') return [device];
   let others: string[] = [];
   if (device === 'all') {
-    try { others = (await listDevices(config)).filter((d: any) => d.state === 'online' && d.name !== me).map((d: any) => d.name); } catch {}
+    // Machines with agents (they serve sessions): not the hub's own, nor a machine that only passes services through
+    try {
+      others = (await listDevices(config)).filter((d: any) => d.state === 'online' && d.name !== me
+        && (!d.info?.serves || d.info.serves.includes('sessions'))).map((d: any) => d.name);
+    } catch {}
   }
   return [me, ...others];
 }
@@ -138,15 +146,16 @@ export async function changesFor(config: Config, agent: string, o: { device?: st
 /** agent here has caught up with the logs it read: up to their newest entries now. */
 export async function markSynced(config: Config, agent: string, device?: string): Promise<Record<string, number>> {
   if (!MEMORY_AGENTS.includes(agent)) throw new OttoError(`--as: one of ${MEMORY_AGENTS.join(', ')}`);
-  const all = cursors();
-  const cur = all[agent] ?? {};
+  const st = state();
+  const cur = st.read[agent] ?? {};
   for (const m of await machines(config, device)) {
     // Up to the newest entry there (its clock's time, as the entries are stamped)
     try { const log = await logOf(config, m, cur[m] ?? 0); if (log.length) cur[m] = Math.max(cur[m] ?? 0, log[log.length - 1].at); } catch {}
   }
-  all[agent] = cur;
+  st.read[agent] = cur;
+  st.at[agent] = Date.now();
   fs.mkdirSync(dir(), { recursive: true });
-  fs.writeFileSync(syncFile(), JSON.stringify(all, null, 2) + '\n');
+  fs.writeFileSync(syncFile(), JSON.stringify(st, null, 2) + '\n');
   return cur;
 }
 
@@ -226,12 +235,12 @@ export async function memory(config: Config, cmd: string | undefined, a: Record<
       return out(`${a.as} on ${here(config)}: synced`);
     }
     case 'status': {
-      const cur = cursors();
+      const at = state().at;
       const lines: string[] = [];
       for (const ag of MEMORY_AGENTS) {
         let pending = 0;
         try { pending = (await changesFor(config, ag, { device })).changes.length; } catch {}
-        const last = Math.max(0, ...Object.values(cur[ag] ?? {}));
+        const last = at[ag] ?? 0;
         lines.push(`${ag}: last synced ${ago(last)}, ${pending} change${pending === 1 ? '' : 's'} to catch up on`);
       }
       lines.push(`this machine's log: ${readLog().length} entries`);
