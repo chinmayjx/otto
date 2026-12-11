@@ -278,7 +278,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search|\/start)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search|\/start|\/folders)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
