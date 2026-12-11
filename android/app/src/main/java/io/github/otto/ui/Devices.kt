@@ -1,5 +1,15 @@
 package io.github.otto.ui
 
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.BoxScope
@@ -220,8 +230,18 @@ object DevicesApi {
     fun start(device: String, agent: String, cwd: String, text: String): JSONObject =
         JSONObject(call(starting, "POST", "/devices/${enc(device)}/sessions/start", JSONObject().put("agent", agent).put("cwd", cwd).put("text", text)))
 
-    /** A machine's folder: {path, home, entries: [{name, dir}]} (its Files listing). */
-    fun folder(device: String, path: String): JSONObject = JSONObject(call(quick, "GET", "/devices/${enc(device)}/files/list?path=${enc(path)}"))
+    /**
+     * The folders a new chat in agent can start in, in dir (null: where its chats start): {dir, folders: [name]}. A
+     * machine older than that: its Files listing, the same way.
+     */
+    fun folders(device: String, agent: String, dir: String?): JSONObject = try {
+        JSONObject(call(quick, "GET", "/devices/${enc(device)}/sessions/folders?agent=${enc(agent)}" + (dir?.let { "&dir=${enc(it)}" } ?: "")))
+    } catch (e: Exception) {
+        if (e.message?.let { "not found" in it || "POST only" in it } != true) throw e
+        val o = JSONObject(call(quick, "GET", "/devices/${enc(device)}/files/list?path=${enc(dir ?: "~")}"))
+        val a = o.getJSONArray("entries")
+        JSONObject().put("dir", dir ?: "~").put("folders", org.json.JSONArray((0 until a.length()).map { a.getJSONObject(it) }.filter { it.optBoolean("dir") }.map { it.getString("name") }))
+    }
     fun chats(device: String, limit: Int): String = call(quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit&all=1")
     /** A search waits longer: a machine's first one asks claude.ai which chat each transcript is. */
     private val searching: OkHttpClient by lazy { Clips.client().newBuilder().connectTimeout(5, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build() }
@@ -565,9 +585,8 @@ fun ChatsScreen(model: DevicesModel) {
     val listState = rememberLazyListState()
     val ui = rememberCoroutineScope()
     var machine by remember { mutableStateOf<String?>(null) }
-    var composing by remember { mutableStateOf(false) } // a new chat being set up (NewChat), over the list
+    val draft = remember { Draft() } // a new chat being set up (NewChat, in a sheet), kept if the sheet goes away
     val ops = LocalOps.current
-    if (composing) return NewChat(model, machine, onClose = { composing = false }, open = { ops.openUrl(it) })
     // Machines that list chats (offline ones dimmed), with how many chats each has
     val counts = model.chats.groupingBy { it.device }.eachCount()
     val machines = (model.devices.filter { it.isMachine && it.hasChats && "claude" in it.agents }.map { it.name to it.online } +
@@ -613,7 +632,9 @@ fun ChatsScreen(model: DevicesModel) {
                 Box(Modifier.weight(1f)) { SearchBox(model.query, onChange = { model.search(it) }) }
                 // A new chat, on any machine that can start one
                 if (model.devices.any { it.online && it.starts.isNotEmpty() }) Box(Modifier.padding(end = 12.dp).size(44.dp).clip(CircleShape)
-                    .background(cs.surfaceContainerHigh).clickable { composing = true }, contentAlignment = Alignment.Center) {
+                    .background(cs.surfaceContainerHigh).clickable {
+                        sheets.show { NewChat(model, machine, draft, ui, onClose = { sheets.dismiss() }, open = { ops.openUrl(it) }) }
+                    }, contentAlignment = Alignment.Center) {
                     Icon(Ic.plus, "New chat", Modifier.size(20.dp), tint = cs.onSurface)
                 }
             }
@@ -704,112 +725,153 @@ private fun SearchBox(value: String, onChange: (String) -> Unit) {
     }
 }
 
+/** A new chat being set up: kept while the Chats screen is, so a sheet closed by mistake opens as it was. */
+@Stable
+private class Draft {
+    var machine by mutableStateOf<String?>(null)
+    var agent by mutableStateOf<String?>(null)
+    var folder by mutableStateOf(TextFieldValue(""))
+    /** The folder the agent's chats start in (home, or a provider's own: /work), the field's start. */
+    var root by mutableStateOf<String?>(null)
+    var text by mutableStateOf("")
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+}
+
 /**
- * A new chat: on a machine, in one of the agents that can start one there, in a folder, with its first message. The
- * folder is typed from the home folder, each step offering the folders there that start with what's typed (the
- * machine's Files listing); a tap takes one and goes on into it. Started, the chat opens in its agent's app.
+ * A new chat, in a sheet: on a machine, in one of the agents that can start one there, in a folder, with its first
+ * message. The folder is typed, from where the agent's chats start (home; a sandbox's own folder for a provider that
+ * has one); the folders there that start with what's typed show above it, and a tap takes one and goes on into it.
+ * Started, the chat opens in its agent's app.
  */
 @Composable
-private fun NewChat(model: DevicesModel, first: String?, onClose: () -> Unit, open: (String) -> Unit) {
+private fun NewChat(model: DevicesModel, first: String?, d: Draft, scope: kotlinx.coroutines.CoroutineScope,
+                    onClose: () -> Unit, open: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
-    OnBack(true, onClose)
     val machines = model.devices.filter { it.online && it.isMachine && it.starts.isNotEmpty() }
-    var machine by remember { mutableStateOf(first?.takeIf { f -> machines.any { it.name == f } } ?: machines.firstOrNull()?.name) }
-    val m = machines.firstOrNull { it.name == machine }
-    var agent by remember(machine) { mutableStateOf(m?.starts?.firstOrNull()?.first) }
-    var folder by remember(machine) { mutableStateOf(TextFieldValue("~/", TextRange(2))) }
-    var text by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    if (d.machine == null || machines.none { it.name == d.machine })
+        d.machine = first?.takeIf { f -> machines.any { it.name == f } } ?: machines.firstOrNull()?.name
+    val m = machines.firstOrNull { it.name == d.machine }
+    if (m != null && m.starts.none { it.first == d.agent }) d.agent = m.starts.firstOrNull()?.first
+    // Where the agent's chats start: asked of the machine; the field goes there when that changes (another machine, or
+    // an agent with folders of its own), and keeps what's typed otherwise
+    LaunchedEffect(d.machine, d.agent) {
+        val at = d.machine ?: return@LaunchedEffect
+        val agent = d.agent ?: return@LaunchedEffect
+        val root = try { withContext(Dispatchers.IO) { DevicesApi.folders(at, agent, null) }.optString("dir", "~") } catch (e: Exception) { "~" }
+        if (root != d.root || d.folder.text.isEmpty()) {
+            val start = root.trimEnd('/') + "/"
+            d.folder = TextFieldValue(start, TextRange(start.length))
+        }
+        d.root = root
+    }
     // What's typed: the folder up to its last /, listed; after it, the start of a folder's name there
-    val typed = folder.text
+    val typed = d.folder.text
     val cut = typed.lastIndexOf('/')
     val dir = if (cut < 0) typed.ifEmpty { "~" } else typed.substring(0, cut).ifEmpty { "/" }
     val prefix = if (cut < 0) "" else typed.substring(cut + 1)
     var dirs by remember { mutableStateOf<List<String>>(emptyList()) }
     var dirError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(machine, dir) {
-        val at = machine ?: return@LaunchedEffect
+    LaunchedEffect(d.machine, d.agent, dir) {
+        val at = d.machine ?: return@LaunchedEffect
+        val agent = d.agent ?: return@LaunchedEffect
         dirError = null
         dirs = try {
-            val o = withContext(Dispatchers.IO) { DevicesApi.folder(at, dir) }
-            val a = o.getJSONArray("entries")
-            (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optBoolean("dir") }.map { it.getString("name") }
+            val o = withContext(Dispatchers.IO) { DevicesApi.folders(at, agent, dir) }
+            val a = o.getJSONArray("folders")
+            (0 until a.length()).map { a.getString(it) }
         } catch (e: Exception) { dirError = e.message; emptyList() }
     }
-    val offered = dirs.filter { it.startsWith(prefix, ignoreCase = true) && (prefix.startsWith(".") || !it.startsWith(".")) && it != prefix }.take(8)
+    val offered = dirs.filter { it.startsWith(prefix, ignoreCase = true) && (prefix.startsWith(".") || !it.startsWith(".")) && it != prefix }
     val cwd = typed.trim().trimEnd('/').ifEmpty { "~" }
-    val ready = machine != null && agent != null && text.isNotBlank() && !busy
+    val ready = d.machine != null && d.agent != null && d.text.isNotBlank() && !d.busy
     val start = {
-        busy = true
-        error = null
+        d.busy = true
+        d.error = null
+        val (at, agent, text) = Triple(d.machine!!, d.agent!!, d.text.trim())
         scope.launch {
             try {
-                val r = withContext(Dispatchers.IO) { DevicesApi.start(machine!!, agent!!, cwd, text.trim()) }
+                val r = withContext(Dispatchers.IO) { DevicesApi.start(at, agent, cwd, text) }
+                d.text = ""
                 model.pull()
                 onClose()
                 r.optString("url").takeIf { it.isNotEmpty() }?.let(open)
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
-            } finally { busy = false }
+                d.error = e.message ?: e.toString()
+            } finally { d.busy = false }
         }
         Unit
     }
-    Surface(Modifier.fillMaxSize(), color = cs.surface) {
-        // No imePadding: the screen's window already makes room for the keyboard (twice, the page was a sliver)
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(2.dp)) { if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) }
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Ic.back, "Back", tint = cs.onSurface) }
-                Text("New chat", style = MaterialTheme.typography.titleMedium, color = cs.onSurface, modifier = Modifier.weight(1f))
-                Button(onClick = { start() }, enabled = ready) { Text(if (busy) "Starting…" else "Start") }
+    // The folder suggestions: a card over what's above the field, as tall as there's room for in the sheet's view
+    var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var field by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var focused by remember { mutableStateOf(false) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // No fill: a filled box shows a square patch behind the label where it cuts the border
+    val colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = cs.outlineVariant)
+    Box(Modifier.fillMaxWidth().onGloballyPositioned { root = it }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("New chat", style = MaterialTheme.typography.titleLarge, color = cs.onSurface, modifier = Modifier.weight(1f))
+                if (d.busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             }
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-                if (machines.isEmpty()) { Empty("No machine online can start a chat."); return@Column }
-                SectionHeader("Machine", null)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(machines, key = { it.name }) { d -> FilterChip(d.title, 0, d.name == machine, true) { machine = d.name } }
+            if (machines.isEmpty()) { Empty("No machine online can start a chat."); return@Column }
+            SectionHeader("Machine", null)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(machines, key = { it.name }) { x -> FilterChip(x.title, 0, x.name == d.machine, true) { d.machine = x.name } }
+            }
+            SectionHeader("Agent", null)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(m?.starts ?: emptyList(), key = { it.first }) { (a, label) -> FilterChip(label, 0, a == d.agent, true) { d.agent = a } }
+            }
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(d.folder, { d.folder = it }, Modifier.fillMaxWidth().onGloballyPositioned { field = it }.onFocusChanged { focused = it.isFocused },
+                label = { Text("Folder") }, singleLine = true, shape = RoundedCornerShape(12.dp), colors = colors,
+                leadingIcon = { Icon(Ic.folder, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant) },
+                isError = dirError != null, supportingText = dirError?.let { e -> { Text(e) } },
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
+            Spacer(Modifier.height(10.dp))
+            // The start button in the message box's bottom-right corner (the text keeps clear of it on the right)
+            Box(Modifier.fillMaxWidth()) {
+                OutlinedTextField(d.text, { d.text = it }, Modifier.fillMaxWidth(), label = { Text("First message") },
+                    placeholder = { Text("What should it do?") }, minLines = 3, maxLines = 8, shape = RoundedCornerShape(12.dp), colors = colors,
+                    trailingIcon = { Spacer(Modifier.width(36.dp)) })
+                Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).size(36.dp).clip(CircleShape)
+                    .background(if (ready) cs.primary else cs.surfaceContainerHighest)
+                    .clickable(enabled = ready) { start() }, contentAlignment = Alignment.Center) {
+                    Icon(Ic.send, "Start", Modifier.size(18.dp), tint = if (ready) cs.onPrimary else cs.onSurfaceVariant)
                 }
-                SectionHeader("Agent", null)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(m?.starts ?: emptyList(), key = { it.first }) { (a, label) -> FilterChip(label, 0, a == agent, true) { agent = a } }
+            }
+            if (d.error != null) Text("Couldn't start it: ${d.error}", fontSize = 13.sp, color = cs.error, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
+            Spacer(Modifier.height(12.dp))
+        }
+        val r = root; val f = field
+        if (focused && offered.isNotEmpty() && r != null && f != null && r.isAttached && f.isAttached) {
+            val top = r.localPositionOf(f, Offset.Zero)
+            val shown = r.windowToLocal(Offset(0f, r.boundsInWindow().top)).y // the top of the sheet's view, scrolled
+            val gap = with(density) { 6.dp.toPx() }
+            val room = top.y - shown - gap * 2
+            val most = with(density) { 232.dp.toPx() }
+            val rowH = with(density) { 44.dp.toPx() }
+            val h = minOf(most, room, rowH * offered.size + gap * 2)
+            if (h >= rowH) {
+                Surface(Modifier.offset { IntOffset(top.x.toInt(), (top.y - gap - h).toInt()) }.zIndex(1f)
+                    .size(with(density) { f.size.width.toDp() }, with(density) { h.toDp() }),
+                    shape = RoundedCornerShape(12.dp), color = cs.surfaceContainerHighest, shadowElevation = 6.dp) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
+                        for (name in offered) Row(Modifier.fillMaxWidth().height(44.dp).clickable {
+                            val next = typed.substring(0, cut + 1).ifEmpty { "$dir/" } + name + "/"
+                            d.folder = TextFieldValue(next, TextRange(next.length))
+                        }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Ic.folder, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                            Spacer(Modifier.width(12.dp))
+                            Text(name, fontSize = 15.sp, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
-                SectionHeader("Folder", null)
-                Field {
-                    BasicTextField(folder, { folder = it }, Modifier.fillMaxWidth(), singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface, fontSize = 15.sp),
-                        cursorBrush = SolidColor(cs.primary),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
-                }
-                if (dirError != null) Text(dirError!!, fontSize = 12.sp, color = cs.error, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
-                for (name in offered) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
-                    val next = typed.substring(0, cut + 1).ifEmpty { "$dir/" } + name + "/"
-                    folder = TextFieldValue(next, TextRange(next.length))
-                }.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Ic.folder, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
-                    Spacer(Modifier.width(10.dp))
-                    Text(name, fontSize = 15.sp, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                SectionHeader("First message", null)
-                Field {
-                    if (text.isEmpty()) Text("What should it do?", fontSize = 15.sp, color = cs.onSurfaceVariant.copy(alpha = 0.8f))
-                    BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 96.dp),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface, fontSize = 15.sp),
-                        cursorBrush = SolidColor(cs.primary))
-                }
-                if (error != null) Text("Couldn't start it: $error", fontSize = 13.sp, color = cs.error, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
-                Spacer(Modifier.height(24.dp))
             }
         }
     }
-}
-
-/** A text field's rounded box. */
-@Composable
-private fun Field(content: @Composable BoxScope.() -> Unit) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .padding(horizontal = 14.dp, vertical = 12.dp), content = content)
 }
 
 /** A chat's long-press sheet: Pin or Unpin (more to come). */

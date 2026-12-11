@@ -87,6 +87,14 @@ function running() {
 /** The machine's instance's remote-control link (agy remote-control serve), or null while it isn't running. */
 const instanceOf = procs => procs.find(p => p.serve && p.link)?.link ?? null;
 
+/**
+ * Whether the user archived a conversation (in the web app or the CLI): annotations/<id>.pbtxt says `archived:true`
+ * (Antigravity keeps that beside the summaries, not in them). Archived ones aren't listed.
+ */
+function archived(id) {
+  try { return /(^|\s)archived:\s*true\b/.test(fs.readFileSync(path.join(DIR, 'annotations', `${id}.pbtxt`), 'utf8')); } catch { return false; }
+}
+
 const when = s => Date.parse(String(s).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')) || 0;
 
 /**
@@ -111,7 +119,7 @@ export function list({ since = 0 } = {}) {
     const email = account();
     const rows = d.prepare(`select conversation_id, title, preview, last_modified_time, workspace_uris, status from conversation_summaries
       where parent_conversation_id = '' and killed = 0 order by last_modified_time desc limit 200`).all();
-    return rows.filter(r => live.has(r.conversation_id) || when(r.last_modified_time) >= since).map(r => {
+    return rows.filter(r => !archived(r.conversation_id) && (live.has(r.conversation_id) || when(r.last_modified_time) >= since)).map(r => {
       let cwd = null;
       try { cwd = decodeURIComponent((JSON.parse(r.workspace_uris)[0] ?? '').replace(/^file:\/\//, '')) || null; } catch {}
       const link = live.get(r.conversation_id);

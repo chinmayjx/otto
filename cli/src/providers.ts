@@ -15,6 +15,10 @@
 //   start --cwd DIR [--name N] (text)  {id, url?, name?, cwd?, detail?}: a new chat in DIR (it exists), text its first
 //                                      message; url: where it opens (else the one its row in list has)
 //   open <id>                          {url}: whatever it takes for the chat to answer (its server started), then its link
+//   folders [DIR]                      {dir, folders: [name]}: the folders a new chat can start in, in DIR (default:
+//                                      where its chats start), for a provider whose folders aren't this machine's (a
+//                                      sandbox's). Optional: without it (a usage error), they're the machine's, and
+//                                      start's DIR must exist here; with it, start takes DIR as the provider gave it
 //
 // The provider keeps its own server's uptime: Otto never starts or stops anything but the command.
 import { spawn } from 'node:child_process';

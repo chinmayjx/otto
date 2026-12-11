@@ -213,13 +213,54 @@ export async function startSession(o: { agent?: string; cwd: string; text: strin
   const text = String(o.text ?? '').trim();
   if (!text) throw new BadStart('text, please: what the new chat should do');
   if (!o.cwd) throw new BadStart('cwd, please: the folder the chat works in');
-  const cwd = path.resolve(home(String(o.cwd)));
-  let dir = false;
-  try { dir = fs.statSync(cwd).isDirectory(); } catch {}
-  if (!dir) throw new BadStart(`no such folder: ${o.cwd}`);
   const agent = o.agent || 'claude';
+  // A provider with folders of its own (a sandbox's) takes the folder as it gave it; else it's this machine's, and must exist
+  const own = !AGENTS.includes(agent) && await providerFolders(agent, String(o.cwd));
+  const cwd = own ? String(o.cwd) : path.resolve(home(String(o.cwd)));
+  if (!own) {
+    let dir = false;
+    try { dir = fs.statSync(cwd).isDirectory(); } catch {}
+    if (!dir) throw new BadStart(`no such folder: ${o.cwd}`);
+  }
   const r = await (await adapter(agent)).start({ text, cwd, name: o.name || undefined, model: o.model || undefined, permissionMode: o.permissionMode || undefined });
   return { ...r, agent };
+}
+
+/** Whether a provider has folders of its own (answers `folders`): asked once a command, then kept for 5 min. */
+const owning = new Map<string, { at: number; yes: boolean }>();
+async function ownsFolders(p: Provider): Promise<boolean> {
+  const k = owning.get(p.command);
+  if (k && Date.now() - k.at < 5 * 60_000) return k.yes;
+  const yes = await call(p, ['folders'], '', 10_000).then(r => Array.isArray(r?.folders), () => false);
+  owning.set(p.command, { at: Date.now(), yes });
+  return yes;
+}
+
+/** A provider's own folders in dir (its `folders` verb); null when it has none (its folders are this machine's). */
+async function providerFolders(agent: string, dir?: string): Promise<{ dir: string; folders: string[] } | null> {
+  const p = provider(agent);
+  if (!p || !(await ownsFolders(p))) return null;
+  const r = await call(p, ['folders', ...(dir ? [dir] : [])], '', 10_000)
+    .catch((e: any) => { throw new BadStart(String(e.message).replace(/^[^:]+: /, '')); });
+  return { dir: String(r.dir ?? dir ?? ''), folders: (Array.isArray(r.folders) ? r.folders : []).map(String) };
+}
+
+/**
+ * The folders a new chat in agent can start in, in dir (default: where it starts, home): {dir, folders} (names, in
+ * order). A provider with folders of its own (a sandbox's) lists them; every other agent, this machine's.
+ */
+export async function startFolders(agent: string, dir?: string): Promise<{ dir: string; folders: string[] }> {
+  if (agent && !AGENTS.includes(agent)) {
+    const own = await providerFolders(agent, dir || undefined);
+    if (own) return own;
+  }
+  const shown = dir || '~';
+  const at = path.resolve(home(shown));
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(at, { withFileTypes: true }); } catch { throw new BadStart(`no such folder: ${shown}`); }
+  const folders = entries.filter(e => e.isDirectory() || (e.isSymbolicLink() && (() => { try { return fs.statSync(path.join(at, e.name)).isDirectory(); } catch { return false; } })()))
+    .map(e => e.name).sort((a, b) => a.localeCompare(b));
+  return { dir: shown, folders };
 }
 
 /** The agents that can start a chat on this machine, with what the app calls them: [{ agent, label }]. */
