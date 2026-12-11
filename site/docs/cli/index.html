@@ -8,13 +8,13 @@
     <meta name="color-scheme" content="dark light" />
     <meta property="og:title" content="The otto command · Otto docs" />
     <meta property="og:description" content="Every command an agent or a person can run." />
-    <link rel="canonical" href="https://chinmayjain.me/otto/docs/cli/" />
-    <link rel="alternate" type="text/markdown" href="https://chinmayjain.me/otto/docs/cli.md" title="This page as Markdown" />
-    <link rel="alternate" type="text/plain" href="https://chinmayjain.me/otto/llms-full.txt" title="All of Otto's documentation as one text file" />
+    <link rel="canonical" href="https://getotto.sh/docs/cli/" />
+    <link rel="alternate" type="text/markdown" href="https://getotto.sh/docs/cli.md" title="This page as Markdown" />
+    <link rel="alternate" type="text/plain" href="https://getotto.sh/llms-full.txt" title="All of Otto's documentation as one text file" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="../../style.css?v=9" />
+    <link rel="stylesheet" href="../../style.css?v=10" />
   </head>
   <body>
     <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
@@ -29,9 +29,9 @@
     <div class="docs">
       <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/">Security model</a><a href="../../docs/setup/">Set it up</a><a href="../../docs/cli/" aria-current="page">The otto command</a></nav>
       <main class="doc">
-<h1>The <code>otto</code> command</h1>
+<h1 id="the-otto-command">The <code>otto</code> command</h1>
 <p>One command is Otto's whole interface for agents, people and scripts. An agent learns it from <code>otto help</code>. This page groups the commands by what they reach.</p>
-<h2>The phone's browser</h2>
+<h2 id="the-phones-browser">The phone's browser</h2>
 <p>A real browser on your phone, signed in as you. Each agent session works in its own named tab group.</p>
 <div class="table"><table>
 <thead>
@@ -43,7 +43,11 @@
 <tbody>
 <tr>
 <td><code>otto browser open &lt;url&gt; [--new] [--name N]</code></td>
-<td>Open a page. <code>--name</code> names the session's tab group, so you can find it.</td>
+<td>Open a page, and print the tab's link. <code>--name</code> names the session's tab group, so you can find it.</td>
+</tr>
+<tr>
+<td><code>otto browser name &lt;2-3 words&gt;</code></td>
+<td>Rename the group as the task moves on.</td>
 </tr>
 <tr>
 <td><code>otto browser snapshot</code></td>
@@ -62,12 +66,12 @@
 <td>Save a PNG and print its path.</td>
 </tr>
 <tr>
-<td><code>otto browser tabs [select N]</code></td>
+<td><code>otto browser tabs [select N | close N | new]</code></td>
 <td>Every tab, by group. An agent can work in any tab, including one of yours.</td>
 </tr>
 </tbody>
 </table></div>
-<h2>The phone itself</h2>
+<h2 id="the-phone-itself">The phone itself</h2>
 <div class="table"><table>
 <thead>
 <tr>
@@ -85,8 +89,8 @@
 <td>Touch and type. Targets can be coordinates, text, an id or a description.</td>
 </tr>
 <tr>
-<td><code>otto phone launch &lt;package&gt;</code> · <code>current</code> · <code>packages</code> · <code>appinfo</code></td>
-<td>Open and inspect apps.</td>
+<td><code>otto phone launch &lt;package&gt;</code> · <code>current</code> · <code>packages</code> · <code>appinfo</code> · <code>info</code></td>
+<td>Open and inspect apps, and the phone.</td>
 </tr>
 <tr>
 <td><code>otto phone install &lt;file.apk&gt;</code> · <code>uninstall</code> · <code>forcestop</code></td>
@@ -100,10 +104,14 @@
 <td><code>otto phone wait --text T</code></td>
 <td>Wait for something to appear or go.</td>
 </tr>
+<tr>
+<td><code>otto phone termux &lt;command&gt;</code></td>
+<td>Run a command in Termux on the phone, and get its output and exit code.</td>
+</tr>
 </tbody>
 </table></div>
 <p><code>otto phone key back</code> is refused on a web page unless asked for explicitly, because it would leave the page and can end a session such as a checkout.</p>
-<h2>The second screen and artifacts</h2>
+<h2 id="the-second-screen-and-artifacts">The second screen and artifacts</h2>
 <div class="table"><table>
 <thead>
 <tr>
@@ -118,7 +126,15 @@
 </tr>
 <tr>
 <td><code>otto artifact publish &lt;file&gt; --title "…"</code></td>
-<td>Publish a report, a deck, a PDF or a page, and print its link. Every version is kept.</td>
+<td>Publish a report, a deck, a PDF or a page to your hub, and print its link. <code>--artifact &lt;id&gt;</code> adds the next version; every version is kept.</td>
+</tr>
+<tr>
+<td><code>otto artifact get &lt;id|link&gt; [--version N] [--out PATH]</code></td>
+<td>Fetch an artifact's file back, saved under its own name.</td>
+</tr>
+<tr>
+<td><code>otto artifact list [query]</code> · <code>rm &lt;id&gt;</code></td>
+<td>Find or remove artifacts.</td>
 </tr>
 <tr>
 <td><code>otto clip &lt;id&gt;</code></td>
@@ -126,7 +142,48 @@
 </tr>
 </tbody>
 </table></div>
-<h2>Your machines</h2>
+<h2 id="links-into-the-app">Links into the app</h2>
+<p>Each prints an https link on your hub that opens the Otto app at that place. A link only takes you somewhere; it never runs anything.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otto link file &lt;path&gt;</code></td>
+<td>A folder opens in Files, a file in the viewer.</td>
+</tr>
+<tr>
+<td><code>otto link terminal [session:@id]</code></td>
+<td>The Terminal, at that tmux window.</td>
+</tr>
+<tr>
+<td><code>otto link desktop</code></td>
+<td>The Desktop.</td>
+</tr>
+<tr>
+<td><code>otto link chat &lt;id&gt; [--agent A]</code></td>
+<td>A chat, woken first if it's asleep.</td>
+</tr>
+<tr>
+<td><code>otto link tab &lt;tab id&gt;</code></td>
+<td>A tab of the phone's browser.</td>
+</tr>
+<tr>
+<td><code>otto link … --device &lt;name&gt;</code></td>
+<td>The same, on another machine.</td>
+</tr>
+<tr>
+<td><code>otto terminal fill "&lt;command&gt;"</code></td>
+<td>Type a command at a prompt in this machine's terminal, without pressing Enter, and print that window's link. You check it and press Enter: good for <code>sudo</code> and passwords.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The links look like <code>https://door.example.com/go/files?machine=laptop&amp;path=%2Fhome%2Fme%2Fnotes.md</code>. Every value is URL-encoded whole, so they are easy to write by hand too.</p>
+<h2 id="your-machines">Your machines</h2>
 <div class="table"><table>
 <thead>
 <tr>
@@ -140,20 +197,28 @@
 <td>Each machine: online or offline, since when, its agents.</td>
 </tr>
 <tr>
-<td><code>otto sessions list --device &lt;name\|all&gt;</code></td>
-<td>That machine's chats.</td>
+<td><code>otto sessions list --device &lt;name|all&gt;</code></td>
+<td>That machine's chats, from every agent.</td>
 </tr>
 <tr>
 <td><code>otto sessions send --device &lt;name&gt; &lt;chat&gt; "…"</code></td>
-<td>A message into a chat, live.</td>
+<td>A message into a chat: live if it's running, otherwise the chat is continued or woken first.</td>
 </tr>
 <tr>
-<td><code>otto sessions start --device &lt;name&gt; --cwd &lt;dir&gt; "…"</code></td>
+<td><code>otto sessions start --device &lt;name&gt; [--agent A] --cwd &lt;dir&gt; "…"</code></td>
 <td>A new chat there, in the background.</td>
 </tr>
 <tr>
+<td><code>otto sessions open --device &lt;name&gt; [--agent A] &lt;chat&gt;</code></td>
+<td>Make a chat ready to answer (its server started), and print its link.</td>
+</tr>
+<tr>
+<td><code>otto servers [--device &lt;name&gt;]</code> · <code>start &lt;folder&gt;</code> · <code>stop &lt;folder&gt;</code></td>
+<td>Claude's Remote Control servers on a machine: list, start or stop one.</td>
+</tr>
+<tr>
 <td><code>otto exec --device &lt;name&gt; -- '&lt;command&gt;'</code></td>
-<td>Run a command there. Its output comes back, and its exit code becomes <code>otto</code>'s.</td>
+<td>Run a command on another machine. Its output comes back, and its exit code becomes <code>otto</code>'s. Any machine on your hub may do this; <code>[device] exec = false</code> turns it off on one.</td>
 </tr>
 <tr>
 <td><code>otto setup --hub &lt;hub&gt; [--code C]</code></td>
@@ -165,7 +230,66 @@
 </tr>
 </tbody>
 </table></div>
-<h2>Messages and schedules</h2>
+<h2 id="exposed-ports">Exposed ports</h2>
+<p>A port on a machine, at a web address of its own, through the hub and behind its login.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otto expose &lt;port&gt; [--name N]</code></td>
+<td><code>https://N.&lt;your domain&gt;</code> serves that port on this machine. Without <code>--name</code>, the name is <code>&lt;machine&gt;-&lt;port&gt;</code>. Asking again moves the name to the new port.</td>
+</tr>
+<tr>
+<td><code>otto expose --list</code></td>
+<td>Every exposed name: its address, machine and port.</td>
+</tr>
+<tr>
+<td><code>otto unexpose &lt;name&gt;</code></td>
+<td>Take the name back.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only ports that a machine exposed itself are reachable. HTTP, event streams and WebSockets all pass through.</p>
+<h2 id="chat-providers">Chat providers</h2>
+<p>Claude Code, Codex and Antigravity are built in. Any other agent's chats come in through a command named in a machine's config:</p>
+<pre><code class="language-toml">[providers.opencode]
+label = &quot;OpenCode&quot;
+command = &quot;node /path/to/otto-provider.mjs&quot;
+</code></pre>
+<p>Otto runs <code>&lt;command&gt; &lt;verb&gt; …</code>, gives a message's text on stdin, and reads one JSON object from stdout. A failure is a non-zero exit, with the reason on stderr.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Verb</th>
+<th>Answers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>list [--since MS]</code></td>
+<td><code>{sessions: [{id, title?, name?, cwd?, lastActive, state, url?, wake?}]}</code>. <code>state</code> is <code>busy</code>, <code>idle</code> or <code>not running</code>; <code>wake</code> means opening it first needs <code>open</code>.</td>
+</tr>
+<tr>
+<td><code>send &lt;id&gt;</code></td>
+<td><code>{how?, detail?}</code></td>
+</tr>
+<tr>
+<td><code>start --cwd DIR [--name N]</code></td>
+<td><code>{id, name?, cwd?, detail?}</code></td>
+</tr>
+<tr>
+<td><code>open &lt;id&gt;</code></td>
+<td><code>{url}</code>: whatever it takes for the chat to answer, then its link.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The provider keeps its own server running. Otto never starts or stops anything but the command.</p>
+<h2 id="messages-and-schedules">Messages and schedules</h2>
 <div class="table"><table>
 <thead>
 <tr>
@@ -181,6 +305,14 @@
 <tr>
 <td><code>otto send otto_voice "…"</code></td>
 <td>Spoken if you're on a call, otherwise a notification.</td>
+</tr>
+<tr>
+<td><code>otto send notify "…"</code></td>
+<td>A notification on the phone.</td>
+</tr>
+<tr>
+<td><code>otto channel log &lt;channel&gt;</code></td>
+<td>What was sent and received there, and by whom.</td>
 </tr>
 <tr>
 <td><code>otto schedule add &lt;name&gt; --at HH:MM --prompt "…"</code></td>
@@ -200,7 +332,7 @@
 </tr>
 </tbody>
 </table></div>
-<h2>Why a CLI</h2>
+<h2 id="why-a-cli">Why a CLI</h2>
 <p>Any agent with a shell can run a command, the help text is the documentation, and a person can run exactly what the agent ran. See <a href="../design/">design decisions</a>.</p>
         
         <p class="fine">This page as <a href="../../docs/cli.md">Markdown</a> · all the docs as <a href="../../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>

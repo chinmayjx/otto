@@ -8,13 +8,13 @@
     <meta name="color-scheme" content="dark light" />
     <meta property="og:title" content="Design decisions · Otto docs" />
     <meta property="og:description" content="The eight choices that shape Otto, each made against an easier alternative, with the reasoning." />
-    <link rel="canonical" href="https://chinmayjain.me/otto/docs/design/" />
-    <link rel="alternate" type="text/markdown" href="https://chinmayjain.me/otto/docs/design.md" title="This page as Markdown" />
-    <link rel="alternate" type="text/plain" href="https://chinmayjain.me/otto/llms-full.txt" title="All of Otto's documentation as one text file" />
+    <link rel="canonical" href="https://getotto.sh/docs/design/" />
+    <link rel="alternate" type="text/markdown" href="https://getotto.sh/docs/design.md" title="This page as Markdown" />
+    <link rel="alternate" type="text/plain" href="https://getotto.sh/llms-full.txt" title="All of Otto's documentation as one text file" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="../../style.css?v=9" />
+    <link rel="stylesheet" href="../../style.css?v=10" />
   </head>
   <body>
     <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
@@ -29,9 +29,9 @@
     <div class="docs">
       <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/design/" aria-current="page">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/">Security model</a><a href="../../docs/setup/">Set it up</a><a href="../../docs/cli/">The otto command</a></nav>
       <main class="doc">
-<h1>Design decisions</h1>
+<h1 id="design-decisions">Design decisions</h1>
 <p>Each choice below was made against an easier alternative. The reasoning matters more than the choice, so it is written down here.</p>
-<h2>1. Not another agent</h2>
+<h2 id="1-not-another-agent">1. Not another agent</h2>
 <p><strong>The easier alternative:</strong> ship your own agent, with your own model, your own subscription and your own idea of what the user meant. Most phone-AI products do this.</p>
 <p><strong>What Otto does:</strong> it has no agent. It never holds a provider's credentials, never calls a provider's API, and never sits between you and the agent. You talk to Claude in Claude's own app.</p>
 <p><strong>Why:</strong></p>
@@ -40,7 +40,7 @@
 <li>They get better faster than any wrapper around them could. A wrapper is always one release behind.</li>
 <li>What those agents lack on a phone is not intelligence. It is hands, eyes and a second screen. That is the part worth building.</li>
 </ul>
-<h2>2. One command as the interface</h2>
+<h2 id="2-one-command-as-the-interface">2. One command as the interface</h2>
 <p><strong>The easier alternative:</strong> a tool protocol, or an SDK per agent.</p>
 <p><strong>What Otto does:</strong> agents, people and scripts all use the same CLI: <code>otto browser open</code>, <code>otto phone screenshot</code>, <code>otto exec --device mac</code>.</p>
 <p><strong>Why:</strong></p>
@@ -50,11 +50,12 @@
 <li>A person can run exactly what the agent ran, which makes every failure reproducible.</li>
 </ul>
 <p>Otto has one small MCP server, for the one thing a CLI does badly: handing a screenshot back to the model inline.</p>
-<h2>3. An agent-neutral core, with adapters at the edge</h2>
+<h2 id="3-an-agent-neutral-core-with-adapters-at-the-edge">3. An agent-neutral core, with adapters at the edge</h2>
 <p><strong>The easier alternative:</strong> build for one agent and read its files directly.</p>
 <p><strong>What Otto does:</strong> nothing in the core reads <code>~/.claude</code> or an agent's session variables. Everything specific to Claude Code or Codex lives in <code>adapters/</code>: where the instructions go, how a session is named, what is allowed without asking.</p>
 <p><strong>Why:</strong> if a provider changes its format, only its adapter changes. Adding an agent means writing an adapter, not touching the core.</p>
-<h2>4. Machines dial out; nothing listens</h2>
+<p>The Chats screen follows the same rule. Claude Code, Codex and Antigravity are built in. Any other agent brings its chats with a <em>chat provider</em>: a small command named in a machine's config, which answers <code>list</code>, <code>open</code>, <code>send</code> and <code>start</code> with JSON. OpenCode's chats show up this way. Otto runs the command and nothing else, so adding an agent needs no change to Otto.</p>
+<h2 id="4-machines-dial-out-nothing-listens">4. Machines dial out; nothing listens</h2>
 <p><strong>The easier alternative:</strong> open a port on each machine, or put everything on a VPN and trust the network.</p>
 <p><strong>What Otto does:</strong> every machine, and the phone, opens a connection to the hub. The hub never dials them.</p>
 <p><strong>Why:</strong> these all work the same way, with nothing exposed on any of them:</p>
@@ -63,12 +64,13 @@
 <li>a cloud box with no public port;</li>
 <li>a phone on mobile data.</li>
 </ul>
+<p>This holds even for <code>otto expose</code>, which gives a port on a machine its own web address. The hub passes that traffic down the machine's own link, and the machine connects it only to a port it chose to expose.</p>
 <p><strong>The cost:</strong> one hub that is always on.</p>
-<h2>5. A small hub that's always on; the machines may sleep</h2>
+<h2 id="5-a-small-hub-thats-always-on-the-machines-may-sleep">5. A small hub that's always on; the machines may sleep</h2>
 <p><strong>The easier alternative:</strong> make one big machine do everything, and keep it running.</p>
 <p><strong>What Otto does:</strong> artifacts, schedules, the list of machines and the voice assistant's dispatch live on the hub, which never sleeps. The real work (builds, agents, code) stays on the machines, which may sleep and are woken when work arrives.</p>
 <p><strong>Why:</strong> the part that must be always on is tiny (the author's relay uses about 77 MB of memory), so it is cheap to run. The expensive machines only cost money while they work.</p>
-<h2>6. Standard protocols through dumb pipes</h2>
+<h2 id="6-standard-protocols-through-dumb-pipes">6. Standard protocols through dumb pipes</h2>
 <p><strong>The easier alternative:</strong> design one custom protocol that carries everything.</p>
 <p><strong>What Otto does:</strong> setting up the tunnel between the phone, the machines and the hub takes a few lines of text. After that it carries raw byte pipes, and inside them travel protocols that already exist:</p>
 <ul>
@@ -77,13 +79,14 @@
 <li>VNC for desktops.</li>
 </ul>
 <p><strong>Why:</strong> existing clients and servers work unchanged, and the tunnel can change without touching them. This was tested for real: when the tunnel moved from a private network to the internet, it became WebSockets, one WebSocket per connection, and not one line of the protocols inside had to change.</p>
-<h2>7. Native where the phone matters, the web where it doesn't</h2>
+<h2 id="7-native-where-the-phone-matters-the-web-where-it-doesnt">7. Native where the phone matters, the web where it doesn't</h2>
 <p><strong>The easier alternative:</strong> one web view for everything, or everything native.</p>
-<p><strong>What Otto does:</strong> the second screen, the artifact viewer, the file browser and the machine grid are native Android. The terminal and the desktop are web views.</p>
+<p><strong>What Otto does:</strong> the second screen, the artifact viewer, the file browser and the Chats list are native Android. The terminal and the desktop are web views.</p>
 <p><strong>Why:</strong> the native parts must open instantly, over any app. Good web versions of a terminal and a VNC client already exist, so rewriting them would add nothing.</p>
-<h2>8. Links work without the app</h2>
+<h2 id="8-links-work-without-the-app">8. Links work without the app</h2>
 <p><strong>The easier alternative:</strong> a custom link scheme that only the app understands.</p>
 <p><strong>What Otto does:</strong> anything an agent writes into a chat is an https URL that opens in any browser. The app only opens it better, in the second screen over your chat.</p>
+<p>Links into the app itself follow the same rule. A file on one of your machines, a terminal window, a desktop or a chat each has an https link on your hub, such as <code>https://door.example.com/go/files?machine=laptop&amp;path=…</code>. The app claims these on the phone. A link only takes you somewhere: it never runs anything.</p>
 <p><strong>Why:</strong> a chat transcript stays useful on a laptop, in an email, or to someone who doesn't have Otto.</p>
         <p class="next">Next: <a href="../../docs/architecture/">Architecture</a></p>
         <p class="fine">This page as <a href="../../docs/design.md">Markdown</a> · all the docs as <a href="../../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>

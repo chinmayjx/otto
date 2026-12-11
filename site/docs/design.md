@@ -36,6 +36,8 @@ Otto has one small MCP server, for the one thing a CLI does badly: handing a scr
 
 **Why:** if a provider changes its format, only its adapter changes. Adding an agent means writing an adapter, not touching the core.
 
+The Chats screen follows the same rule. Claude Code, Codex and Antigravity are built in. Any other agent brings its chats with a *chat provider*: a small command named in a machine's config, which answers `list`, `open`, `send` and `start` with JSON. OpenCode's chats show up this way. Otto runs the command and nothing else, so adding an agent needs no change to Otto.
+
 ## 4. Machines dial out; nothing listens
 
 **The easier alternative:** open a port on each machine, or put everything on a VPN and trust the network.
@@ -47,6 +49,8 @@ Otto has one small MCP server, for the one thing a CLI does badly: handing a scr
 - a laptop on hotel Wi-Fi;
 - a cloud box with no public port;
 - a phone on mobile data.
+
+This holds even for `otto expose`, which gives a port on a machine its own web address. The hub passes that traffic down the machine's own link, and the machine connects it only to a port it chose to expose.
 
 **The cost:** one hub that is always on.
 
@@ -74,7 +78,7 @@ Otto has one small MCP server, for the one thing a CLI does badly: handing a scr
 
 **The easier alternative:** one web view for everything, or everything native.
 
-**What Otto does:** the second screen, the artifact viewer, the file browser and the machine grid are native Android. The terminal and the desktop are web views.
+**What Otto does:** the second screen, the artifact viewer, the file browser and the Chats list are native Android. The terminal and the desktop are web views.
 
 **Why:** the native parts must open instantly, over any app. Good web versions of a terminal and a VNC client already exist, so rewriting them would add nothing.
 
@@ -83,5 +87,7 @@ Otto has one small MCP server, for the one thing a CLI does badly: handing a scr
 **The easier alternative:** a custom link scheme that only the app understands.
 
 **What Otto does:** anything an agent writes into a chat is an https URL that opens in any browser. The app only opens it better, in the second screen over your chat.
+
+Links into the app itself follow the same rule. A file on one of your machines, a terminal window, a desktop or a chat each has an https link on your hub, such as `https://door.example.com/go/files?machine=laptop&path=…`. The app claims these on the phone. A link only takes you somewhere: it never runs anything.
 
 **Why:** a chat transcript stays useful on a laptop, in an email, or to someone who doesn't have Otto.
