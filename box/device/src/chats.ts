@@ -9,6 +9,8 @@
 //                                     Chats shouldn't wait for every transcript and claude.ai
 //   GET  /sessions/search?q=…&limit=N {sessions}: the chats whose name, folder or conversation mentions q, newest first,
 //                                     each with match (title | text) and a snippet (cli/src/sessions.ts searchSessions)
+//   GET  /sessions/folders?agent=&dir=  {dir, folders}: the folders a new chat in agent can start in, in dir (default:
+//                                     home, or the provider's own start folder)
 //   POST /sessions/start              {agent, cwd, text}: a new chat in that agent (built in, or a provider's), in cwd
 //                                     (it must exist; ~ is home), text its first message. The agent's own chat, made
 //                                     as its app makes one and named by it: {agent, id, cwd, url?, how, detail?}, url
@@ -37,7 +39,7 @@
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
-import { deliver, listServers, listSessions, openChat, openProvided, searchSessions, startServer, startSession, stopServer } from '@otto/cli/sessions';
+import { deliver, listServers, listSessions, openChat, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -141,6 +143,10 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         stale();
         log(`servers: ${start ? 'started' : 'stopped'} ${s.cwd}`);
         return send(200, s);
+      }
+      if (u.pathname === '/sessions/folders' && req.method === 'GET') {
+        const agent = u.searchParams.get('agent') ?? '';
+        return send(200, await startFolders(agent, u.searchParams.get('dir') || undefined));
       }
       if (u.pathname === '/sessions/search' && req.method === 'GET') {
         const q = (u.searchParams.get('q') ?? '').trim();

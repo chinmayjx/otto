@@ -24,6 +24,7 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   GET    /devices/<name>/sessions/search?q=…[&limit=N]  its chats that mention q (name, folder, conversation):
 //                                             {sessions}, each with match and snippet
+//   GET    /devices/<name>/sessions/folders?agent=…[&dir=…]  the folders a new chat in agent can start in: {dir, folders}
 //   POST   /devices/<name>/sessions/start     {agent, cwd, text}: a new chat there, in that agent (one of its info's
 //                                             starts), in cwd, text its first message: {agent, id, cwd, url?, how}, url
 //                                             opening it in the agent's app (box/device/src/chats.ts). Up to ~90 s
@@ -321,7 +322,12 @@ export class Devices implements DeviceCheck {
       send(r.status, r.body);
       return true;
     }
-    if (toChat === '/search') {
+    if (toChat === '/folders') {
+      if (req.method !== 'GET') return send(405, 'GET only'), true;
+      const q = new URLSearchParams({ agent: u.searchParams.get('agent') ?? '' });
+      if (u.searchParams.get('dir')) q.set('dir', u.searchParams.get('dir')!);
+      r = await this.request(name, 'GET', `/sessions/folders?${q}`, undefined, 15_000);
+    } else if (toChat === '/search') {
       if (req.method !== 'GET') return send(405, 'GET only'), true;
       const q = new URLSearchParams({ q: u.searchParams.get('q') ?? '' });
       if (u.searchParams.get('limit')) q.set('limit', u.searchParams.get('limit')!);
