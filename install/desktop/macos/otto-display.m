@@ -2,6 +2,8 @@
 // macos-screen-sharing provider). A screen of its own, sized for a phone, that macOS draws whether or not the lid is
 // open, and that Screen Sharing streams: far fewer pixels than the Retina panel, and something to show with the lid
 // shut. It lasts as long as this process does (a launchd agent keeps it running).
+// While the lid is open the app is shown the Mac's own screen instead (box/device/src/vnc-crop.ts), but this display
+// stays: it has to be there before the lid closes, or a Mac with no screen left sleeps.
 //
 //   otto-display [--width 1080] [--height 2160] [--hidpi] [--main] [--name Otto] [--serial 1]
 //
