@@ -807,8 +807,8 @@ private fun NewChat(model: DevicesModel, first: String?, d: Draft, scope: kotlin
     var field by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var focused by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = cs.surfaceContainerHigh, unfocusedContainerColor = cs.surfaceContainerHigh,
-        unfocusedBorderColor = cs.outlineVariant)
+    // No fill: a filled box shows a square patch behind the label where it cuts the border
+    val colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = cs.outlineVariant)
     Box(Modifier.fillMaxWidth().onGloballyPositioned { root = it }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -831,14 +831,17 @@ private fun NewChat(model: DevicesModel, first: String?, d: Draft, scope: kotlin
                 isError = dirError != null, supportingText = dirError?.let { e -> { Text(e) } },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(d.text, { d.text = it }, Modifier.fillMaxWidth(), label = { Text("First message") },
-                placeholder = { Text("What should it do?") }, minLines = 3, maxLines = 8, shape = RoundedCornerShape(12.dp), colors = colors,
-                trailingIcon = {
-                    Box(Modifier.padding(end = 4.dp).size(36.dp).clip(CircleShape).background(if (ready) cs.primary else cs.surfaceContainerHighest)
-                        .clickable(enabled = ready) { start() }, contentAlignment = Alignment.Center) {
-                        Icon(Ic.send, "Start", Modifier.size(18.dp), tint = if (ready) cs.onPrimary else cs.onSurfaceVariant)
-                    }
-                })
+            // The start button in the message box's bottom-right corner (the text keeps clear of it on the right)
+            Box(Modifier.fillMaxWidth()) {
+                OutlinedTextField(d.text, { d.text = it }, Modifier.fillMaxWidth(), label = { Text("First message") },
+                    placeholder = { Text("What should it do?") }, minLines = 3, maxLines = 8, shape = RoundedCornerShape(12.dp), colors = colors,
+                    trailingIcon = { Spacer(Modifier.width(36.dp)) })
+                Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).size(36.dp).clip(CircleShape)
+                    .background(if (ready) cs.primary else cs.surfaceContainerHighest)
+                    .clickable(enabled = ready) { start() }, contentAlignment = Alignment.Center) {
+                    Icon(Ic.send, "Start", Modifier.size(18.dp), tint = if (ready) cs.onPrimary else cs.onSurfaceVariant)
+                }
+            }
             if (d.error != null) Text("Couldn't start it: ${d.error}", fontSize = 13.sp, color = cs.error, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
             Spacer(Modifier.height(12.dp))
         }
