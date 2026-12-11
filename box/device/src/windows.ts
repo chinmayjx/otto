@@ -1,0 +1,193 @@
+// A machine's desktop windows, for the app's Desktop bar: which apps and windows are open, which is in front, and
+// bringing one to the front, maximizing it (again: back to its size) or closing it, as its title bar's buttons do.
+// Each desktop through its own window manager's way in, not by clicking pixels:
+//
+// - Linux (XFCE, on its VNC display :N for port 590N): xfwm4 follows the freedesktop window-manager standard (EWMH),
+//   so wmctrl lists the windows (a class and title each, the panel and the desktop left out), and asks the window
+//   manager to activate, maximize or close one (closing as its × does: the app may ask to save first); xprop reads
+//   which is active and whether one is maximized.
+// - macOS: System Events (osascript, JavaScript), the accessibility interface window managers such as Rectangle use.
+//   The apps that are open and the one in front need no permission, nor does bringing an app to the front (open -b);
+//   its windows, maximizing and closing need Accessibility for the process otto-device runs as (System Settings →
+//   Privacy & Security → Accessibility), once. Without it the list is the apps alone, with a note saying so.
+//   Maximize fills the screen's visible frame (the menu bar and Dock left free), not a full-screen Space.
+//
+//   GET  /desktop/windows   {platform, windows: [{id, app, title, active, maximized?}], active, can: {windows,
+//                           maximize, close}, note?}
+//   POST /desktop/windows   {op: focus | maximize | close, id}: {ok: true} or 404 for a window that's gone
+import { execFile } from 'node:child_process';
+
+export interface Desk { vnc: string }
+export interface Win { id: string; app: string; title: string; active: boolean; maximized?: boolean }
+export interface Windows { platform: 'linux' | 'mac'; windows: Win[]; active: string | null; can: { windows: boolean; maximize: boolean; close: boolean }; note?: string }
+
+class Gone extends Error { status = 404; }
+
+function run(cmd: string, args: string[], env: Record<string, string> = {}, timeout = 10_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { env: { ...process.env, ...env }, timeout, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+      if (err) reject(Object.assign(new Error(String(stderr || err.message).trim()), { code: (err as any).code }));
+      else resolve(String(stdout));
+    });
+  });
+}
+
+const mac = process.platform === 'darwin';
+
+export async function listWindows(desk: Desk): Promise<Windows> {
+  return mac ? macList() : linuxList(desk);
+}
+
+export async function windowAction(desk: Desk, op: string, id: string): Promise<void> {
+  if (!['focus', 'maximize', 'close'].includes(op)) throw Object.assign(new Error('op: focus, maximize or close'), { status: 400 });
+  if (!id) throw Object.assign(new Error('id, please: the window'), { status: 400 });
+  return mac ? macAct(op, id) : linuxAct(desk, op, id);
+}
+
+// Linux: wmctrl and xprop on the VNC display.
+
+/** The X display the VNC server serves: :N for port 590N. */
+function xDisplay(desk: Desk): string {
+  const port = Number(desk.vnc.split(':').pop());
+  return `:${port >= 5900 && port < 6000 ? port - 5900 : 0}`;
+}
+
+/** An app's name from its window class (google-chrome.Google-chrome → Google Chrome), for the ones without a nicer one. */
+const NAMES: Record<string, string> = { 'xfce4-terminal': 'Terminal', thunar: 'Files', 'xfce4-settings-manager': 'Settings', mousepad: 'Mousepad', 'google-chrome': 'Google Chrome', code: 'VS Code', firefox: 'Firefox' };
+function appName(cls: string): string {
+  const [inst, klass = inst] = cls.split('.');
+  const known = NAMES[inst.toLowerCase()] ?? NAMES[klass.toLowerCase()];
+  return known ?? klass.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+const hex = (s: string) => parseInt(s, 16);
+
+async function linuxList(desk: Desk): Promise<Windows> {
+  const env = { DISPLAY: xDisplay(desk) };
+  const [list, root] = await Promise.all([run('wmctrl', ['-l', '-x'], env), run('xprop', ['-root', '_NET_ACTIVE_WINDOW'], env).catch(() => '')]);
+  const activeId = root.match(/#\s*(0x[0-9a-f]+)/i)?.[1];
+  const windows: Win[] = [];
+  for (const line of list.split('\n')) {
+    const m = line.match(/^(0x[0-9a-f]+)\s+(-?\d+)\s+(\S+)\s+\S+\s?(.*)$/i);
+    if (!m || m[2] === '-1') continue; // on every workspace: the panel, the desktop
+    windows.push({ id: m[1], app: appName(m[3]), title: m[4].trim(), active: !!activeId && hex(m[1]) === hex(activeId) });
+  }
+  await Promise.all(windows.map(async w => {
+    const state = await run('xprop', ['-id', w.id, '_NET_WM_STATE'], env).catch(() => '');
+    w.maximized = state.includes('_NET_WM_STATE_MAXIMIZED_VERT') && state.includes('_NET_WM_STATE_MAXIMIZED_HORZ');
+  }));
+  const active = windows.find(w => w.active)?.id ?? null;
+  return { platform: 'linux', windows, active, can: { windows: true, maximize: true, close: true } };
+}
+
+async function linuxAct(desk: Desk, op: string, id: string): Promise<void> {
+  if (!/^0x[0-9a-f]+$/i.test(id)) throw Object.assign(new Error('not a window id'), { status: 400 });
+  const env = { DISPLAY: xDisplay(desk) };
+  const ids = (await run('wmctrl', ['-l'], env)).split('\n').map(l => l.split(/\s+/)[0]).filter(Boolean);
+  if (!ids.some(x => hex(x) === hex(id))) throw new Gone('that window is gone');
+  const args = op === 'focus' ? ['-i', '-a', id] : op === 'close' ? ['-i', '-c', id] : ['-i', '-r', id, '-b', 'toggle,maximized_vert,maximized_horz'];
+  await run('wmctrl', args, env);
+  if (op === 'maximize') await run('wmctrl', ['-i', '-a', id], env); // and in front, as a click on its button would
+}
+
+// macOS: System Events through osascript (JavaScript for Automation).
+
+/** Runs a JXA script with args (JSON), and returns what it printed, parsed. */
+async function jxa(script: string, args: unknown = null): Promise<any> {
+  const out = await run('osascript', ['-l', 'JavaScript', '-e', `function run(argv) { const A = JSON.parse(argv[0]); ${script} }`, JSON.stringify(args)], {}, 15_000);
+  return JSON.parse(out.trim() || 'null');
+}
+
+const NO_ACCESS = /not allowed assistive access|-1719|-25211/;
+export const MAC_NOTE = "To list, maximize and close the Mac's windows, allow Otto in System Settings → Privacy & Security → Accessibility (the app is node).";
+
+async function macList(): Promise<Windows> {
+  const r = await jxa(`
+    const se = Application('System Events');
+    const procs = se.processes.whose({ backgroundOnly: false })();
+    const apps = [], wins = [];
+    let denied = false;
+    for (const p of procs) {
+      let name, pid, front, bundle;
+      try { name = p.name(); pid = p.unixId(); front = p.frontmost(); bundle = p.bundleIdentifier(); } catch (e) { continue; }
+      if (!p.visible()) continue;
+      apps.push({ name, pid, front, bundle });
+      if (denied) continue;
+      try {
+        const ws = p.windows();
+        ws.forEach((w, i) => {
+          let sub = '';
+          try { sub = w.subrole(); } catch (e) {}
+          if (sub && sub !== 'AXStandardWindow') return;
+          let title = '', main = false, min = false;
+          try { title = w.name() || ''; } catch (e) {}
+          try { main = w.attributes.byName('AXMain').value(); } catch (e) {}
+          try { min = w.attributes.byName('AXMinimized').value(); } catch (e) {}
+          wins.push({ pid, index: i, app: name, title, active: front && main && !min, minimized: min });
+        });
+      } catch (e) { if (/assistive|-1719|-25211/.test(String(e))) denied = true; }
+    }
+    return JSON.stringify({ apps, wins, denied });`);
+  if (r.denied) {
+    // The apps alone: bringing one to the front needs no permission (open -b)
+    const windows = (r.apps as any[]).map(a => ({ id: `app:${a.bundle || a.name}`, app: a.name, title: '', active: !!a.front }));
+    return { platform: 'mac', windows, active: windows.find(w => w.active)?.id ?? null, can: { windows: false, maximize: false, close: false }, note: MAC_NOTE };
+  }
+  const windows: Win[] = (r.wins as any[]).map(w => ({ id: `${w.pid}:${w.index}:${w.title}`, app: w.app, title: w.title, active: w.active }));
+  // An app in front with no window of its own (Finder with none open) still says which app is in front
+  for (const a of r.apps as any[]) if (!windows.some(w => w.app === a.name)) windows.push({ id: `app:${a.bundle || a.name}`, app: a.name, title: '', active: !!a.front });
+  return { platform: 'mac', windows, active: windows.find(w => w.active)?.id ?? null, can: { windows: true, maximize: true, close: true } };
+}
+
+/** A window's size before it was maximized here, to put it back on the next maximize: by id. */
+const before = new Map<string, { position: number[]; size: number[] }>();
+
+async function macAct(op: string, id: string): Promise<void> {
+  if (id.startsWith('app:')) {
+    if (op !== 'focus') throw Object.assign(new Error('that is an app, not a window'), { status: 400 });
+    const app = id.slice(4);
+    await run('open', app.includes('.') && !app.includes(' ') ? ['-b', app] : ['-a', app]);
+    return;
+  }
+  const m = id.match(/^(\d+):(\d+):(.*)$/s);
+  if (!m) throw Object.assign(new Error('not a window id'), { status: 400 });
+  const saved = before.get(id);
+  try {
+    const r = await jxa(`
+      ObjC.import('AppKit');
+      const se = Application('System Events');
+      const p = se.processes.whose({ unixId: A.pid })()[0];
+      if (!p) return JSON.stringify({ gone: true });
+      const ws = p.windows();
+      // The same window: at its index with its title, else the one with its title
+      let w = ws[A.index];
+      if (!w || (w.name() || '') !== A.title) w = ws.find(x => (x.name() || '') === A.title);
+      if (!w) return JSON.stringify({ gone: true });
+      if (A.op === 'close') {
+        const b = w.buttons.whose({ subrole: 'AXCloseButton' })();
+        if (!b.length) return JSON.stringify({ error: "that window can't be closed" });
+        b[0].click();
+        return JSON.stringify({ ok: true });
+      }
+      p.frontmost = true;
+      try { w.actions.byName('AXRaise').perform(); } catch (e) {}
+      if (A.op === 'focus') return JSON.stringify({ ok: true });
+      // Maximize: the screen's visible frame (Cocoa counts from the bottom; System Events from the top)
+      const full = $.NSScreen.screens.objectAtIndex(0).frame, vis = $.NSScreen.mainScreen.visibleFrame;
+      const want = { position: [vis.origin.x, full.size.height - vis.origin.y - vis.size.height], size: [vis.size.width, vis.size.height] };
+      const now = { position: w.position(), size: w.size() };
+      const close = (a, b) => Math.abs(a[0] - b[0]) < 12 && Math.abs(a[1] - b[1]) < 12;
+      if (close(now.position, want.position) && close(now.size, want.size) && A.saved) {
+        w.position = A.saved.position; w.size = A.saved.size;
+        return JSON.stringify({ ok: true, restored: true });
+      }
+      w.position = want.position; w.size = want.size;
+      return JSON.stringify({ ok: true, was: now });`, { pid: Number(m[1]), index: Number(m[2]), title: m[3], op, saved: saved ?? null });
+    if (r?.gone) throw new Gone('that window is gone');
+    if (r?.error) throw Object.assign(new Error(r.error), { status: 409 });
+    if (op === 'maximize') { if (r.was) before.set(id, r.was); else before.delete(id); }
+  } catch (e: any) {
+    if (NO_ACCESS.test(String(e.message))) throw Object.assign(new Error(MAC_NOTE), { status: 403 });
+    throw e;
+  }
+}
