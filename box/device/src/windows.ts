@@ -104,18 +104,21 @@ export const MAC_NOTE = "To list, maximize and close the Mac's windows, allow Ot
 async function macList(): Promise<Windows> {
   const r = await jxa(`
     const se = Application('System Events');
-    const procs = se.processes.whose({ backgroundOnly: false })();
+    // Each property for all of them at once, in order: an element looked up one by one goes by its name, and two of
+    // one app (a second Chrome) would both be the first
+    const all = se.processes.whose({ backgroundOnly: false });
+    const names = all.name(), pids = all.unixId(), fronts = all.frontmost(), shown = all.visible(), bundles = all.bundleIdentifier();
     const apps = [], wins = [];
     let denied = false;
-    for (const p of procs) {
-      let name, pid, front, bundle;
-      try { name = p.name(); pid = p.unixId(); front = p.frontmost(); bundle = p.bundleIdentifier(); } catch (e) { continue; }
-      if (!p.visible()) continue;
-      apps.push({ name, pid, front, bundle });
-      if (denied) continue;
+    names.forEach((name, i) => {
+      if (!shown[i]) return;
+      const pid = pids[i], front = fronts[i];
+      apps.push({ name, pid, front, bundle: bundles[i] });
+      if (denied) return;
       try {
+        const p = se.processes.whose({ unixId: pid })()[0];
         const ws = p.windows();
-        ws.forEach((w, i) => {
+        ws.forEach((w, j) => {
           let sub = '';
           try { sub = w.subrole(); } catch (e) {}
           if (sub && sub !== 'AXStandardWindow') return;
@@ -123,10 +126,10 @@ async function macList(): Promise<Windows> {
           try { title = w.name() || ''; } catch (e) {}
           try { main = w.attributes.byName('AXMain').value(); } catch (e) {}
           try { min = w.attributes.byName('AXMinimized').value(); } catch (e) {}
-          wins.push({ pid, index: i, app: name, title, active: front && main && !min, minimized: min });
+          wins.push({ pid, index: j, app: name, title, active: front && main && !min, minimized: min });
         });
       } catch (e) { if (/assistive|-1719|-25211/.test(String(e))) denied = true; }
-    }
+    });
     return JSON.stringify({ apps, wins, denied });`);
   // Two of one app (a second Chrome with its own profile): each named by its profile, so they can be told apart
   const twice = new Set((r.apps as any[]).map(a => a.name).filter((n, i, all) => all.indexOf(n) !== i));
