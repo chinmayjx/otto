@@ -548,8 +548,10 @@ fun ChatsScreen(model: DevicesModel) {
     if (machine != null && machines.none { it.first == machine }) machine = null
     val mine = { c: ChatItem -> machine == null || c.device == machine }
     val q = model.query.trim()
-    val searchingNow = q.length >= 2
-    val shownFor = model.searched // the words the results on screen are for (until the new ones replace them)
+    // What's on screen changes only when a search has answered (or the box is cleared): typing alone keeps it, the
+    // loader at the top saying a search is on. shownFor: the words the results on screen are for; none, the list.
+    val shownFor = model.searched
+    val searchingNow = shownFor.isNotEmpty()
     val list = model.chats.filter(mine)
     // Pinned: each one as listed now, else as it was last seen (an older chat than the list reaches)
     val known = machines.map { it.first }.toSet()
@@ -563,7 +565,7 @@ fun ChatsScreen(model: DevicesModel) {
     val recent = rest.filter { it.lastActive >= startOfYesterday }
     val earlier = rest.filter { it.lastActive < startOfYesterday }
     // A search: what the machines found, with the chats here whose name or folder match, for the same words
-    val results = if (!searchingNow || shownFor.isEmpty()) emptyList() else {
+    val results = if (!searchingNow) emptyList() else {
         val needle = shownFor.lowercase()
         val here = (model.chats + pinned).distinctBy { model.key(it) }.filter {
             it.label.lowercase().contains(needle) || folderName(it.cwd)?.lowercase()?.contains(needle) == true
@@ -578,13 +580,9 @@ fun ChatsScreen(model: DevicesModel) {
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(2.dp)) {
-                if (model.busy && !model.fetched && list.isEmpty() && !searchingNow) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                if ((model.busy && !model.fetched && list.isEmpty()) || model.searching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
             SearchBox(model.query, onChange = { model.search(it) })
-            // Searching: a loader under the box (the last results stay below it until the new ones replace them)
-            if (searchingNow) Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(2.dp)) {
-                if (model.searching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-            }
             // The machine filter stays put above the list (it's the main filter), rather than scrolling away under the top bar
             if (machines.size > 1) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)) {
@@ -601,11 +599,8 @@ fun ChatsScreen(model: DevicesModel) {
                     val onLong = { c: ChatItem -> sheets.show { ChatSheet(c, model, sheets) { ui.launch { listState.animateScrollToItem(0) } } } }
                     if (searchingNow) {
                         item(key = "h:results") { SectionHeader("Results", if (results.isEmpty()) null else "${results.size}") }
-                        when {
-                            results.isNotEmpty() -> item(key = "g:results") { Group(results, model, machine == null, shownFor, onLong) }
-                            model.searching || shownFor != q -> item { Empty("Searching…") }
-                            else -> item { Empty("No chats mention \"$q\".") }
-                        }
+                        if (results.isNotEmpty()) item(key = "g:results") { Group(results, model, machine == null, shownFor, onLong) }
+                        else item { Empty("No chats mention \"$shownFor\".") }
                         return@LazyColumn
                     }
                     when {
