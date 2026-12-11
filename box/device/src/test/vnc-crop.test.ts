@@ -115,7 +115,8 @@ test('lid open: the app is told the halved size, and its pointer and requests ar
   assert.deepEqual(at(up[0]), [0, 0]);
   assert.deepEqual(at(up[1]), [201, 101]); // the middle of its 2x2 block
   assert.deepEqual(at(up[2]), [3023, 1963]); // the last pixel: macOS's edges
-  assert.deepEqual([...up[3]], [3, 1, 0, 0, 0, 0, 3024 >> 8, 3024 & 255, 1964 >> 8, 1964 & 255]);
+  // What changed is asked of the whole framebuffer (Screen Sharing stops answering for a part of it)
+  assert.deepEqual([...up[3]], [3, 1, 0, 0, 0, 0, 4624 >> 8, 4624 & 255, 1964 >> 8, 1964 & 255]);
   // The Mobile/Desktop button: turned down (status 1), at the size it is, and Otto's display left alone.
   assert.equal(sent.length, 1);
   const r = sent[0].subarray(4);

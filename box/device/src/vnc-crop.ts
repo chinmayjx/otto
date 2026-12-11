@@ -402,6 +402,17 @@ export class Cropper {
 
   /** An update request from the app, for its part of the (shrunk) display, in the server's terms. */
   request(incremental: boolean, a: Rect = { x: 0, y: 0, w: this.out.w, h: this.out.h }): Buffer {
+    // What changed: asked of the whole framebuffer, whatever the app asked of. macOS Screen Sharing answers an
+    // incremental request for part of it (the Mac's own screen, beside Otto's) a few times and then never again
+    // (2026-12-11, lid open: 4 updates in 75 s against 173 for the whole); the rest is cut away here anyway.
+    if (incremental && this.fb.w && this.fb.h) {
+      const m = Buffer.alloc(10);
+      m[0] = 3;
+      m[1] = 1;
+      m.writeUInt16BE(this.fb.w, 6);
+      m.writeUInt16BE(this.fb.h, 8);
+      return m;
+    }
     const k = this.k;
     const x = Math.min(a.x * k, this.src.w), y = Math.min(a.y * k, this.src.h);
     const m = Buffer.alloc(10);
