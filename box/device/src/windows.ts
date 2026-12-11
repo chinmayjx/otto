@@ -128,14 +128,23 @@ async function macList(): Promise<Windows> {
       } catch (e) { if (/assistive|-1719|-25211/.test(String(e))) denied = true; }
     }
     return JSON.stringify({ apps, wins, denied });`);
+  // Two of one app (a second Chrome with its own profile): each named by its profile, so they can be told apart
+  const twice = new Set((r.apps as any[]).map(a => a.name).filter((n, i, all) => all.indexOf(n) !== i));
+  const named = new Map<number, string>();
+  await Promise.all((r.apps as any[]).filter(a => twice.has(a.name)).map(async a => {
+    const cmd = await run('ps', ['-o', 'command=', '-p', String(a.pid)]).catch(() => '');
+    const dir = cmd.match(/--user-data-dir=(\S+)/)?.[1];
+    named.set(a.pid, dir ? `${a.name} · ${dir.split('/').pop()!.replace(/^\./, '')}` : a.name);
+  }));
+  const appRow = (a: any): Win => ({ id: `app:${a.pid}:${a.bundle || a.name}`, app: named.get(a.pid) ?? a.name, title: '', active: !!a.front });
   if (r.denied) {
     // The apps alone: bringing one to the front needs no permission (open -b)
-    const windows = (r.apps as any[]).map(a => ({ id: `app:${a.bundle || a.name}`, app: a.name, title: '', active: !!a.front }));
+    const windows = (r.apps as any[]).map(appRow);
     return { platform: 'mac', windows, active: windows.find(w => w.active)?.id ?? null, can: { windows: false, maximize: false, close: false }, note: MAC_NOTE };
   }
-  const windows: Win[] = (r.wins as any[]).map(w => ({ id: `${w.pid}:${w.index}:${w.title}`, app: w.app, title: w.title, active: w.active }));
-  // An app in front with no window of its own (Finder with none open) still says which app is in front
-  for (const a of r.apps as any[]) if (!windows.some(w => w.app === a.name)) windows.push({ id: `app:${a.bundle || a.name}`, app: a.name, title: '', active: !!a.front });
+  const windows: Win[] = (r.wins as any[]).map(w => ({ id: `${w.pid}:${w.index}:${w.title}`, app: named.get(w.pid) ?? w.app, title: w.title, active: w.active }));
+  // An app with no window of its own (Finder with none open) is still there to bring to the front
+  for (const a of r.apps as any[]) if (!(r.wins as any[]).some(w => w.pid === a.pid)) windows.push(appRow(a));
   return { platform: 'mac', windows, active: windows.find(w => w.active)?.id ?? null, can: { windows: true, maximize: true, close: true } };
 }
 
@@ -145,8 +154,12 @@ const before = new Map<string, { position: number[]; size: number[] }>();
 async function macAct(op: string, id: string): Promise<void> {
   if (id.startsWith('app:')) {
     if (op !== 'focus') throw Object.assign(new Error('that is an app, not a window'), { status: 400 });
-    const app = id.slice(4);
-    await run('open', app.includes('.') && !app.includes(' ') ? ['-b', app] : ['-a', app]);
+    const [, pid, app] = id.match(/^app:(\d+):(.+)$/s) ?? [];
+    if (!pid) throw Object.assign(new Error('not an app id'), { status: 400 });
+    // That very process to the front (needs Accessibility), else the app by its bundle (any of its instances)
+    const front = await jxa(`const se = Application('System Events'); const p = se.processes.whose({ unixId: A.pid })()[0];
+      if (!p) return JSON.stringify(false); try { p.frontmost = true; } catch (e) {} delay(0.3); return JSON.stringify(p.frontmost());`, { pid: Number(pid) }).catch(() => false);
+    if (!front) await run('open', app.includes('.') && !app.includes(' ') ? ['-b', app] : ['-a', app]);
     return;
   }
   const m = id.match(/^(\d+):(\d+):(.*)$/s);
