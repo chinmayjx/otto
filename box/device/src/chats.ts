@@ -9,6 +9,9 @@
 //                                     Chats shouldn't wait for every transcript and claude.ai
 //   GET  /sessions/search?q=…&limit=N {sessions}: the chats whose name, folder or conversation mentions q, newest first,
 //                                     each with match (title | text) and a snippet (cli/src/sessions.ts searchSessions)
+//   GET  /memory[?agent=]               {memories}: this machine's agents' memories (envelopes); /memory/show?ref=
+//                                     {ref, text}; /memory/search?q=[&agent=] {memories}; /memory/changes?since=
+//                                     {changes}: its log of changes to them, after since
 //   GET  /sessions/folders?agent=&dir=  {dir, folders}: the folders a new chat in agent can start in, in dir (default:
 //                                     home, or the provider's own start folder)
 //   POST /sessions/start              {agent, cwd, text}: a new chat in that agent (built in, or a provider's), in cwd
@@ -39,6 +42,7 @@
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
+import { listMemories, readLog, searchMemories, showMemory } from '@otto/cli/memory';
 import { deliver, listServers, listSessions, openChat, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
@@ -132,7 +136,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         log(`desktop: unlocked from the phone: ${ok ? 'unlocked' : 'still locked'}`);
         return ok ? send(200, { unlocked: true }) : send(502, "the password went in, but the Mac is still locked (is it the Mac's login password?)");
       }
-      if ((u.pathname.startsWith('/sessions') || u.pathname.startsWith('/servers')) && !config.chats) return send(404, `${config.name} has no chats`);
+      if ((u.pathname.startsWith('/sessions') || u.pathname.startsWith('/servers') || u.pathname.startsWith('/memory')) && !config.chats) return send(404, `${config.name} has no chats`);
       if (u.pathname === '/servers' && req.method === 'GET') return send(200, { servers: await listServers() });
       if (u.pathname === '/servers/start' || u.pathname === '/servers/stop') {
         if (req.method !== 'POST') return send(405, 'POST only');
@@ -143,6 +147,14 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         stale();
         log(`servers: ${start ? 'started' : 'stopped'} ${s.cwd}`);
         return send(200, s);
+      }
+      // Memory: this machine's agents' memories, and its log of changes (cli/src/memory.ts)
+      if (u.pathname.startsWith('/memory') && req.method === 'GET') {
+        const agent = u.searchParams.get('agent') || undefined;
+        if (u.pathname === '/memory') return send(200, { memories: await listMemories(agent) });
+        if (u.pathname === '/memory/show') return send(200, { ref: u.searchParams.get('ref'), text: await showMemory(u.searchParams.get('ref') ?? '') });
+        if (u.pathname === '/memory/search') return send(200, { memories: await searchMemories(u.searchParams.get('q') ?? '', agent) });
+        if (u.pathname === '/memory/changes') return send(200, { changes: readLog(Number(u.searchParams.get('since')) || 0) });
       }
       if (u.pathname === '/sessions/folders' && req.method === 'GET') {
         const agent = u.searchParams.get('agent') ?? '';

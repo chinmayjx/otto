@@ -24,6 +24,7 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   GET    /devices/<name>/sessions/search?q=…[&limit=N]  its chats that mention q (name, folder, conversation):
 //                                             {sessions}, each with match and snippet
+//   GET    /devices/<name>/memory[/show|/search|/changes]?…  its agents' memories, and its log of changes to them
 //   GET    /devices/<name>/sessions/folders?agent=…[&dir=…]  the folders a new chat in agent can start in: {dir, folders}
 //   POST   /devices/<name>/sessions/start     {agent, cwd, text}: a new chat there, in that agent (one of its info's
 //                                             starts), in cwd, text its first message: {agent, id, cwd, url?, how}, url
@@ -278,7 +279,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search|\/start|\/folders)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search|\/start|\/folders)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -297,6 +298,13 @@ export class Devices implements DeviceCheck {
       return send(405, 'GET or DELETE'), true;
     }
     let r;
+    // Its agents' memories and its log of changes to them (box/device/src/chats.ts): read only
+    if (sessions.startsWith('/memory')) {
+      if (req.method !== 'GET') return send(405, 'GET only'), true;
+      r = await this.request(name, 'GET', `${sessions}${u.search}`, undefined, 30_000);
+      send(r.status, r.body);
+      return true;
+    }
     if (sessions.startsWith('/servers')) {
       // Its Remote Control servers: listed, started and stopped (box/device/src/chats.ts).
       if (sessions === '/servers') {
