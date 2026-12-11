@@ -1563,10 +1563,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             head.letterSpacing = 0.04f
             head.setPadding(dp(10), dp(8), dp(10), dp(3))
             list.addView(head)
-            for (w in group) {
-                val sub = if (w.optBoolean("maximized")) "Maximized" else null
-                list.addView(menuItem(R.drawable.ccm_tab_desktop, w.optString("title").ifEmpty { app }, sub, w.optBoolean("active"), pick(w), null))
-            }
+            for (w in group) list.addView(menuItem(R.drawable.ccm_tab_desktop, w.optString("title").ifEmpty { app }, null, w.optBoolean("active"), pick(w), null))
         }
         if (s.has("note")) note(s.optString("note"))
     }
