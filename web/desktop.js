@@ -17,8 +17,8 @@
 //   long-press, release      right click
 // Each gesture leaves a trail that fades (Trail, below): a dot and a ring where a click landed (a right click in its
 // own colour), the finger's path for a drag or a scroll, so it's plain whether and where a touch went through.
-// The app's bar above it shows the app and window in front, with the others in its menu to switch to, and maximize and
-// close for the one in front (windows.ts on the machine).
+// The app's bar above it shows the app and window in front, with the others in its menu (one opened from there comes
+// maximized), and a ⋮ menu to maximize or restore it, close it or quit its app (windows.ts on the machine).
 // ⌨ opens the phone's keyboard, with Esc, Tab, Ctrl, ⌘ and arrows above it. Ctrl and ⌘ hold for the next key (both for
 // Ctrl+⌘+F); ⌘ is Super, which a Mac takes as Command (⌘ Space: Spotlight).
 //
@@ -455,7 +455,8 @@ export async function desktop({ device = '', box = '' } = {}) {
 
   // Windows: the desktop's apps and windows for the app's Desktop bar (Screen.kt showDesktop): the one in front as
   // the bar's title, the rest in its menu, and maximize and close beside it. Asked every few seconds, and at once
-  // after an action or when the app asks (window.ccmDesktop(): the menu opened); acting: ccmDesktop(op, id).
+  // after an action or when the app asks (window.ccmDesktop(): the menu opened); acting: ccmDesktop(op, id), op one of
+  // focus, open (maximized), maximize, close, quit (box/device/src/windows.ts).
   let winBusy = false;
   const windows = async () => {
     if (gone || winBusy || !device) return;
@@ -466,7 +467,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     if (op) {
       const r = await deviceWindow(device, op, id);
       if (r.status !== 200) nativeSend('desktopBar', { state: { error: (r.text || `the hub said ${r.status}`).trim() } });
-      setTimeout(windows, op === 'close' ? 600 : 250); // a closing app may ask to save first
+      setTimeout(windows, op === 'close' || op === 'quit' ? 800 : 250); // a closing app may ask to save first
     }
     await windows();
   };

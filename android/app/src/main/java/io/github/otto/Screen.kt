@@ -206,12 +206,9 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
     private var refocus = false // the window's next focus goes on to the section in view (see Root.onWindowFocusChanged)
     private var terminalState: JSONObject? = null
     private var terminalList: LinearLayout? = null
-    // Desktop: the machine's windows as the page last said (web/desktop.js), its menu while open, and the bar's buttons
-    // for the window in front
+    // Desktop: the machine's windows as the page last said (web/desktop.js), and its menu while open
     private var desktopState: JSONObject? = null
     private var desktopList: LinearLayout? = null
-    private lateinit var deskMax: ImageView
-    private lateinit var deskClose: ImageView
 
     init {
         scrim.setBackgroundColor(0x80000000.toInt())
@@ -363,19 +360,6 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         tabsButton.contentDescription = "Tabs"
         onPress(tabsButton) { tabsMenu() }
         bar.addView(tabsButton, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(2) })
-        // Desktop: maximize and close for the window in front, beside its block (as its title bar's buttons)
-        deskMax = icon(R.drawable.ccm_maximize, BrowserService.TEXT)
-        deskMax.scaleType = ImageView.ScaleType.CENTER
-        deskMax.background = pressable(dp(20))
-        deskMax.contentDescription = "Maximize the window in front"
-        onPress(deskMax) { desktopAct("maximize") }
-        bar.addView(deskMax, LinearLayout.LayoutParams(dp(38), dp(40)).apply { marginStart = dp(4) })
-        deskClose = icon(R.drawable.ccm_close, BrowserService.TEXT)
-        deskClose.scaleType = ImageView.ScaleType.CENTER
-        deskClose.background = pressable(dp(20))
-        deskClose.contentDescription = "Close the window in front"
-        onPress(deskClose) { desktopAct("close") }
-        bar.addView(deskClose, LinearLayout.LayoutParams(dp(38), dp(40)))
         // Browser: find in page: the query, "2 of 5", previous, next, done.
         findRow.gravity = Gravity.CENTER_VERTICAL
         findRow.visibility = View.GONE
@@ -468,7 +452,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         more.scaleType = ImageView.ScaleType.CENTER
         more.background = pressable(dp(20))
         more.contentDescription = "Options"
-        onPress(more) { if (viewer != null) viewerMenu() else optionsMenu() }
+        onPress(more) { if (viewer != null) viewerMenu() else if (tab == DESKTOP) desktopOptions() else optionsMenu() }
         bar.addView(more, LinearLayout.LayoutParams(dp(36), dp(40)).apply { marginStart = dp(2) })
         // Files' buttons, on the right: each runs the page's ccmFiles(action). They keep their places (Up and Home dim
         // when they don't apply) so nothing moves under a finger; the page says what applies (AppWeb op "filesBar").
@@ -1134,15 +1118,13 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         // windows are blocks.
         tabBlock.background = if (v) pressable(dp(9)) else rounded(BrowserService.FIELD, dp(9))
         tabChevron.visibility = if (!v && (tab == TERMINAL || tab == DESKTOP)) View.VISIBLE else View.GONE
-        deskMax.visibility = if (!v && tab == DESKTOP) View.VISIBLE else View.GONE
-        deskClose.visibility = deskMax.visibility
         tabsButton.visibility = if (plain) View.VISIBLE else View.GONE
         findRow.visibility = if (browser && finding) View.VISIBLE else View.GONE
         addressRow.visibility = if (browser && editing) View.VISIBLE else View.GONE
         editPanel.visibility = addressRow.visibility
         filesButtons.visibility = if (!v && tab == FILES) View.VISIBLE else View.GONE
         home.visibility = if (v) View.VISIBLE else View.GONE
-        more.visibility = if ((v && viewerBar != null) || plain) View.VISIBLE else View.GONE
+        more.visibility = if ((v && viewerBar != null) || plain || (!v && tab == DESKTOP)) View.VISIBLE else View.GONE
         if (v) showViewerTab() else if (tab == TERMINAL) showTerminals() else if (tab == DESKTOP) showDesktop() else if (tab == BROWSER) showTabs()
     }
 
@@ -1482,25 +1464,55 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         tabBlock.contentDescription = "Desktop windows"
         tabCount.text = all.size.toString()
         tabCount.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
-        // The buttons work on a window in front; an app alone (a Mac without Accessibility) has none to work on
-        val can = s?.optJSONObject("can")
-        val window = cur != null && !cur.optString("id").startsWith("app:")
-        for ((b, what) in listOf(deskMax to "maximize", deskClose to "close")) {
-            val on = window && can?.optBoolean(what) == true
-            b.isEnabled = on
-            b.alpha = if (on) 1f else 0.35f
-        }
         if (desktopList != null) fillDesktopList()
     }
 
-    /** Maximize or close the window in front (the page asks its machine; the bar follows from its next list). */
-    private fun desktopAct(op: String) {
-        val cur = desktopState?.optJSONArray("windows")?.let { a -> (0 until a.length()).map { a.optJSONObject(it) } }
-            ?.firstOrNull { it.optBoolean("active") } ?: return
-        desktop.evaluateJavascript("window.ccmDesktop?.(${JSONObject.quote(op)}, ${JSONObject.quote(cur.optString("id"))})", null)
+    /** The window (or app) in front, as the page last said. */
+    private fun desktopFront(): JSONObject? = desktopState?.optJSONArray("windows")?.let { a -> (0 until a.length()).map { a.optJSONObject(it) } }
+        ?.firstOrNull { it.optBoolean("active") }
+
+    /** Asks the page to have its machine do op to a window (the bar follows from its next list). */
+    private fun desktopAct(op: String, id: String) =
+        desktop.evaluateJavascript("window.ccmDesktop?.(${JSONObject.quote(op)}, ${JSONObject.quote(id)})", null)
+
+    /**
+     * The Desktop's ⋮: for the window in front, Maximize (Restore size when it is), Close window, and Quit its app. A
+     * window opened from the block's menu comes maximized, so these are for the rest. An app alone (a Mac that hasn't
+     * allowed Accessibility, which lists no windows) can only be quit.
+     */
+    private fun desktopOptions() {
+        val cur = desktopFront()
+        val box = menuBox()
+        if (cur == null) {
+            box.addView(line(13f, BrowserService.MUTED).apply {
+                text = if (desktopState?.has("error") == true) desktopState!!.optString("error") else "No window in front"
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            })
+            showMenu(box, dp(264), false)
+            return
+        }
+        val id = cur.optString("id")
+        val app = cur.optString("app")
+        val can = desktopState?.optJSONObject("can")
+        val window = !id.startsWith("app:")
+        fun item(icon: Int, name: String, sub: String?, op: String) =
+            box.addView(menuItem(icon, name, sub, false, { menu?.dismiss(); desktopAct(op, id) }, null))
+        if (window && can?.optBoolean("maximize") == true) {
+            if (cur.optBoolean("maximized")) item(R.drawable.ccm_maximize, "Restore size", "As it was before", "maximize")
+            else item(R.drawable.ccm_maximize, "Maximize", "Fill the screen", "maximize")
+        }
+        if (window && can?.optBoolean("close") == true) item(R.drawable.ccm_close, "Close window", cur.optString("title").ifEmpty { null }, "close")
+        item(R.drawable.ccm_power, "Quit $app", "It may ask to save first", "quit")
+        if (desktopState?.has("note") == true) box.addView(line(12f, BrowserService.MUTED).apply {
+            isSingleLine = false
+            maxLines = 4
+            text = desktopState!!.optString("note")
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+        })
+        showMenu(box, dp(288), false)
     }
 
-    /** The Desktop block's menu: the machine's apps and their windows, the one in front marked; a tap brings one in front. */
+    /** The Desktop block's menu: the machine's apps and their windows, the one in front marked; a tap opens one, maximized. */
     private fun desktopMenu() {
         desktop.evaluateJavascript("window.ccmDesktop?.()", null)
         val box = menuBox()
@@ -1535,8 +1547,9 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         val all = (0 until wins.length()).map { wins.optJSONObject(it) }
         for (app in all.map { it.optString("app") }.distinct()) {
             val group = all.filter { it.optString("app") == app }
+            // Opened from here: to the front, maximized (the ⋮ menu puts it back to its size)
             val pick = { w: JSONObject -> {
-                desktop.evaluateJavascript("window.ccmDesktop?.('focus', ${JSONObject.quote(w.optString("id"))})", null)
+                desktopAct("open", w.optString("id"))
                 menu?.dismiss()
                 Unit
             } }
