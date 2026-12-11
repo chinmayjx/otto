@@ -38,7 +38,7 @@ before(async () => {
   process.env.OTTO_CONFIG = path.join(root, 'config.toml');
   fs.writeFileSync(process.env.OTTO_CONFIG, `[providers.fakecode]\nlabel = "FakeCode"\ncommand = "${process.execPath} '${fake}'"\n`);
   const { chatsServer } = await import('../chats.js');
-  api = chatsServer({ name: 'box', chats: true, cwd: root, forward: {}, execFrom: [] } as any, () => {});
+  api = chatsServer({ name: 'box', chats: true, cwd: root, forward: {} } as any, () => {});
   await new Promise<void>(r => api.listen(0, '127.0.0.1', r));
   port = (api.address() as any).port;
 });

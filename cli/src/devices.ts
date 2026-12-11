@@ -137,7 +137,7 @@ function doorSocket(hub: string): net.Socket {
 /** The config file with its [device] section replaced by `section`. */
 export function withSection(text: string, section: string): string {
   const lines = text.split('\n'), out: string[] = [], kept: string[] = [];
-  // What setup writes is replaced; the rest of the old [device] (exec_from, chats = false, ...) stays.
+  // What setup writes is replaced; the rest of the old [device] (exec = false, chats = false, ...) stays.
   const ours = /^\s*(name|relay|port|pipe_port|key_file|token_file|local_port)\s*=/;
   let inDevice = false;
   for (const l of lines) {

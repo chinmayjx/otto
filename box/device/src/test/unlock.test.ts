@@ -51,7 +51,7 @@ test('a nonce is ours, used once, and the signature must be over this machine an
 function config(over: Partial<DeviceConfig>): DeviceConfig {
   return {
     name: 'mac', relay: 'hub', port: 9401, pipePort: 9402, token: null, tokenFile: '', keyFile: '',
-    localPort: 9334, cwd: '/tmp', chats: true, exec: true, execFrom: [], files: true, terminal: true,
+    localPort: 9334, cwd: '/tmp', chats: true, exec: true, files: true, terminal: true,
     terminalSession: 'phone', status: true, desktopVnc: '127.0.0.1:1', desktopPasswordFile: null, desktopUser: null,
     desktopDisplay: { w: 1080, h: 2160 }, botsPort: null, forward: {}, ...over,
   };

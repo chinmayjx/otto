@@ -95,6 +95,8 @@
                 <data android:host="*.ts.net" />
                 <!-- the hub (devbox-hub): its front page, desktop, terminal and files -->
                 <data android:path="/" />
+                <!-- a link into the app (otto link: /go/<machine>/…), on a tailnet door -->
+                <data android:pathPrefix="/go/" />
                 <data android:pathPrefix="/desktop" />
                 <data android:pathPrefix="/terminal" />
                 <data android:pathPrefix="/files" />

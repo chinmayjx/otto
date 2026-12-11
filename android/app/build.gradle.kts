@@ -8,8 +8,8 @@ plugins {
 }
 
 // Nothing personal is built in: the box, its ports, tokens and hosts come from pairing (otto pair). The one
-// build-time option is otto.extraLinkHosts: hosts outside *.ts.net whose artifact links the app should open,
-// such as an artifact hub's public domain (Android only lets an app claim the hosts its manifest lists).
+// build-time option is otto.extraLinkHosts: hosts outside *.ts.net whose artifact links (/a/, /p/, /v/) and links
+// into the app (/go/, otto link) the app should open, such as an artifact hub's public domain and the hub's door (Android only lets an app claim the hosts its manifest lists).
 // Set it with -Potto.extraLinkHosts=a.example.com,b.example.com, or in local.properties (not committed).
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
@@ -95,6 +95,7 @@ $hosts
                 <data android:pathPrefix="/a/" />
                 <data android:pathPrefix="/p/" />
                 <data android:pathPrefix="/v/" />
+                <data android:pathPrefix="/go/" />
             </intent-filter>"""
     val text = source.readText()
     val marker = "<!-- otto.extraLinkHosts -->"

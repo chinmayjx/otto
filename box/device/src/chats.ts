@@ -12,7 +12,7 @@
 //                                     answers; with a provider's agent, that chat (id) made ready by its provider
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
 //   POST /servers/start|stop          {cwd}: starts or stops one; the server's row
-//   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who (exec_from: who may)
+//   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who
 //   GET  /files/…                     this machine's files (files.ts)
 //   GET  /status                      how it's doing (status.ts)
 //   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
@@ -32,14 +32,15 @@ import { serveFiles } from './files.js';
 import { serveForward } from './forward.js';
 import { status } from './status.js';
 import { attachTerminal } from './terminal.js';
-import { configPath, type DeviceConfig } from './config.js';
+import type { DeviceConfig } from './config.js';
 
 const CACHE_MS = 5000;
 
 export function chatsServer(config: DeviceConfig, log = console.log): http.Server {
-  // Who may run commands here (otto exec): itself, the hub's CLI when this is the hub, and those in exec_from.
-  const takesFrom = (from: string) => !!from && (from === config.name.toLowerCase() || config.execFrom.includes(from)
-    || (from === 'hub' && config.localPort === null));
+  // Who may run commands here (otto exec): any of the owner's machines, as the relay names it. No per-machine list:
+  // the assistant on the hub needs every machine anyway, and it can already start a chat on any of them, so a list
+  // only made the machines ask each other's leave. A machine is cut off by revoking its key; exec = false turns it off here.
+  const takesFrom = (from: string) => !!from;
   let cached: { since: number; at: number; list: any[] } | null = null;
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
@@ -119,7 +120,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         const from = String(req.headers['x-otto-from'] ?? '').toLowerCase();
         if (!takesFrom(from)) {
           log(`exec: refused ${from || 'someone unnamed'}`);
-          return send(403, `${config.name} doesn't take commands from ${from || 'an unnamed caller'}: on ${config.name}, add "${from}" to exec_from in [device] of ${configPath()}, then restart otto-device`);
+          return send(403, `${config.name} takes commands only from a machine the relay names`);
         }
         const r = await run(body.command, body.cwd, Number(body.timeout) || 60, from);
         log(`exec: from ${from}: ${body.command.slice(0, 80)} → ${r.timedOut ? 'timed out' : r.code ?? r.signal} in ${r.ms} ms`);

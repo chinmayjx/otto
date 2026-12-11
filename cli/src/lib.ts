@@ -21,7 +21,7 @@ export interface Config {
 
 export const configFile = () => process.env.OTTO_CONFIG || path.join(home, '.config/otto/config.toml');
 
-function readToml(file: string): Record<string, any> {
+export function readToml(file: string): Record<string, any> {
   try { return parse(fs.readFileSync(file, 'utf8')) as Record<string, any>; } catch (e: any) {
     if (e.code !== 'ENOENT') throw new Error(`${file}: ${e.message}`);
     return {};
