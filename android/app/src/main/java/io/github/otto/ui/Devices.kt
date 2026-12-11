@@ -81,6 +81,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -411,28 +412,40 @@ class DevicesModel(private val ctx: Context) {
         }
     }
 
-    /** The search box changed: every online machine asked (after a pause in typing), each one's finds shown as it answers. */
+    /**
+     * The search box changed: every online machine asked (after a pause in typing). What they find replaces the last
+     * results all at once, when they've all answered (or after a few seconds, the slow ones' added when they do), so
+     * the list doesn't jump about while typing: the last results stay until then, with the loader under the box.
+     */
     fun search(q: String) {
         query = q
         searchJob?.cancel()
         val text = q.trim()
         if (text.length < 2) { found = emptyList(); searched = ""; searching = false; return }
+        searching = true
         searchJob = scope.launch {
             delay(350)
-            searching = true
             val each = mutableMapOf<String, List<ChatItem>>()
+            var shown = false
+            fun show() {
+                found = each.values.flatten().sortedByDescending { it.lastActive }
+                searched = text
+                shown = true
+            }
             try {
                 coroutineScope {
-                    chatMachines(devices).map { name ->
+                    val asks = chatMachines(devices).map { name ->
                         launch {
                             val r = withContext(Dispatchers.IO) { runCatching { DevicesApi.search(name, text) }.getOrNull() }
                             r?.let { runCatching { each[name] = DevicesApi.parseChats(name, it) } }
-                            found = each.values.flatten().sortedByDescending { it.lastActive }
-                            searched = text
+                            if (shown) show() // a slow machine's, after the rest were shown
                         }
-                    }.joinAll()
+                    }
+                    withTimeoutOrNull(6000) { asks.joinAll() }
+                    show()
+                    searching = false
+                    asks.joinAll()
                 }
-                searched = text
             } finally {
                 if (query.trim() == text) searching = false
             }
@@ -535,7 +548,10 @@ fun ChatsScreen(model: DevicesModel) {
     if (machine != null && machines.none { it.first == machine }) machine = null
     val mine = { c: ChatItem -> machine == null || c.device == machine }
     val q = model.query.trim()
-    val searchingNow = q.length >= 2
+    // What's on screen changes only when a search has answered (or the box is cleared): typing alone keeps it, the
+    // loader at the top saying a search is on. shownFor: the words the results on screen are for; none, the list.
+    val shownFor = model.searched
+    val searchingNow = shownFor.isNotEmpty()
     val list = model.chats.filter(mine)
     // Pinned: each one as listed now, else as it was last seen (an older chat than the list reaches)
     val known = machines.map { it.first }.toSet()
@@ -548,13 +564,13 @@ fun ChatsScreen(model: DevicesModel) {
     val startOfYesterday = java.time.LocalDate.now().minusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
     val recent = rest.filter { it.lastActive >= startOfYesterday }
     val earlier = rest.filter { it.lastActive < startOfYesterday }
-    // A search: what the machines found, and (until they answer) the chats here whose name or folder match
+    // A search: what the machines found, with the chats here whose name or folder match, for the same words
     val results = if (!searchingNow) emptyList() else {
-        val needle = q.lowercase()
+        val needle = shownFor.lowercase()
         val here = (model.chats + pinned).distinctBy { model.key(it) }.filter {
             it.label.lowercase().contains(needle) || folderName(it.cwd)?.lowercase()?.contains(needle) == true
         }
-        val theirs = if (model.searched == q) model.found else emptyList()
+        val theirs = model.found
         val keys = theirs.map { model.key(it) }.toSet()
         // A machine's find carries the chat's state as of the search; the list's is newer
         (theirs.map { f -> model.chats.firstOrNull { model.key(it) == model.key(f) }?.copy(match = f.match, snippet = f.snippet) ?: f } +
@@ -564,7 +580,7 @@ fun ChatsScreen(model: DevicesModel) {
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(2.dp)) {
-                if ((model.busy && !model.fetched && list.isEmpty()) || (searchingNow && model.searching)) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                if ((model.busy && !model.fetched && list.isEmpty()) || model.searching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
             SearchBox(model.query, onChange = { model.search(it) })
             // The machine filter stays put above the list (it's the main filter), rather than scrolling away under the top bar
@@ -583,14 +599,8 @@ fun ChatsScreen(model: DevicesModel) {
                     val onLong = { c: ChatItem -> sheets.show { ChatSheet(c, model, sheets) { ui.launch { listState.animateScrollToItem(0) } } } }
                     if (searchingNow) {
                         item(key = "h:results") { SectionHeader("Results", if (results.isEmpty()) null else "${results.size}") }
-                        when {
-                            results.isNotEmpty() -> item(key = "g:results") { Group(results, model, machine == null, q, onLong) }
-                            model.searching || model.searched != q -> item { Empty("Searching…") }
-                            else -> item { Empty("No chats mention \"$q\".") }
-                        }
-                        if (results.isNotEmpty() && (model.searching || model.searched != q)) item(key = "searching") {
-                            Text("Searching what was said…", fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
-                        }
+                        if (results.isNotEmpty()) item(key = "g:results") { Group(results, model, machine == null, shownFor, onLong) }
+                        else item { Empty("No chats mention \"$shownFor\".") }
                         return@LazyColumn
                     }
                     when {
