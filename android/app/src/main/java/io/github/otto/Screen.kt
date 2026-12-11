@@ -1488,7 +1488,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
                 text = if (desktopState?.has("error") == true) desktopState!!.optString("error") else "No window in front"
                 setPadding(dp(10), dp(10), dp(10), dp(10))
             })
-            showMenu(box, dp(264), false)
+            showMenuAtEnd(box, dp(264))
             return
         }
         val id = cur.optString("id")
@@ -1509,7 +1509,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
             text = desktopState!!.optString("note")
             setPadding(dp(10), dp(8), dp(10), dp(6))
         })
-        showMenu(box, dp(288), false)
+        showMenuAtEnd(box, dp(264))
     }
 
     /** The Desktop block's menu: the machine's apps and their windows, the one in front marked; a tap opens one, maximized. */
@@ -1872,10 +1872,15 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         check.visibility = if (on) View.VISIBLE else View.INVISIBLE
         desktopRow.addView(check, LinearLayout.LayoutParams(dp(20), dp(20)))
         item(R.drawable.ccm_open, "Open in Chrome", null, page) { openOutside(url) }
-        showMenu(list, dp(264), false)
+        showMenuAtEnd(list, dp(264))
+    }
+
+    /** A ⋮ menu: under ⋮, at the bar's right end. */
+    private fun showMenuAtEnd(content: View, width: Int) {
+        showMenu(content, width, false)
         menu?.window?.let { w ->
             val lp = w.attributes
-            lp.x = max(dp(8), lp.x + bar.width - dp(16) - dp(264)) // under ⋮, at the bar's right end
+            lp.x = max(dp(8), lp.x + bar.width - dp(16) - width)
             w.attributes = lp
         }
     }
