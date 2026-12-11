@@ -18,7 +18,7 @@ def diagram(m):
     else:
         svg = (SRC / 'diagrams' / f'{name}.svg').read_text().replace('\n', '').replace('aria-label="ALT"', f'aria-label="{html.escape(alt)}"')
     return f'<figure class="fig {name}">{svg}</figure>'
-BASE = 'https://chinmayjain.me/otto/'
+BASE = 'https://getotto.sh/'
 PAGES = [  # slug, nav title, description
     ('index', 'Overview', 'What Otto is, in one minute: the control centre for the AI coding agents on your machines, on your phone.'),
     ('design', 'Design decisions', 'The eight choices that shape Otto, each made against an easier alternative, with the reasoning.'),
@@ -53,7 +53,7 @@ def page(slug, title, desc, body, md_name):
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="{up}style.css?v=9" />
+    <link rel="stylesheet" href="{up}style.css?v=10" />
   </head>
   <body>
     {GLOW}
@@ -84,28 +84,32 @@ def absolute(md, slug):
     """Relative links in a page's Markdown, as absolute URLs (for the text files)."""
     here = BASE + url(slug)
     def fix(m):
-        t = m.group(2)
+        t, frag = (m.group(2).split('#', 1) + [''])[:2] if '#' in m.group(2)[1:] else (m.group(2), '')
         if re.match(r'https?:|#|mailto:', t): return m.group(0)
         parts = [p for p in here[len('https://'):].rstrip('/').split('/')]
         for seg in t.rstrip('/').split('/'):
             if seg == '..': parts.pop()
             elif seg and seg != '.': parts.append(seg)
-        return f'{m.group(1)}(https://{"/".join(parts)}/)'
+        return f'{m.group(1)}(https://{"/".join(parts)}/{"#" + frag if frag else ""})'
     return re.sub(r'(\[[^\]]+\])\(([^)]+)\)', fix, md)
 
 full = ['# Otto: the full documentation\n\n> Otto is the control centre for the AI coding agents on your machines, on your phone. Open source (MIT), '
         'no agent of its own, running on machines you own. Site: ' + BASE + ' · Source: https://github.com/chinmayjx/otto\n']
-index = ['# Otto\n\n> Otto is the control centre for the AI coding agents (Claude Code, Codex, Antigravity, anything that can run a command) '
+index = ['# Otto\n\n> Otto is the control centre for the AI coding agents (Claude Code, Codex, Antigravity, OpenCode, anything that can run a command) '
          'on your laptops and cloud boxes, on your phone. It has no agent of its own, never holds provider credentials, and runs on machines you own. '
          'Open source under MIT, built by Chinmay Jain.\n\n'
          'Machines and the phone dial out to a small always-on hub you run; nothing listens on them and no VPN is needed. '
          'Each machine has its own Ed25519 key and joins only when the owner approves it on the phone. '
-         'Agents use one command, `otto`, to reach the phone\'s screen and browser, the second screen, and the other machines.\n\n## Docs\n']
+         'Agents use one command, `otto`, to reach the phone\'s screen and browser, the second screen, and the other machines.\n\n'
+         'The app lists every agent\'s chats on every machine (any agent can add its own with a small command), opens links agents hand you '
+         'at a file, a terminal window, a desktop or a chat, and shows each machine\'s files, terminal, desktop and status. '
+         '`otto expose` gives a port on any machine its own https address on your domain, behind your hub\'s login.\n\n## Docs\n']
 for slug, title, desc in PAGES:
     raw = (SRC / f'{slug}.md').read_text()
     src = DIAGRAM.sub(lambda m: f'*Diagram: {m.group(1)}*', raw)
     (DOCS / f'{slug}.md').write_text(src)
-    body = markdown.markdown(DIAGRAM.sub(diagram, raw), extensions=['tables', 'fenced_code', 'sane_lists'])
+    body = markdown.markdown(DIAGRAM.sub(diagram, raw), extensions=['tables', 'fenced_code', 'sane_lists', 'toc'])
+    body = body.replace('\\|', '|')  # a pipe escaped inside a table's code
     body = body.replace('<table>', '<div class="table"><table>').replace('</table>', '</table></div>')
     out = DOCS / 'index.html' if slug == 'index' else DOCS / slug / 'index.html'
     out.parent.mkdir(exist_ok=True)

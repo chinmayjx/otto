@@ -1,4 +1,4 @@
-# The project page, site/, on GitHub Pages: chinmayjain.me/otto, through the owner's user site's domain.
+# The project page, site/, on GitHub Pages, served at https://getotto.sh/ (the site root).
 name: Pages
 
 on:

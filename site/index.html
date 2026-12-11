@@ -4,17 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Otto: all your agents, all your machines, one phone</title>
-    <meta name="description" content="Otto is the control centre for the AI agents on your laptops and cloud boxes. See every chat, steer it by tap or by voice, and let agents use your phone." />
+    <meta name="description" content="Otto is the control centre for the AI agents on your laptops and cloud boxes. See every chat from every agent, steer it by tap or by voice, and let agents use your phone." />
     <meta name="color-scheme" content="dark light" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://getotto.sh/" />
     <meta property="og:title" content="Otto: all your agents, all your machines, one phone" />
     <meta property="og:description" content="The control centre for the AI agents on your laptops and cloud boxes, on your phone." />
-    <link rel="canonical" href="https://chinmayjain.me/otto/" />
-    <link rel="alternate" type="text/plain" href="https://chinmayjain.me/otto/llms-full.txt" title="All of Otto's documentation as one text file" />
-    <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Otto","description":"The control centre for the AI coding agents on your machines, on your phone. No agent of its own; machines and the phone dial out to a hub you run.","url":"https://chinmayjain.me/otto/","codeRepository":"https://github.com/chinmayjx/otto","license":"https://opensource.org/licenses/MIT","programmingLanguage":["TypeScript","Kotlin"],"author":{"@type":"Person","name":"Chinmay Jain","url":"https://chinmayjain.me"},"hasPart":[{"@type":"TechArticle","name":"Design decisions","url":"https://chinmayjain.me/otto/docs/design/"},{"@type":"TechArticle","name":"Architecture","url":"https://chinmayjain.me/otto/docs/architecture/"},{"@type":"TechArticle","name":"Security model","url":"https://chinmayjain.me/otto/docs/security/"}]}</script>
+    <link rel="canonical" href="https://getotto.sh/" />
+    <link rel="alternate" type="text/plain" href="https://getotto.sh/llms-full.txt" title="All of Otto's documentation as one text file" />
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Otto","description":"The control centre for the AI coding agents on your machines, on your phone. No agent of its own; machines and the phone dial out to a hub you run.","url":"https://getotto.sh/","codeRepository":"https://github.com/chinmayjx/otto","license":"https://opensource.org/licenses/MIT","programmingLanguage":["TypeScript","Kotlin"],"author":{"@type":"Person","name":"Chinmay Jain","url":"https://chinmayjain.me"},"hasPart":[{"@type":"TechArticle","name":"Design decisions","url":"https://getotto.sh/docs/design/"},{"@type":"TechArticle","name":"Architecture","url":"https://getotto.sh/docs/architecture/"},{"@type":"TechArticle","name":"Security model","url":"https://getotto.sh/docs/security/"}]}</script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="style.css?v=9" />
+    <link rel="stylesheet" href="style.css?v=10" />
   </head>
   <body>
     <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
@@ -33,24 +35,36 @@
         <div class="hero-text">
           <p class="eyebrow">Your phone, on steroids</p>
           <h1>All your agents. All your machines. One phone.</h1>
-          <p class="sub">Otto is the control centre for the AI agents on your laptops and cloud boxes. See every chat, steer it by tap or by voice, and let agents use your phone as their hands.</p>
+          <p class="sub">Otto is the control centre for the AI agents on your laptops and cloud boxes. See every chat from every agent, steer it by tap or by voice, and let agents use your phone as their hands.</p>
           <div class="actions">
             <a class="button primary" href="https://github.com/chinmayjx/otto">View on GitHub</a>
             <a class="button" href="#install">Set it up</a>
             <a class="button" href="docs/">Read the docs</a>
           </div>
-          <p class="works"><span>Works with</span><b>Claude Code</b><b>Codex</b><b>Antigravity</b><span>and any agent that can run a command</span></p>
+          <p class="works"><span>Works with</span><b>Claude Code</b><b>Codex</b><b>Antigravity</b><b>OpenCode</b><span>and any agent that can run a command</span></p>
         </div>
         <div class="hero-demo">
-          <figure class="phone" aria-label="Mock-up of the Otto app: every machine, with the agent chats running on each">
+          <figure class="phone" aria-label="Mock-up of the Otto app's Chats: the chats on every machine, from Claude Code, Codex, Antigravity and OpenCode, live ones first">
             <div class="screen">
               <div class="status"><span>9:41</span><span class="status-icons"></span></div>
-              <div class="m-head"><b>Machines</b><span>3 online</span></div>
+              <div class="m-head"><b>Chats</b><span>3 machines online</span></div>
+              <div class="m-chips"><span class="on">All <i>6</i></span><span>cloud <i>3</i></span><span>macbook <i>1</i></span><span>laptop <i>2</i></span></div>
               <div class="m-list">
-                <section class="dev on"><header><i class="dot"></i><b>devbox</b><em>hub</em><span>cloud · always on</span></header><ul><li class="busy"><span class="s-name">website</span><span class="s-agent">Claude Code</span><span class="s-state">working</span></li><li class="ask"><span class="s-name">api rate limits</span><span class="s-agent">Codex</span><span class="s-state">needs you</span></li></ul></section>
-                <section class="dev on"><header><i class="dot"></i><b>macbook</b><span>online</span></header><ul><li class="busy"><span class="s-name">ios build</span><span class="s-agent">Antigravity</span><span class="s-state">working</span></li></ul></section>
-                <section class="dev on"><header><i class="dot"></i><b>lenovo</b><span>online</span></header><ul><li class=""><span class="s-name">otto app</span><span class="s-agent">Claude Code</span><span class="s-state">done · 2m</span></li></ul></section>
-                <section class="dev"><header><i class="dot"></i><b>ec2-build</b><span>asleep · wakes for work</span></header><ul><li class=""><span class="s-name">nightly checks</span><span class="s-agent">schedule</span><span class="s-state">02:00</span></li></ul></section>
+                <p class="m-group">Live <i>3</i></p>
+                <ul class="chats">
+                  <li><b>Website redesign</b><em class="st busy">Working</em><span class="tags"><u>cloud</u><u>site</u><s class="a-claude">Claude Code</s></span></li>
+                  <li><b>API rate limits</b><em class="st live">Live</em><span class="tags"><u>cloud</u><u>api</u><s class="a-codex">Codex</s></span></li>
+                  <li><b>iOS build</b><em class="st busy">Working</em><span class="tags"><u>macbook</u><u>app</u><s class="a-agy">Antigravity</s></span></li>
+                </ul>
+                <p class="m-group">Today &amp; yesterday</p>
+                <ul class="chats">
+                  <li><b>Docs search</b><em class="st">2h</em><span class="tags"><u>laptop</u><u>notes</u><s class="a-oc">OpenCode</s></span></li>
+                  <li><b>Nightly checks</b><em class="st">9h</em><span class="tags"><u>cloud</u><u>ops</u><s class="a-claude">Claude Code</s></span></li>
+                </ul>
+                <p class="m-group">Earlier</p>
+                <ul class="chats">
+                  <li><b>Flaky test hunt</b><em class="st">Mon</em><span class="tags"><u>laptop</u><u>api</u><s class="a-codex">Codex</s></span></li>
+                </ul>
               </div>
               <div class="m-tabs"><span class="on">Chats</span><span>Files</span><span>Terminal</span><span>Desktop</span></div>
               <div class="pill"><span class="orb"></span>Call Otto</div>
@@ -61,10 +75,33 @@
 
       <ul class="trust" aria-label="What Otto is">
         <li><b>Open source</b>MIT licensed</li>
-        <li><b>Private by default</b>your machines dial out; none is exposed</li>
+        <li><b>Private by default</b>your machines dial out; none listens</li>
         <li><b>Your own subscriptions</b>Otto never sees your logins</li>
         <li><b>No agent of its own</b>it steers the ones you use</li>
       </ul>
+
+      <section class="every" id="chats">
+        <h2>Every chat, from every agent.</h2>
+        <p class="lede">One list of the chats on all your machines, live ones first. Tap one and it opens in its own app. A chat that has gone to sleep is woken first.</p>
+        <div class="split">
+          <ol class="steps">
+            <li><b>Built in.</b> Claude Code, Codex and Antigravity chats show up on their own, labelled with their machine and folder.</li>
+            <li><b>Any other agent, with one small command.</b> A chat provider lists, opens, starts and messages that agent’s chats, and answers in JSON. OpenCode’s chats come in this way. Otto runs the command and nothing else.</li>
+            <li><b>Steer them from anywhere.</b> Message a chat or start a new one on any machine: from the app, by voice, or from another agent with <code>otto sessions</code>.</li>
+          </ol>
+          <figure class="snippet">
+            <figcaption>A machine’s <code>~/.config/otto/config.toml</code></figcaption>
+            <pre><code><span class="k">[providers.opencode]</span>
+label = <span class="v">"OpenCode"</span>
+command = <span class="v">"node ~/bin/opencode-provider.mjs"</span></code></pre>
+            <figcaption>What Otto runs</figcaption>
+            <pre><code>&lt;command&gt; list           <span class="q"># {sessions: […]}</span>
+&lt;command&gt; open &lt;id&gt;      <span class="q"># {url}</span>
+&lt;command&gt; send &lt;id&gt;      <span class="q"># the text on stdin</span>
+&lt;command&gt; start --cwd D  <span class="q"># {id}</span></code></pre>
+          </figure>
+        </div>
+      </section>
 
       <section class="how" id="machines">
         <div class="how-text">
@@ -72,12 +109,13 @@
           <p class="lede">An always-on hub links your laptop, your Mac and your cloud boxes. Each one’s chats, files, terminal, desktop and status show up on your phone.</p>
           <ol class="steps">
             <li><b>The hub never sleeps.</b> It wakes a sleeping machine when there’s work for it, and lets it sleep again after.</li>
-            <li><b>Work goes where it belongs.</b> Start a chat on the machine that has the code. Run a heavy build on the cloud box, not the laptop.</li>
-            <li><b>Its desktop, in your hand.</b> See a Linux box’s or a Mac’s screen on your phone, even with the Mac’s lid shut, fitted to portrait or landscape.</li>
+            <li><b>Work goes where it belongs.</b> Start a chat on the machine that has the code. Run a heavy build on the cloud box, not the laptop. An agent on one machine can run a command on another, or start a chat there.</li>
+            <li><b>Its desktop, in your hand.</b> See a Linux box’s or a Mac’s screen on your phone, even with the Mac’s lid shut, fitted to portrait or landscape. It connects directly when it can, and a locked Mac unlocks with your fingerprint.</li>
+            <li><b>Your own apps, on your own address.</b> <code>otto expose 3000</code> gives a port on any machine an https address on your domain, behind your hub’s login. A dev server’s preview, a dashboard, an agent’s web UI.</li>
             <li><b>Schedules pick a machine.</b> A prompt runs at a set time on the device you choose, and reports back on Telegram.</li>
           </ol>
         </div>
-        <svg class="neon arch" viewBox="0 0 360 670" role="img" aria-label="A laptop, a cloud box and a Mac at the top, each with the otto CLI, connect to the Otto Hub in the centre, which holds artifacts, the relay, sessions, schedules and sandboxed bots. The hub connects to the phone at the bottom.">
+        <svg class="neon arch" viewBox="0 0 360 670" role="img" aria-label="A laptop, a cloud box and a Mac at the top, each with the otto CLI, connect to the Otto Hub in the centre, which holds artifacts, the relay, chats, schedules and sandboxed bots. The hub connects to the phone at the bottom.">
         <defs>
         <linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="132" x2="0" y2="236"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient>
         <linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="408" x2="0" y2="458"><stop offset="0" stop-color="var(--hub)" /><stop offset="1" stop-color="var(--phone)" /></linearGradient>
@@ -115,7 +153,7 @@
         <circle cx="199" cy="320" r="7.500" /><path d="M199 316v4.500l3 2" />
         </g>
         <text class="c" x="74" y="292">Artifacts</text><text class="c" x="216" y="292">Relay</text>
-        <text class="c" x="74" y="324">Sessions</text><text class="c" x="216" y="324">Schedules</text>
+        <text class="c" x="74" y="324">Chats</text><text class="c" x="216" y="324">Schedules</text>
         <rect x="46" y="346" width="268" height="46" rx="12" fill="none" stroke="var(--quiet)" stroke-dasharray="4 3" />
         <g class="ic hubc" style="stroke-width:1.5"><rect x="58" y="361" width="16" height="13" rx="3.500" /><path d="M63 367h.01M69 367h.01M66 361v-3.500" /></g>
         <text class="c" x="84" y="366">Bots: assistant, Telegram</text>
@@ -208,7 +246,7 @@
           </svg>
           </figure>
         </div>
-        <p class="beside">What an agent makes opens over your chat, the way a second monitor would.</p>
+        <p class="beside">What an agent makes opens over your chat, the way a second monitor would. Agents publish it to your hub with <code>otto artifact publish</code>, and every version is kept.</p>
       </section>
 
       <section class="more">
@@ -254,6 +292,29 @@
             <h3>It reports back.</h3>
             <p>Text it on Telegram, or let a schedule run overnight and message you with what matters.</p>
           </article>
+          <article>
+            <svg class="neon" viewBox="0 0 240 150" role="img" aria-label="A link in a chat, opening a file in the Otto app on the phone">
+            <g class="ic chat"><rect x="10" y="28" width="96" height="20" rx="10" /><rect x="10" y="58" width="116" height="40" rx="12" /></g>
+            <text class="la" x="22" y="83" style="font-family:var(--mono);font-size:10px">/go/files?path=…</text>
+            <path class="wire" stroke="var(--art)" d="M128 78C140 78 140 74 152 74" /><path class="flow" stroke="var(--art)" d="M128 78C140 78 140 74 152 74" />
+            <g class="ic ph"><rect x="154" y="8" width="76" height="134" rx="14" /><path d="M184 17h16" /></g>
+            <g class="ic art"><path d="M172 38h26l12 12v62h-38zM198 38v12h12M180 66h22M180 78h22M180 90h14" /></g>
+            </svg>
+            <h3>It hands you links.</h3>
+            <p>A link from an agent opens the app right where it means: a file on your laptop, a terminal window, a desktop, a chat.</p>
+          </article>
+          <article>
+            <svg class="neon" viewBox="0 0 240 150" role="img" aria-label="A terminal with a command typed at the prompt, waiting for you to press Enter">
+            <g class="ic frame"><rect x="16" y="10" width="208" height="92" rx="10" /><path d="M16 30h208" /><path d="M28 20h.01M38 20h.01M48 20h.01" /></g>
+            <text class="lc" x="30" y="56" style="font-family:var(--mono);font-size:11px">$ sudo apt upgrade</text>
+            <rect class="fart" x="152" y="46" width="7" height="13" rx="1" />
+            <text class="d" x="30" y="82">typed by the agent, not run</text>
+            <g class="ic ph"><rect x="130" y="112" width="94" height="30" rx="10" /><path d="M204 120v9h-34m6-6l-6 6 6 6" /></g>
+            <text class="d" x="30" y="132">the Enter is yours</text>
+            </svg>
+            <h3>You press Enter.</h3>
+            <p>When a command needs your password, the agent types it into a terminal and hands you the window. You check it, then press Enter.</p>
+          </article>
         </div>
       </section>
 
@@ -262,7 +323,7 @@
         <p class="lede">Three steps, on machines you already own.</p>
         <ol class="setup">
           <li><b>Pick a hub.</b><span>Any small machine that stays on. No VPN to set up.</span><code>git clone https://github.com/chinmayjx/otto</code></li>
-          <li><b>Add each machine.</b><span>One command on a laptop, a Mac or a cloud box. Your phone asks you to approve it: match six digits and tap.</span><code>otto setup --hub my-hub --name laptop</code></li>
+          <li><b>Add each machine.</b><span>One command on a laptop, a Mac or a cloud box. Your phone asks you to approve it: match six digits and tap.</span><code>otto setup --hub wss://door.example.com --name laptop</code></li>
           <li><b>Pair your phone.</b><span>Install the Otto app on Android and scan the code.</span><code>otto pair --qr</code></li>
         </ol>
         <p class="fine">Early access: parts of the setup are still by hand. The <a href="docs/setup/">setup guide</a> has the details.</p>
@@ -285,7 +346,9 @@
         <details><summary>Does my code leave my machines?</summary><p>No. Otto runs on your own machines. They and your phone connect to your own hub, and there is no Otto cloud in the middle.</p></details>
         <details><summary>Do I need a VPN?</summary><p>No. Each machine and your phone connect out to your hub, the way you’d add a device to an account. Nothing on your machines listens on the internet.</p></details>
         <details><summary>What stops someone else joining my hub?</summary><p>Every machine makes its own key, and the private half never leaves it. A new machine gets in only when you approve it on your phone, after checking six digits against the ones it shows. The hub checks that key on every connection.</p></details>
-        <details><summary>Which agents does it work with?</summary><p>Claude Code, Codex and Antigravity today. Anything that can run a command can use the <code>otto</code> CLI.</p></details>
+        <details><summary>Which agents does it work with?</summary><p>Claude Code, Codex and Antigravity are built in, and OpenCode’s chats come in through a chat provider. Any agent can list its chats in Otto with a small command, and anything that can run a command can use the <code>otto</code> CLI.</p></details>
+        <details><summary>Can I open a web app running on one of my machines?</summary><p>Yes. <code>otto expose 3000 --name preview</code> on that machine gives it <code>https://preview.example.com</code> on your own domain, behind your hub’s login. The traffic goes down the machine’s own connection to the hub, and only to ports the machine chose to expose.</p></details>
+        <details><summary>Can an agent on one machine use another?</summary><p>Yes. <code>otto exec --device mac -- 'make test'</code> runs a command there and brings back its output, and <code>otto sessions start --device mac</code> starts a chat there. Every machine logs what others ran on it, and you can turn this off per machine.</p></details>
         <details><summary>How is it different from an agent app like Rabbit’s OS3?</summary><p>Those are agents. Otto has no agent of its own: it’s the place you steer yours from, and it gives them your phone’s screen, browser and voice.</p></details>
         <details><summary>Does it work on iPhone?</summary><p>Not yet. Letting agents use the phone depends on Android’s accessibility access.</p></details>
       </section>

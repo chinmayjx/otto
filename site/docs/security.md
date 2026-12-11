@@ -5,7 +5,7 @@ Otto lets software on your machines tap your phone's screen, use your logged-in 
 ## In short
 
 - **Nothing listens.** Machines and the phone dial out to the hub. The hub itself opens no connections.
-- **Keys, not passwords.** Each machine has its own Ed25519 key. The private half never leaves the machine.
+- **Keys, not passwords.** Each machine has its own Ed25519 key, and the phone has its own key in the Android Keystore. No private half ever leaves its device.
 - **You approve every machine**, on your phone, after matching six digits.
 - **The phone can look, but not run.** The app can open a machine's files, terminal and desktop. It can't run commands on a machine, remove machines or mint invites.
 - **No provider credentials, ever.** Otto never holds, proxies or reads them.
@@ -15,7 +15,7 @@ Otto lets software on your machines tap your phone's screen, use your logged-in 
 
 | Threat | What stops it |
 |---|---|
-| **Someone on the internet who reaches the hub** | Without a machine's private key or the phone's token they can't link or use anything. All they can do is ask to join, which puts a prompt on your phone that you deny. |
+| **Someone on the internet who reaches the hub** | Without a machine's private key or the phone's key they can't link or use anything. All they can do is ask to join, which puts a prompt on your phone that you deny. With Cloudflare Access in front of the door, they don't reach the hub at all. |
 | **Another user on the same machine, or a compromised web app running there** | Otto's local ports refuse every user but Otto's own. |
 | **A machine you didn't add** | Being on the same network doesn't get a machine onto your hub. You approve every new machine. |
 | **The app turned against your machines** | From the phone you can open a machine's files, terminal or desktop, where you see what's happening. The app can't run commands on a machine, remove machines or let new ones in silently. |
@@ -40,14 +40,17 @@ Otto lets software on your machines tap your phone's screen, use your logged-in 
 
 ## The phone
 
-- The phone pairs with a link the hub prints (`otto pair`, or a QR code). The link carries a random token, which the phone presents on its link to the hub.
+- The phone pairs with a link the hub prints (`otto pair`, or a QR code). The link carries a random token.
+- On its first link, the app makes a P-256 key pair in the Android Keystore (in StrongBox where the phone has one). The private half can't be copied off the phone. The hub keeps the public half if the token is right.
+- From then on the hub sends a fresh challenge on every link, and the app signs it, the way a machine does. With `[phone] require_key = true` the token alone gets nobody in: it only lets a new phone enroll, and can be changed after.
 - Everything the app asks of the hub goes through pipes opened on that authenticated link. The hub's API isn't reachable any other way.
 - Agents reach the phone's browser and screen only through the hub. The phone listens on nothing.
 
 ## The wire
 
 - **The door uses TLS**, as WebSockets behind the hub's HTTPS edge.
-- **It has no login page in front of it, on purpose.** Phones and machines aren't browsers, and each proves who it is with its key or the phone's token.
+- **It has no login page in front of it, on purpose.** Phones and machines aren't browsers, and each proves who it is with its own key.
+- **It can sit behind Cloudflare Access** with service tokens: a pair of headers for each machine and one for the phone, sent before anything else. Then only your own clients reach the relay at all. A leaked token alone still gets no one in, because the relay checks the key behind it.
 - **The hub sees each peer's real address**, so its log says who connected from where.
 - **The hub opens no connections.** Everything dials in, so the hub's own outbound traffic can be blocked outright. The reference deployment does block it.
 
@@ -57,18 +60,24 @@ Otto lets software on your machines tap your phone's screen, use your logged-in 
 |---|---|---|---|
 | see machines and their chats; start or message a chat | yes | yes | yes |
 | a machine's files, terminal, desktop and status | yes | | |
-| `otto exec` on a machine | **no** | yes | yes |
+| `otto exec` on a machine | **no** | yes, on any other machine | yes |
 | the phone's browser and screen | | yes | yes |
 | approve or deny a joining machine | yes | | yes |
 | invite codes; remove a machine | | | yes |
+
+A port that a machine exposed (`otto expose`) is reached from a browser, not from this table's clients. It sits behind the login in front of your hub.
 
 ## On each machine
 
 - **Local ports answer only Otto's own user.** For each connection, Otto asks the kernel which user opened it (`/proc/net/tcp` on Linux, `lsof` on macOS). Anyone else gets a 403, including a web app running as another user on the same box. There is no token to leak, because the kernel itself is the check.
 - **Each component can be turned off** per machine: `exec`, `files`, `terminal`, `status` and the desktop.
 - **Files are read-only**, and limited to the user's home folder.
+- **Any of your machines may run `otto exec` on any other.** The relay tells the target which machine is asking, and only a machine whose key you approved gets that far. There is no per-machine allow list: the assistant needs every machine anyway, and it can already start a chat on any of them. `[device] exec = false` turns exec off on one machine; removing a machine cuts it off everywhere.
 - **`otto exec` is logged on the machine that runs it**: who asked, the command, the folder and the exit code. It has a time limit, and its output is capped.
+- **Only ports a machine exposed are reachable.** The list lives on the machine, written by `otto expose` there, never by the hub. The hub asks for a port, and the machine refuses any port not on its list.
 - **A desktop's password never leaves its machine.** The device logs in to its own VNC server and hands the app a session that needs no password.
+- **A Mac's lock screen unlocks with your fingerprint.** The Mac hands out a one-time challenge; the app signs it with a Keystore key that works only right after your fingerprint or PIN; the Mac checks it against the one key it trusts, then types its own password. The password stays on the Mac.
+- **A link never runs anything.** An Otto link only opens a place in the app. `otto terminal fill` types a command at a prompt, but the Enter is yours.
 
 ## The agents
 
@@ -90,8 +99,8 @@ A security model is only as good as its list of gaps, so here they are.
 
 | Gap | Next step |
 |---|---|
-| **The machines' files, terminal and desktop pages** still reach the app over a private network, with no login of their own. | Serve them through the door, authorized by the phone's link. |
-| **The phone's token is a bearer secret.** Anyone who copies it can pose as your phone. | A key in the Android Keystore, which can't be copied off the phone, signing a challenge the way the machines' keys do. |
+| **Every machine you approve can run commands on every other.** | Asking on the phone before a machine runs a command on another. |
+| **Exposed ports rely on the login in front of the hub** (Cloudflare Access today), not on a sign-in of Otto's own. Only you can get in; sharing an app with someone else isn't built. | Otto's own sign-in, with accounts and an allow list per app. |
 | **The door does no rate limiting of its own**, beyond what the edge in front of it does. | Limits in the relay. |
-| **No end-to-end encryption past the hub.** Traffic is encrypted on the wire, but the hub can read it. | It's your hub, but it is one more place to protect. |
+| **Files and the terminal aren't encrypted past the hub.** They are encrypted on the wire, but the hub can read them. The desktop over WebRTC is end to end already. | It's your hub, but it is one more place to protect. |
 | **The app's access to the phone is all or nothing.** | Permission levels: the phone's browser without its screen, or its screen without installs. |

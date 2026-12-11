@@ -8,13 +8,14 @@ Otto has three kinds of thing: one **hub**, your **machines**, and your **phone*
 
 | Part | Where it runs | What it does |
 |---|---|---|
-| **The relay** | the hub | Holds one connection from each machine and one from the phone. Keeps the machines' public keys. Answers the hub's API: the machines and their chats, the phone's browser and device API, clips, schedules. |
-| **The door** | the hub | The tunnel carried over WebSockets, so the hub can sit behind an ordinary HTTPS edge such as a Cloudflare Tunnel. The same tunnel also runs as plain TCP on a private network. |
-| **`otto-device`** | each machine | The one service a machine keeps running: a systemd unit on Linux, a launchd agent on macOS. It holds the machine's link to the hub, and serves the machine's chats, files, terminal, status, desktop and `otto exec` over it. |
+| **The relay** | the hub | Holds one connection from each machine and one from the phone. Keeps the machines' and the phone's public keys. Answers the hub's API: the machines and their chats, the phone's browser and device API, clips, schedules, and the names of exposed ports. |
+| **The door** | the hub | The tunnel carried over WebSockets, so the hub can sit behind an ordinary HTTPS edge such as a Cloudflare Tunnel, optionally with Cloudflare Access in front. The same tunnel also runs as plain TCP on a private network. It also answers the app's `/go/` links. |
+| **`otto-device`** | each machine | The one service a machine keeps running: a systemd unit on Linux, a launchd agent on macOS. It holds the machine's link to the hub, and serves the machine's chats, files, terminal, status, desktop, `otto exec` and exposed ports over it. |
 | **The `otto` CLI** | each machine | What agents, people and scripts run. It reaches the hub through the machine's own link. |
 | **Adapters** | each machine | Per-agent setup for Claude Code and Codex: where the instructions go, how a session is named, what is allowed without asking. |
-| **The Otto app** | the phone | Holds the phone's link. Shows the second screen over any app, runs the browser that agents drive, and serves the device API (screen, taps, typing, installs, logs). |
-| **The artifact hub** | the hub | Keeps every version of what agents publish, and renders previews. |
+| **Chat providers** | each machine | A command another agent ships, named in the machine's config, that lists, opens, starts and messages that agent's chats, answering in JSON. OpenCode's chats come in this way. |
+| **The Otto app** | the phone | Holds the phone's link. Lists every machine's chats, shows the second screen over any app, runs the browser that agents drive, opens Otto links, and serves the device API (screen, taps, typing, installs, logs). |
+| **The artifact hub** | the hub | Keeps every version of what agents publish, and renders previews. Machines publish to it and fetch from it through their own link. |
 | **Bots and schedules** | a machine you choose | A long-running agent on Telegram, the voice assistant, and prompts that run at a set time. The relay reaches them over that machine's link. |
 
 ## The tunnel
@@ -25,7 +26,8 @@ Otto has three kinds of thing: one **hub**, your **machines**, and your **phone*
 - **One control link, many pipes.** Each peer keeps one control link open. When the hub needs to reach something on a peer, it asks over the control link, and the peer opens a fresh pipe back to the hub. The pipe is a raw byte stream.
 - **Standard protocols ride inside.** Chrome DevTools for the phone's browser, plain HTTP for the device API and files, WebSockets for the terminal, VNC for desktops. The tunnel doesn't parse any of them.
 - **Two carriers, one tunnel.** Over the internet each connection is one WebSocket (`/link` for a control link, `/pipe` for a pipe) with TLS from the HTTPS edge. On a private network the same connections are plain TCP. Moving from one to the other changed nothing inside the pipes.
-- **Every link is authenticated before it carries anything.** A machine signs a fresh challenge with its key; the phone presents its token. See the [security model](../security/).
+- **Every link is authenticated before it carries anything.** A machine signs a fresh challenge with its key, and the phone signs one with its own key, kept in the Android Keystore. See the [security model](../security/).
+- **The desktop goes direct when it can.** The app and the machine set up a WebRTC connection through the hub, then stream the desktop straight between them, encrypted end to end. When no direct path exists (both behind strict NATs, or UDP blocked), the desktop goes through the hub's pipe as before.
 
 ## What happens when…
 
@@ -52,7 +54,7 @@ The agent never learns where the phone is, and the phone never accepts a connect
 
 ### …you open a machine's terminal from the phone
 
-1. You pick the machine's row and the Terminal column in the app's machine grid.
+1. You pick Terminal for that machine in the app's menu, or tap an Otto link to one of its windows.
 2. The app asks the hub for `/devices/<name>/terminal`.
 3. The relay has that machine open a pipe, and the WebSocket rides it untouched.
 4. On the machine, `otto-device` attaches the pipe to a tmux session, so the terminal survives a dropped connection.
@@ -64,7 +66,24 @@ Files, status and the desktop work the same way, each with its own protocol in t
 1. The app opens a voice call to the assistant, a long-running agent.
 2. The assistant lists your machines and their chats with `otto devices` and `otto sessions list --device all`.
 3. It sends the task into the right chat with `otto sessions send --device <name>`, or starts a new one with `otto sessions start`.
-4. The chat's answer comes back to the assistant, which speaks it.
+4. A chat that is asleep is woken first, then the message goes in.
+5. The chat's answer comes back to the assistant, which speaks it.
+
+### …an agent hands you a link
+
+1. The agent runs `otto link file ~/reports/q3.pdf`, and gets back a link such as `https://door.example.com/go/files?machine=laptop&path=%2Fhome%2Fme%2Freports%2Fq3.pdf`.
+2. It writes the link into its chat.
+3. You tap it on the phone. The Otto app claims links to its own hub's door, and opens the file in its viewer, with its folder behind it.
+
+Links to a folder, a terminal window, a desktop, a chat or a tab of the phone's browser work the same way. For a command that needs you (a `sudo` password, say), the agent runs `otto terminal fill "<command>"`. That types the command at a prompt in a terminal window without pressing Enter, and prints the window's link. You open it, check the command, and press Enter yourself. A link only takes you somewhere; it never runs anything.
+
+### …you open an app running on one of your machines
+
+1. On the machine, `otto expose 3000 --name preview` asks the hub for the name `preview`.
+2. The hub keeps which machine and port that name stands for. The first machine to ask gets a name.
+3. You open `https://preview.example.com` in any browser. The login in front of your hub checks you first.
+4. The relay asks the machine, over its link, for a pipe to port 3000, and passes HTTP and WebSockets through it.
+5. `otto-device` connects the pipe only if that machine exposed that port itself. The hub can reach nothing else on the machine.
 
 ### …a schedule fires at 02:00
 
@@ -79,23 +98,24 @@ Every machine offers the same components, one interface each, with a per-platfor
 
 | Component | Interface | How it's built |
 |---|---|---|
-| **chats** | list, send, start | Reads the agents' own sessions through their adapters. |
-| **exec** | `otto exec --device <name> -- '<command>'` | Runs a command there; its output comes back, and its exit code becomes `otto`'s. Logged on the machine, time-limited, output capped. |
+| **chats** | list, open, send, start | Reads the agents' own sessions: Claude Code, Codex and Antigravity built in, any other agent through a chat provider. |
+| **exec** | `otto exec --device <name> -- '<command>'` | Runs a command there; its output comes back, and its exit code becomes `otto`'s. Any machine on the hub may ask. Logged on the machine, time-limited, output capped. |
 | **files** | HTTP: list, info, raw (with Range requests) | One implementation in Node, the same everywhere. The user's home folder, read-only. |
 | **terminal** | a WebSocket | tmux on a pty, so nothing native has to be built. |
-| **desktop** | a WebSocket carrying VNC | Linux: a virtual display with its own session, independent of the machine's screen. macOS: the system's own Screen Sharing, which works with the lid shut. |
+| **desktop** | VNC, over a direct WebRTC channel or a WebSocket through the hub | Linux: a virtual display with its own session, independent of the machine's screen. macOS: the system's own Screen Sharing, which works with the lid shut, and whose lock screen unlocks with your fingerprint on the phone. |
 | **status** | HTTP, one JSON shape | Uptime, load, CPU, memory, disks, temperatures, battery: `/proc` and `/sys` on Linux; `vm_stat`, `sysctl` and `pmset` on macOS. |
+| **exposed ports** | `otto expose <port> [--name N]` | A port the machine chose, at `https://<name>.<your domain>`, through the hub. Only ports listed on the machine itself are reachable. |
 
 ## The repository
 
 | Directory | What |
 |---|---|
 | `box/relay` | the hub: the tunnel and its door, the machines and their keys, the phone's browser and device API |
-| `box/device` | `otto-device`: a machine's link, and its chats, files, terminal, desktop, status and `otto exec` |
+| `box/device` | `otto-device`: a machine's link, and its chats, files, terminal, desktop, status, `otto exec` and exposed ports |
 | `box/bots` | bots (Telegram), schedules and the voice assistant |
-| `cli` | the `otto` command, and shared code (keys, the local-port check) |
+| `cli` | the `otto` command, chat providers, and shared code (keys, the local-port check) |
 | `mcp` | the eyes MCP server (screenshots, inline) |
-| `android` | the Otto app: second screen, browser, device API, machine grid, voice |
+| `android` | the Otto app: Chats, second screen, browser, device API, files, voice |
 | `web` | the web pages the app shows (terminal, desktop), and the UI for desktop browsers |
 | `adapters` | per-agent setup: Claude Code, Codex |
 | `install` | service units, desktop providers (Linux and macOS), an example config |

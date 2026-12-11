@@ -1,6 +1,6 @@
 # Otto
 
-**All your agents. All your machines. One phone.** · [chinmayjain.me/otto](https://chinmayjain.me/otto/)
+**All your agents. All your machines. One phone.** · [getotto.sh](https://getotto.sh/)
 
 Coding agents are now good enough to hand real work to, but they still assume you're at a desk. At a desk an agent
 has your browser, your screen, your files and a second monitor for what it makes. On a phone it has a text box, and
