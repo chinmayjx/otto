@@ -112,7 +112,8 @@ machine's own link (it dials out, so nothing new listens on the machine).
 - **Sharing** with someone else: not built (Access lets only the owner in).
 
 To go live (each one a change outside the code):
-1. The relay's config: `[expose] domain = "<domain>"`, `port = 9406`, `host = "0.0.0.0"`; the relay updated.
+1. The relay's config: `[expose] domain = "<domain>"`, `port = 9406`, `host = "0.0.0.0"`; the relay updated. A hub that moves to a
+   new domain lists the old one in `[expose] aliases = ["<old domain>"]`, so names answer under both.
 2. The edge: a Caddy site for the gateway's port (8108): `import access-check exposed`, then
    `reverse_proxy <relay>:9406` with `flush_interval -1`; access-check's apps.json gets `exposed` (the Access
    application's AUD, the owner's email).
