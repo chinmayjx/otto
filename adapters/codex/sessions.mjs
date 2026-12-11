@@ -14,15 +14,22 @@
 // reviews or other tools' threads). A chat is "idle" (answers when opened) while the remote-control daemon runs: its
 // control socket, ~/.codex/app-server-control/app-server-control.sock, points at a live socket. With the daemon down a
 // chat is "not running" and wake: open(id) starts the daemon (codex remote-control start) before its link is used.
+//
+// A new chat (start) is made in that daemon, as the ChatGPT app makes one: its control socket speaks the app-server's
+// JSON-RPC over a WebSocket (what `codex app-server proxy` passes stdio through to), so Otto connects to it as a client
+// (initialize, thread/start in the folder, turn/start with the message) and leaves. The daemon runs the turn on its own,
+// and the thread is the daemon's (its originator is the daemon's, which the list shows), so the app has it on the host.
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
-import { HOME, grepFiles, snippet } from '../lib.mjs';
+import { HOME, grepFiles, snippet, unheaded } from '../lib.mjs';
 
 const CODEX = process.env.CODEX_HOME || path.join(HOME, '.codex');
 const link = (thread, host) => `codex://threads/${thread}?hostId=${encodeURIComponent(host)}`;
 
-const KINDS = new Set(['codex-tui', 'codex_chatgpt_android_remote', 'codex_chatgpt_ios_remote', 'codex_chatgpt_remote', 'codex_vscode', 'Codex Desktop']);
+const KINDS = new Set(['otto', 'codex-tui', 'codex_chatgpt_android_remote', 'codex_chatgpt_ios_remote', 'codex_chatgpt_remote', 'codex_vscode', 'Codex Desktop']);
 
 function db() {
   const file = path.join(CODEX, 'state_5.sqlite');
@@ -37,9 +44,21 @@ function db() {
   } catch { return null; } finally { process.emitWarning = warn; }
 }
 
+const SOCKET = path.join(CODEX, 'app-server-control', 'app-server-control.sock');
+
 /** The remote-control daemon is up: its control socket's target exists. */
 function daemonUp() {
-  try { return fs.statSync(path.join(CODEX, 'app-server-control', 'app-server-control.sock')).isSocket(); } catch { return false; }
+  try { return fs.statSync(SOCKET).isSocket(); } catch { return false; }
+}
+
+/** This machine's remote-control enrollment (environment_id: its host in the ChatGPT app), or null when it isn't paired. */
+function hostOf(d) {
+  return d.prepare('select environment_id from remote_control_enrollments where environment_id is not null order by updated_at desc limit 1').get()?.environment_id ?? null;
+}
+
+/** A chat's title: Codex's (its first message, else its own name for it), without Otto's header; its first line. */
+function said(title, first) {
+  return (unheaded(title) || unheaded(first)).split('\n')[0].slice(0, 120) || null;
 }
 
 /**
@@ -50,13 +69,13 @@ export function list({ since = 0 } = {}) {
   const d = db();
   if (!d) return [];
   try {
-    const host = d.prepare('select environment_id from remote_control_enrollments where environment_id is not null order by updated_at desc limit 1').get()?.environment_id ?? null;
+    const host = hostOf(d);
     const rows = d.prepare(`select id, cwd, name, title, first_user_message, updated_at_ms, originator, thread_source
       from threads where archived = 0 and updated_at_ms >= ? order by updated_at_ms desc limit 200`).all(since);
     const up = daemonUp();
     return rows.filter(r => (r.thread_source ?? 'user') === 'user' && KINDS.has(r.originator)).map(r => ({
       agent: 'codex', id: r.id, name: r.name || null,
-      title: (r.title || r.first_user_message || '').split('\n')[0].slice(0, 120) || null,
+      title: said(r.title, r.first_user_message),
       cwd: r.cwd || null, lastActive: Number(r.updated_at_ms) || 0,
       state: up && host ? 'idle' : 'not running', remote: !!host, chat: r.id, ...(host && !up ? { wake: true } : {}),
       ...(host ? { url: link(r.id, host), urls: [link(r.id, host), link(r.id, `slingshot:${host}:8765`)] } : {}),
@@ -97,6 +116,16 @@ function codexBin() {
   return 'codex';
 }
 
+/** The remote-control daemon started, if it's down (codex remote-control start); true when it had to be. */
+async function wake() {
+  if (daemonUp()) return false;
+  await new Promise((resolve, reject) => execFile(codexBin(), ['remote-control', 'start', '--json'], { timeout: 60_000 },
+    (err, stdout, stderr) => err ? reject(new Error(`codex remote-control start: ${String(stderr || err.message).trim().slice(0, 300)}`)) : resolve(stdout)));
+  for (let i = 0; i < 60 && !daemonUp(); i++) await new Promise(r => setTimeout(r, 500));
+  if (!daemonUp()) throw new Error("Codex's remote-control daemon didn't come up");
+  return true;
+}
+
 /**
  * A chat made ready to answer: the remote-control daemon started if it's down (so the ChatGPT app finds its host),
  * then its link. { chat, cwd, url, how: opened | started }.
@@ -105,13 +134,120 @@ export async function open(id) {
   const chat = list().find(c => c.id === id);
   if (!chat) throw Object.assign(new Error(`no Codex chat ${id} here`), { status: 404 });
   if (!chat.url) throw new Error("this machine isn't paired with the ChatGPT app (codex remote-control pair)");
-  if (daemonUp()) return { chat: id, cwd: chat.cwd ?? '', url: chat.url, how: 'opened' };
-  await new Promise((resolve, reject) => execFile(codexBin(), ['remote-control', 'start', '--json'], { timeout: 60_000 },
-    (err, stdout, stderr) => err ? reject(new Error(`codex remote-control start: ${String(stderr || err.message).trim().slice(0, 300)}`)) : resolve(stdout)));
-  for (let i = 0; i < 60 && !daemonUp(); i++) await new Promise(r => setTimeout(r, 500));
-  if (!daemonUp()) throw new Error("Codex's remote-control daemon didn't come up");
-  return { chat: id, cwd: chat.cwd ?? '', url: chat.url, how: 'started' };
+  return { chat: id, cwd: chat.cwd ?? '', url: chat.url, how: (await wake()) ? 'started' : 'opened' };
+}
+
+/** This machine's paired host (environment_id), or null. */
+function host() {
+  const d = db();
+  if (!d) return null;
+  try { return hostOf(d); } catch { return null; } finally { d.close(); }
+}
+
+/** Whether new chats can start here: the codex CLI, and this machine paired with the ChatGPT app. */
+export function canStart() {
+  return codexBin() !== 'codex' && !!host();
+}
+
+/**
+ * A new chat in cwd, made in the remote-control daemon (started if it's down) with text as its first message, which
+ * the daemon goes on answering after Otto has gone. Codex names it. Returns { agent, id (the thread), cwd, url, how,
+ * detail }.
+ */
+export async function start({ text, cwd, name, model }) {
+  const h = host();
+  if (!h) throw new Error("this machine isn't paired with the ChatGPT app (codex remote-control pair)");
+  const woke = await wake();
+  const c = await connect(SOCKET);
+  try {
+    await c.call('initialize', { clientInfo: { name: 'otto', title: 'Otto', version: '1' } });
+    c.notify('initialized');
+    const t = await c.call('thread/start', { cwd, threadSource: 'user', ...(model ? { model } : {}) });
+    const id = t?.thread?.id;
+    if (!id) throw new Error(`Codex made no thread: ${JSON.stringify(t).slice(0, 200)}`);
+    if (name) await c.call('thread/name/set', { threadId: id, name }).catch(() => {});
+    await c.call('turn/start', { threadId: id, input: [{ type: 'text', text, text_elements: [] }] });
+    return {
+      agent: 'codex', id, cwd, url: link(id, h), how: woke ? 'daemon started' : 'started',
+      detail: `a new Codex chat in ${cwd}, on this machine's ChatGPT app host${woke ? ' (its daemon started for it)' : ''}`,
+    };
+  } finally { c.close(); }
+}
+
+/**
+ * A JSON-RPC client of the app-server on its control socket: a WebSocket (RFC 6455) on a unix socket, written out here
+ * since it's only text frames. { call(method, params): its result (an error answer rejects), notify(method, params),
+ * close() }.
+ */
+function connect(sock, timeoutMs = 60_000) {
+  return new Promise((resolve, reject) => {
+    const s = net.connect(sock);
+    const key = crypto.randomBytes(16).toString('base64');
+    const waits = new Map();
+    let buf = Buffer.alloc(0), open = false, next = 0, parts = [];
+    const fail = e => {
+      for (const w of waits.values()) w.reject(e);
+      waits.clear();
+      if (!open) reject(e);
+      s.destroy();
+    };
+    const timer = setTimeout(() => fail(new Error("Codex's daemon didn't answer")), timeoutMs);
+    const frame = (op, payload) => {
+      const mask = crypto.randomBytes(4), n = payload.length;
+      const head = n < 126 ? Buffer.from([0x80 | op, 0x80 | n])
+        : n < 65536 ? Buffer.from([0x80 | op, 0x80 | 126, n >> 8, n & 255])
+          : Buffer.concat([Buffer.from([0x80 | op, 0x80 | 127]), (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(n)); return b; })()]);
+      const body = Buffer.from(payload);
+      for (let i = 0; i < body.length; i++) body[i] ^= mask[i & 3];
+      s.write(Buffer.concat([head, mask, body]));
+    };
+    const send = o => frame(1, Buffer.from(JSON.stringify(o)));
+    const onText = text => {
+      let m;
+      try { m = JSON.parse(text); } catch { return; }
+      const w = m.id != null && waits.get(m.id);
+      if (!w) return;
+      waits.delete(m.id);
+      if (m.error) w.reject(new Error(`Codex: ${m.error.message ?? JSON.stringify(m.error)}`));
+      else w.resolve(m.result);
+    };
+    s.on('connect', () => s.write(`GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+      `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+    s.on('error', e => fail(new Error(`Codex's daemon: ${e.message}`)));
+    s.on('close', () => { clearTimeout(timer); fail(new Error("Codex's daemon closed the connection")); });
+    s.on('data', d => {
+      buf = Buffer.concat([buf, d]);
+      if (!open) {
+        const end = buf.indexOf('\r\n\r\n');
+        if (end < 0) return;
+        const status = buf.subarray(0, end).toString().split('\r\n')[0];
+        if (!/ 101 /.test(status)) return fail(new Error(`Codex's daemon refused the connection: ${status}`));
+        buf = buf.subarray(end + 4);
+        open = true;
+        resolve({
+          call: (method, params) => new Promise((res, rej) => { const id = ++next; waits.set(id, { resolve: res, reject: rej }); send({ id, method, params }); }),
+          notify: (method, params) => send({ method, ...(params ? { params } : {}) }),
+          close: () => { clearTimeout(timer); try { frame(8, Buffer.alloc(0)); } catch {} s.end(); },
+        });
+      }
+      // Frames from the server: never masked.
+      while (buf.length >= 2) {
+        const op = buf[0] & 15, fin = buf[0] & 128;
+        let n = buf[1] & 127, at = 2;
+        if (n === 126) { if (buf.length < 4) return; n = buf.readUInt16BE(2); at = 4; }
+        else if (n === 127) { if (buf.length < 10) return; n = Number(buf.readBigUInt64BE(2)); at = 10; }
+        if (buf.length < at + n) return;
+        const payload = buf.subarray(at, at + n);
+        buf = buf.subarray(at + n);
+        if (op === 9) frame(10, payload); // ping: pong
+        else if (op === 8) s.end();
+        else if (op === 1 || op === 0) {
+          parts.push(payload);
+          if (fin) { const text = Buffer.concat(parts).toString('utf8'); parts = []; onText(text); }
+        }
+      }
+    });
+  });
 }
 
 export async function send() { throw new Error('messages into Codex chats are not supported yet: open the chat in the ChatGPT app'); }
-export async function start() { throw new Error('starting Codex chats is not supported yet: start one from the ChatGPT app'); }

@@ -9,8 +9,15 @@
 //                                     Chats shouldn't wait for every transcript and claude.ai
 //   GET  /sessions/search?q=…&limit=N {sessions}: the chats whose name, folder or conversation mentions q, newest first,
 //                                     each with match (title | text) and a snippet (cli/src/sessions.ts searchSessions)
-//   POST /sessions                    {text, cwd?, name?, model?, agent?}: a new chat, in the background (claude --bg;
-//                                     agent: another one, built in or a provider's)
+//   POST /sessions/start              {agent, cwd, text}: a new chat in that agent (built in, or a provider's), in cwd
+//                                     (it must exist; ~ is home), text its first message. The agent's own chat, made
+//                                     as its app makes one and named by it: {agent, id, cwd, url?, how, detail?}, url
+//                                     opening it in the agent's app. Up to a minute or so (a server or daemon started
+//                                     for it). 400 for bad input or no such folder, 404 an agent not here, 502 the
+//                                     agent's refusal (cli/src/sessions.ts startSession; the agents that can: the
+//                                     device's info, starts)
+//   POST /sessions                    {text, cwd?, name?, model?, agent?}: the same, for older CLIs (cwd: this
+//                                     machine's own folder when not given; agent: claude)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
 //   POST /sessions/open               {chat, agent?}: a claude.ai chat brought back (its server started or asked), so it
 //                                     answers; with a provider's agent, that chat (id) made ready by its provider
@@ -193,16 +200,25 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         log(`chats: sent to ${r.session.id.slice(0, 8)} (${r.how})`);
         return send(200, { id: r.session.id, name: r.session.name, title: r.session.title, cwd: r.session.cwd, how: r.how, detail: r.detail });
       }
-      if (u.pathname === '/sessions') {
-        if (!body.text) return send(400, 'text, please: what the new chat should do');
-        const r = await startSession({ text: String(body.text), cwd: body.cwd ?? config.cwd, name: body.name, model: body.model, agent: body.agent || undefined });
+      if (u.pathname === '/sessions/start' || u.pathname === '/sessions') {
+        const old = u.pathname === '/sessions';
+        if (!old && (typeof body.agent !== 'string' || !body.agent)) return send(400, 'agent, please: which agent starts the chat');
+        if (typeof body.text !== 'string' || !body.text.trim()) return send(400, 'text, please: what the new chat should do');
+        if (!old && (typeof body.cwd !== 'string' || !body.cwd)) return send(400, 'cwd, please: the folder the chat works in');
+        const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+        const r = await startSession({
+          agent: str(body.agent) ?? 'claude', cwd: str(body.cwd) ?? config.cwd, text: body.text,
+          name: str(body.name), model: str(body.model), permissionMode: str(body.permissionMode),
+        });
         stale();
-        log(`chats: started ${r.id.slice(0, 8)} in ${r.cwd}`);
+        log(`chats: started ${r.agent} ${r.id} in ${r.cwd} (${r.how})`);
         return send(200, r);
       }
       send(404, 'not found');
     } catch (e: any) {
       const m = String(e.message ?? e);
+      if (e.status === 400 || e.status === 404) return send(e.status, m);
+      if (e instanceof SyntaxError) return send(400, `the body is not JSON: ${m}`);
       send(/^no session matches|^no agent "|^no Remote Control server has run|isn't on a Remote Control server/.test(m) ? 404 : /^a claude.ai chat id/.test(m) ? 400 : /could be any of these/.test(m) ? 409 : 502, m);
     }
   });

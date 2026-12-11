@@ -246,6 +246,14 @@ test('linked: online with its info, and its chats pass through the hub', async (
   assert.equal(r.status, 404);
   assert.deepEqual(JSON.parse(got.body), { chat: 'x', text: 'hi' });
 
+  // A new chat: what it's for goes through, nothing else; its answer comes back as the device gave it.
+  const n = await fetch(api + '/devices/alpha/sessions/start', { method: 'POST', body: JSON.stringify({ agent: 'codex', cwd: '~/w', text: 'go', extra: 1 }) });
+  assert.equal(n.status, 200);
+  assert.deepEqual(await n.json(), { sessions: [{ id: 's1', name: 'one' }] });
+  assert.deepEqual([got.method, got.url], ['POST', '/sessions/start']);
+  assert.deepEqual(JSON.parse(got.body), { agent: 'codex', cwd: '~/w', text: 'go' });
+  assert.equal((await fetch(api + '/devices/alpha/sessions/start')).status, 405);
+
   d.close();
   await wait(300);
   assert.equal((await device('alpha')).state, 'offline');

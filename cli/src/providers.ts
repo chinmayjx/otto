@@ -4,6 +4,7 @@
 //   [providers.opencode]
 //   label = "OpenCode"                       // what the app calls them (else the name)
 //   command = "node /path/to/otto-provider.mjs --link https://…"   // run with sh, so quote paths with spaces
+//   start = false                            // it can't start chats: the app doesn't offer it for a new one
 //
 // Otto runs `<command> <verb> …` and reads one JSON object from its stdout; a failure is a non-zero exit, with why on
 // stderr. A message's text goes in on stdin.
@@ -11,7 +12,8 @@
 //   list [--since MS]                  {sessions: [{id, title?, name?, cwd?, lastActive, state, url?, wake?}]}
 //                                      state: busy, idle or "not running"; wake: opening it first needs `open`
 //   send <id>               (text)     {how?, detail?}
-//   start --cwd DIR [--name N] (text)  {id, name?, cwd?, detail?}
+//   start --cwd DIR [--name N] (text)  {id, url?, name?, cwd?, detail?}: a new chat in DIR (it exists), text its first
+//                                      message; url: where it opens (else the one its row in list has)
 //   open <id>                          {url}: whatever it takes for the chat to answer (its server started), then its link
 //
 // The provider keeps its own server's uptime: Otto never starts or stops anything but the command.
@@ -20,14 +22,14 @@ import fs from 'node:fs';
 import { parse } from 'smol-toml';
 import { configFile } from './lib.js';
 
-export interface Provider { name: string; label: string; command: string }
+export interface Provider { name: string; label: string; command: string; start: boolean }
 
 /** This machine's providers ([providers.<name>] in its config). */
 export function providers(): Provider[] {
   let t: Record<string, any> = {};
   try { t = parse(fs.readFileSync(configFile(), 'utf8')) as Record<string, any>; } catch { return []; }
   return Object.entries(t.providers ?? {}).flatMap(([name, p]: [string, any]) =>
-    typeof p?.command === 'string' && p.command.trim() ? [{ name, label: String(p.label ?? name), command: p.command }] : []);
+    typeof p?.command === 'string' && p.command.trim() ? [{ name, label: String(p.label ?? name), command: p.command, start: p.start !== false }] : []);
 }
 
 export function provider(name: string): Provider | undefined {

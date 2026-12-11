@@ -24,7 +24,10 @@
 //   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
 //   GET    /devices/<name>/sessions/search?q=…[&limit=N]  its chats that mention q (name, folder, conversation):
 //                                             {sessions}, each with match and snippet
-//   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: starts a chat there
+//   POST   /devices/<name>/sessions/start     {agent, cwd, text}: a new chat there, in that agent (one of its info's
+//                                             starts), in cwd, text its first message: {agent, id, cwd, url?, how}, url
+//                                             opening it in the agent's app (box/device/src/chats.ts). Up to ~90 s
+//   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: the same, for older CLIs
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
 //   POST   /devices/<name>/sessions/open      {chat, agent?}: brings a chat back so it answers (a provider's, with agent): {chat, cwd, url, how}
 //   GET    /devices/<name>/servers            its Remote Control servers: {servers: [{cwd, running, chats, live,
@@ -43,7 +46,9 @@
 //   POST   /devices/<name>/exec               {command, cwd?, timeout?}: a command run there (box/device/src/exec.ts):
 //                                             {code, signal, timedOut, stdout, stderr, truncated, ms, cwd}. Not from
 //                                             the app: from this machine's CLI (local) and the devices' only
-// A device: {name, state: online | offline, since, lastSeen, address, info}.
+// A device: {name, state: online | offline, since, lastSeen, address, info}. info is what the device says it is
+// (box/device/src/main.ts), as it says it: host, os, version, label, serves, starts ([{agent, label}]: the agents that
+// can start a chat there), and so on.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -272,7 +277,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search|\/start)?|\/exec|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -329,7 +334,12 @@ export class Devices implements DeviceCheck {
     } else if (req.method === 'POST') {
       let body: unknown;
       try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
-      r = await this.request(name, 'POST', toChat ? `/sessions${toChat}` : '/sessions', toChat === '/open' ? { chat: (body as any)?.chat, agent: (body as any)?.agent } : body, 70_000);
+      const b = (body ?? {}) as any;
+      const pass = toChat === '/open' ? { chat: b.chat, agent: b.agent }
+        : toChat === '/start' ? { agent: b.agent, cwd: b.cwd, text: b.text, name: b.name, model: b.model, permissionMode: b.permissionMode }
+          : body;
+      // Starting a chat can start a server or a daemon first, and an agent's first answer: the longest wait here.
+      r = await this.request(name, 'POST', toChat ? `/sessions${toChat}` : '/sessions', pass, toChat === '/start' || !toChat ? 120_000 : 70_000);
     } else return send(405, toChat ? 'POST only' : 'GET or POST'), true;
     send(r.status, r.body);
     return true;
