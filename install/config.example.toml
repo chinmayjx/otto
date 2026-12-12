@@ -41,3 +41,10 @@ port = 9336
 [schedules]
 # Schedules' times (otto schedule) are in this time zone; the box itself may run on UTC.
 timezone = "Asia/Kolkata"
+
+# The Kindle pages (docs/ink.md): Otto's chats for an e-ink browser, on the hub. The edge sends the site's hostname
+# here behind the hub's login (X-Otto-User set); without a port they aren't served.
+# [ink]
+# port = 9407
+# host = "127.0.0.1"
+# require_user = true   # false only on a dev hub with no login in front

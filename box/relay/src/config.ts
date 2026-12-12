@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'smol-toml';
 import type { ExposeConfig } from './expose.js';
+import type { InkConfig } from './ink.js';
 
 export interface Config {
   /** The box's tailnet address: where the phone dials in. */
@@ -36,6 +37,8 @@ export interface Config {
   doorHost: string;
   /** [expose]: machines' ports at <name>.<domain> (expose.ts). */
   expose: ExposeConfig;
+  /** [ink]: the Kindle pages (ink.ts): port (none: not served), host (127.0.0.1), require_user (true). */
+  ink: InkConfig;
 }
 
 const home = os.homedir();
@@ -50,6 +53,7 @@ export function loadConfig(file = configPath()): Config {
   try { t = parse(fs.readFileSync(file, 'utf8')) as Record<string, any>; } catch (e: any) {
     if (e.code !== 'ENOENT') throw new Error(`${file}: ${e.message}`);
   }
+  const ink = t.ink ?? {};
   const relay = t.relay ?? {}, phone = t.phone ?? {}, voice = t.voice ?? {}, devices = t.devices ?? {}, expose = t.expose ?? {};
   const token = (f: string) => {
     try { return fs.readFileSync(expand(f), 'utf8').trim(); } catch {
@@ -82,6 +86,7 @@ export function loadConfig(file = configPath()): Config {
       reserved: Array.isArray(expose.reserved) ? expose.reserved.map(String) : [],
       requireUser: expose.require_user !== false,
     },
+    ink: { port: ink.port ?? null, host: ink.host ?? '127.0.0.1', requireUser: ink.require_user !== false },
   };
 }
 

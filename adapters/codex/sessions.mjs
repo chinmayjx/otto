@@ -25,6 +25,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { HOME, grepFiles, snippet, unheaded } from '../lib.mjs';
+import { convert } from './messages.mjs';
+import { lastLine, page } from '../transcript.mjs';
 
 const CODEX = process.env.CODEX_HOME || path.join(HOME, '.codex');
 const link = (thread, host) => `codex://threads/${thread}?hostId=${encodeURIComponent(host)}`;
@@ -149,6 +151,38 @@ export async function search(text) {
     if (!had || at > had.at) hits.set(id, { id, snippet: s, at });
   }
   return [...hits.values()];
+}
+
+/** Each thread's transcript, once found (it never moves). */
+const rollouts = new Map();
+function rolloutOf(id) {
+  if (rollouts.has(id)) return rollouts.get(id);
+  const d = db();
+  if (!d) return null;
+  try {
+    const f = d.prepare('select rollout_path from threads where id = ?').get(id)?.rollout_path ?? null;
+    if (f) rollouts.set(id, f);
+    return f;
+  } catch { return null; } finally { d.close(); }
+}
+
+/**
+ * A chat's history, from its transcript (adapters/transcript.mjs: page() and the items; messages.mjs: what a line
+ * becomes): { state: working | idle | not running, model?, effort?, context?: { used, window } (tokens), items, cursor,
+ * older, more?, reset? }. o: { before, after (cursors), limit, full }.
+ */
+export function messages(id, o = {}) {
+  const file = rolloutOf(id);
+  if (!file || !fs.existsSync(file)) throw Object.assign(new Error(`no transcript on this machine for Codex chat ${id}`), { status: 404 });
+  const p = page(file, convert, o);
+  const state = working(file)?.busy ? 'working' : daemonUp() ? 'idle' : 'not running';
+  const turn = lastLine(file, ['"type":"turn_context"'], e => (e.type === 'turn_context' && e.payload?.model
+    ? { model: e.payload.model, ...(e.payload.effort ? { effort: e.payload.effort } : {}) } : null));
+  const context = lastLine(file, ['"type":"token_count"'], e => {
+    const i = e.payload?.type === 'token_count' ? e.payload.info : null;
+    return i?.last_token_usage ? { used: i.last_token_usage.total_tokens ?? 0, ...(i.model_context_window ? { window: i.model_context_window } : {}) } : null;
+  });
+  return { state, ...turn, ...(context ? { context } : {}), ...p };
 }
 
 /** The codex CLI: on PATH, else where npm and Homebrew put it (otto-device's PATH can be a service's). */
@@ -297,9 +331,10 @@ function connect(sock, timeoutMs = 60_000) {
 /**
  * A message into a Codex chat, through the remote-control daemon (started if it's down), as the ChatGPT app sends one:
  * the thread resumed there (loaded, if it wasn't), then, while a turn runs, steered into it (turn/steer: Codex reads
- * it before its next step, as when you type while it works), else a new turn with it. { how, detail }.
+ * it before its next step, as when you type while it works), else a new turn with it. { how, detail }. That is how the
+ * user's own typing arrives too, so o.user (their words, typed on a Kindle say) needs nothing more: the text as it is.
  */
-export async function send(id, text) {
+export async function send(id, text, _o = {}) {
   const woke = await wake();
   const c = await connect(SOCKET);
   try {
