@@ -3,8 +3,10 @@
 // A dictation is a request kept here: the page creates one, the hub asks the phone to listen, the phone streams its
 // microphone to the hub against the request's id, the hub has it written down and keeps the text on the request,
 // and the page polls it. The phone doesn't transcribe and holds no key; nor does the page, nor this relay: the
-// audio goes on to the machine that does the hub's dictation (a device that serves "dictation": box/device/src/
-// dictation.ts, with the Deepgram key in a file there), over its link, and the words come back from it.
+// audio goes on to the machine that does the hub's dictation (a device that serves "dictation": the assistant's
+// otto-bots, box/bots/src/transcribe.ts, [device.dictation] engine = "bots"), over its link, and the words come back.
+// The pipe's contract: WebSocket GET /transcribe, binary PCM in and a {type:'stop'} frame; out draft, final, error,
+// then done (always last); anything else (ready) is ignored.
 //
 //   page:   create() -> { id }; get(id) to poll (version: nothing new is said in a few bytes); stop(id)
 //   phone:  told `dictate { id }` (the device API); it dials WebSocket /dictate/<id> on its box API (attach()),

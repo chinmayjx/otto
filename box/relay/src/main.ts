@@ -34,7 +34,7 @@ const bots = { port: config.voicePort, device: config.voiceDevice, devices };
 const { handle } = serve(config.localPort, browser, device, sessions, clips, devices, bots, exposures);
 serveBox(tunnel, clips, bots, devices, handle, console.log, (req, sock, head) => dictations.attach(req, sock, head));
 if (config.voiceDevice) console.log(`otto-bots: on the device ${config.voiceDevice}`);
-// Dictation (dictation.ts): the phone listens, the machine with the Deepgram key writes it down, the Kindle pages read it
+// Dictation (dictation.ts): the phone listens, the assistant's otto-bots writes it down, the Kindle pages read it
 const dictations = new Dictations({
   askPhone: id => device.run('dictate', { id }, { timeoutMs: 8000 }),
   enginePipe: () => {

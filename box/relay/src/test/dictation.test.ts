@@ -1,39 +1,39 @@
-// A dictation end to end, with stand-ins: a fake phone that dials in with audio, the real engine server
-// (box/device/src/dictation.ts) on a socket pair, and a fake Deepgram that answers with words.
+// A dictation end to end, with stand-ins: a fake phone that dials in with audio, and a fake engine that speaks the
+// dictation pipe's contract (otto-bots' /transcribe): ready first, a draft at the first audio, a final at the second,
+// one more final and done at stop; audio of 3 bytes is an error, then done.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket, { WebSocketServer } from 'ws';
 import { Dictations } from '../dictation.js';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-dictation-'));
-const keyFile = path.join(dir, 'deepgram.key');
-fs.writeFileSync(keyFile, 'DEEPGRAM_API_KEY=k-123\n');
-let deepgram: http.Server, engine: http.Server, box: http.Server, boxPort = 0, heardKey = '', audio = 0;
+let engine: http.Server, box: http.Server, boxPort = 0, audio = 0;
 let dictations: Dictations, asked: string[] = [], phoneAnswers = true;
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const until = async (f: () => boolean, ms = 3000) => { const end = Date.now() + ms; while (!f()) { if (Date.now() > end) throw new Error('timed out'); await wait(15); } };
 
 before(async () => {
-  // Deepgram: a draft at the first audio, then a final; "CloseStream" ends it with one more final
-  deepgram = http.createServer();
-  const dg = new WebSocketServer({ server: deepgram });
-  dg.on('connection', (ws, req) => {
-    heardKey = String(req.headers.authorization);
-    let n = 0;
-    const results = (t: string, final: boolean) => ws.send(JSON.stringify({ type: 'Results', is_final: final, channel: { alternatives: [{ transcript: t }] } }));
-    ws.on('message', (d, binary) => {
-      if (binary) { audio += (d as Buffer).length; if (++n === 1) results('hello', false); if (n === 2) results('Hello there.', true); return; }
-      if (JSON.parse(String(d)).type === 'CloseStream') { results('Over.', true); ws.close(); }
+  engine = http.createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  engine.on('upgrade', (req, sock, head) => {
+    if (req.url !== '/transcribe') return void sock.destroy();
+    wss.handleUpgrade(req, sock, head, ws => {
+      const say = (o: object) => ws.send(JSON.stringify(o));
+      say({ type: 'ready', engine: 'fake' });
+      let n = 0;
+      ws.on('message', (d, binary) => {
+        if (binary) {
+          if ((d as Buffer).length === 3) { say({ type: 'error', message: 'Codex is not signed in' }); say({ type: 'done' }); return void ws.close(); }
+          audio += (d as Buffer).length;
+          if (++n === 1) say({ type: 'draft', text: 'hello' });
+          if (n === 2) say({ type: 'final', text: 'Hello there.' });
+          return;
+        }
+        if (JSON.parse(String(d)).type === 'stop') { say({ type: 'final', text: 'Over.' }); say({ type: 'done' }); ws.close(); }
+      });
     });
   });
-  await new Promise<void>(r => deepgram.listen(0, '127.0.0.1', r));
-  const { dictationServer } = await import('../../../device/dist/dictation.js' as any);
-  engine = dictationServer(keyFile, () => {}, `ws://127.0.0.1:${(deepgram.address() as net.AddressInfo).port}`);
   await new Promise<void>(r => engine.listen(0, '127.0.0.1', r));
   dictations = new Dictations({
     askPhone: async id => { asked.push(id); if (!phoneAnswers) throw new Error('The phone is not connected: open the Otto app'); },
@@ -46,7 +46,7 @@ before(async () => {
   await new Promise<void>(r => box.listen(0, '127.0.0.1', r));
   boxPort = (box.address() as net.AddressInfo).port;
 });
-after(() => { deepgram.close(); engine.close(); box.close(); deepgram.closeAllConnections?.(); engine.closeAllConnections?.(); box.closeAllConnections?.(); });
+after(() => { engine.close(); box.close(); engine.closeAllConnections?.(); box.closeAllConnections?.(); });
 
 const dial = (id: string) => new Promise<WebSocket>((resolve, reject) => {
   const ws = new WebSocket(`ws://127.0.0.1:${boxPort}/dictate/${id}`);
@@ -70,7 +70,6 @@ test('the phone is asked, streams audio, the words come as they are heard, and s
   await until(() => dictations.get(d.id)!.text === 'Hello there.');
   assert.ok(dictations.get(d.id)!.version > v);
   assert.equal(dictations.get(d.id)!.draft, '');
-  assert.equal(heardKey, 'Token k-123');
   dictations.stop(d.id);
   await until(() => dictations.get(d.id)!.state === 'done');
   assert.equal(dictations.get(d.id)!.text, 'Hello there. Over.');
@@ -104,12 +103,10 @@ test('a page that stops asking closes the dictation; so does a new one; the phon
   assert.equal(dictations.get('nope-nope'), null);
 });
 
-test('no key on the machine says so', async () => {
-  fs.renameSync(keyFile, keyFile + '.gone');
+test("the engine's error fails the request with its reason", async () => {
   const d = dictations.create();
   const phone = await dial(d.id);
-  phone.send(Buffer.alloc(100));
+  phone.send(Buffer.alloc(3));
   await until(() => dictations.get(d.id)!.state === 'failed');
-  assert.match(dictations.get(d.id)!.why!, /no Deepgram key/);
-  fs.renameSync(keyFile + '.gone', keyFile);
+  assert.equal(dictations.get(d.id)!.why, 'Codex is not signed in');
 });
