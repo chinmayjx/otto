@@ -13,12 +13,15 @@ object HandleSettings {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("handle", Context.MODE_PRIVATE)
 
-    /** Chats unless the user chose otherwise (since 2026-12-10; the assistant before, now also in the tray). */
+    /**
+     * The assistant unless the user chose otherwise. (Chats was the default from 2026-12-10 to 12-12; a double tap
+     * on the handle opens Chats now.)
+     */
     fun longPress(ctx: Context): String {
         val p = prefs(ctx)
-        // Once: the old default (the assistant) gives way to Chats; the tray still has the assistant.
-        if (!p.getBoolean("chats_default", false)) p.edit().remove("long_press").putBoolean("chats_default", true).apply()
-        return p.getString("long_press", CHATS)?.takeIf { v -> CHOICES.any { it.first == v } } ?: CHATS
+        // Once: back to the assistant, whatever was set while Chats was the default.
+        if (!p.getBoolean("assistant_default", false)) p.edit().remove("long_press").putBoolean("assistant_default", true).apply()
+        return p.getString("long_press", ASSISTANT)?.takeIf { v -> CHOICES.any { it.first == v } } ?: ASSISTANT
     }
 
     fun setLongPress(ctx: Context, v: String) = prefs(ctx).edit().putString("long_press", v).apply()
