@@ -24,6 +24,8 @@ import { execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { HOME, grepFiles, snippet, titleOf, unheaded } from '../lib.mjs';
 import { archive, chats as claudeChats, createChat, knownChats, nameFor, remember, sessionsOf } from './claudeai.mjs';
+import { convert } from './messages.mjs';
+import { lastLine, page } from '../transcript.mjs';
 import { adopt, alive, ensure as ensureServer, hasTmux, list as listServers, liveChat, open as openChat } from './servers.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
@@ -242,6 +244,40 @@ function listLocal({ since = 0 } = {}) {
     });
   }
   return out;
+}
+
+/** The transcript of a chat, named by its session id or (a Claude app chat) its claude.ai id; null when it has none here. */
+async function transcriptOf(id) {
+  const find = sid => lastTranscripts.get(sid) ?? transcripts().get(sid) ?? null;
+  if (!/^session_/.test(id)) return find(id);
+  const r = [...running().values()].find(x => x.bridgeSessionId === id);
+  if (r) { remember(id, r.sessionId); return find(r.sessionId); }
+  const sid = Object.entries(knownChats()).find(([, chat]) => chat === id)?.[0] ?? (await sessionsOf([id]))[id];
+  return sid ? find(sid) : null;
+}
+
+/**
+ * A chat's history, from its transcript (adapters/transcript.mjs: page() and the items; messages.mjs: what a line
+ * becomes): { state: working | idle | waiting | not running, model?, effort?,
+ * context?: { used, window? } (tokens), items, cursor, older, more?, reset? }. o: { before, after
+ * (cursors), limit, full }. Cheap enough to poll: with after, it reads what was written since and the session's record.
+ */
+export async function messages(id, o = {}) {
+  const t = await transcriptOf(id);
+  if (!t) throw Object.assign(new Error(`no transcript on this machine for Claude chat ${id}`), { status: 404 });
+  const p = page(t.file, convert, o);
+  const sid = path.basename(t.file, '.jsonl');
+  const r = [...running().values()].find(x => x.sessionId === sid || x.bridgeSessionId === id);
+  // The record's status is busy or idle; one waiting on the user (a permission, a question) says so, where Claude Code does
+  const state = !r ? 'not running' : r.status === 'busy' ? 'working' : /wait|permission|input/i.test(`${r.status ?? ''} ${r.waitingFor ?? ''}`) ? 'waiting' : 'idle';
+  // The model, the effort and how much of the context is used: as Claude's last answer was made
+  const last = lastLine(t.file, ['"type":"assistant"', '"usage"'], e => {
+    const u = e.message?.usage;
+    if (e.type !== 'assistant' || e.isSidechain || !u || !e.message.model || e.message.model === '<synthetic>') return null;
+    const used = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    return { model: e.message.model, ...(e.effort ? { effort: e.effort } : {}), context: { used } };
+  });
+  return { state, ...last, ...p };
 }
 
 /** What a transcript line says (the user's words or Claude's), for a search: null for tool output, commands, notes. */

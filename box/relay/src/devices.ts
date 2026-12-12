@@ -31,6 +31,8 @@
 //                                             starts), in cwd, text its first message: {agent, id, cwd, url?, how}, url
 //                                             opening it in the agent's app (box/device/src/chats.ts). Up to ~90 s
 //   POST   /devices/<name>/sessions           {text, cwd?, name?, model?}: the same, for older CLIs
+//   GET    /devices/<name>/sessions/messages?chat=…[&agent=][&limit=][&before=|&after=][&full=1]  a page of a chat's
+//                                             history (docs/messages.md), as the device gives it
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
 //   POST   /devices/<name>/sessions/open      {chat, agent?}: brings a chat back so it answers (a provider's, with agent): {chat, cwd, url, how}
 //   GET    /devices/<name>/servers            its Remote Control servers: {servers: [{cwd, running, chats, live,
@@ -280,7 +282,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search|\/start|\/folders)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search|\/start|\/folders|\/messages)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -336,6 +338,11 @@ export class Devices implements DeviceCheck {
       const q = new URLSearchParams({ agent: u.searchParams.get('agent') ?? '' });
       if (u.searchParams.get('dir')) q.set('dir', u.searchParams.get('dir')!);
       r = await this.request(name, 'GET', `/sessions/folders?${q}`, undefined, 15_000);
+    } else if (toChat === '/messages') {
+      if (req.method !== 'GET') return send(405, 'GET only'), true;
+      const q = new URLSearchParams();
+      for (const k of ['chat', 'agent', 'limit', 'before', 'after', 'full']) if (u.searchParams.get(k)) q.set(k, u.searchParams.get(k)!);
+      r = await this.request(name, 'GET', `/sessions/messages?${q}`, undefined, 20_000);
     } else if (toChat === '/search') {
       if (req.method !== 'GET') return send(405, 'GET only'), true;
       const q = new URLSearchParams({ q: u.searchParams.get('q') ?? '' });

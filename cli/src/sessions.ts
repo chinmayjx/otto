@@ -1,4 +1,5 @@
-// `otto sessions list|send|start`: the user's agent sessions on this box, a message into one of them, and a new one.
+// `otto sessions list|messages|send|start`: the user's agent sessions on this box, what was said in one, a message
+// into one of them, and a new one.
 // Each agent's adapter (adapters/<agent>/sessions.mjs) knows its own sessions and has list(), send(id, text) and
 // start(): Claude Code's, Codex's and Antigravity's (those two take no messages: their chats open from their link).
 // Another agent comes in as a provider (providers.ts). Otto's own bots' sessions are left out: they're Otto, not the
@@ -44,6 +45,8 @@ export interface Started { agent: string; id: string; cwd: string; url?: string;
 
 /** What the caller got wrong (a missing folder, say): a 400, not the agent's failure. */
 export class BadStart extends Error { status = 400; }
+/** A chat whose agent keeps no history Otto can read: a 404. */
+export class NoHistory extends Error { status = 404; }
 
 interface Adapter {
   /** maxAge: how old an answer from the agent's servers may be (Claude's claude.ai; Infinity: the one it has). */
@@ -58,6 +61,26 @@ interface Adapter {
   search?(text: string): Promise<{ id: string; chat?: string; snippet: string; at: number }[]>;
   /** A chat made ready to answer (its server started, say): its link. */
   open?(id: string): Promise<{ chat: string; cwd: string; url: string; how: string }>;
+  /** A page of a chat's history (docs/messages.md), by the id it's listed under. */
+  messages?(id: string, o: PageOptions): Messages | Promise<Messages>;
+}
+
+/** Which page of a chat's history: the last `limit` items, those before a cursor, or what came after one. */
+export interface PageOptions { before?: string; after?: string; limit?: number; full?: boolean }
+
+/** One thing in a chat's history (docs/messages.md). */
+export interface Item {
+  id: string; at: number; type: 'user' | 'assistant' | 'thinking' | 'tool_call' | 'tool_result' | 'note' | string;
+  text?: string; from?: 'user' | 'chat' | 'otto'; by?: string; final?: boolean;
+  call?: string; name?: string; summary?: string; input?: unknown; output?: string; error?: boolean; cut?: number; kind?: string;
+}
+
+/** A page of a chat's history, with how the chat is doing. */
+export interface Messages {
+  state: 'working' | 'idle' | 'waiting' | 'not running';
+  model?: string; effort?: string; context?: { used: number; window?: number };
+  items: Item[]; cursor?: string; older?: string | null; more?: boolean; reset?: boolean;
+  chat?: { agent: string; id: string; name: string | null; title: string | null; cwd: string | null; device?: string };
 }
 
 /** A chat a search found: where it matched (its name or folder, else what was said), and around the words. */
@@ -82,6 +105,13 @@ function fromProvider(p: Provider): Adapter {
     async send(id, text) {
       const r = await call(p, ['send', id], text, 90_000);
       return { how: r.how === 'resumed' ? 'resumed' : 'live', detail: String(r.detail ?? `sent to ${p.label}`) };
+    },
+    async messages(id, o) {
+      const r = await call(p, ['messages', id, ...(o.before ? ['--before', o.before] : []), ...(o.after ? ['--after', o.after] : []),
+        ...(o.limit ? ['--limit', String(o.limit)] : []), ...(o.full ? ['--full'] : [])])
+        .catch((e: any) => { throw new NoHistory(`${p.label} chats have no history in Otto (its provider has no messages verb): ${e.message}`); });
+      if (!Array.isArray(r.items)) throw new NoHistory(`${p.label} gave no history for ${id}`);
+      return { ...r, state: ['working', 'idle', 'waiting'].includes(r.state) ? r.state : 'not running' };
     },
     async start(o) {
       const r = await call(p, ['start', '--cwd', o.cwd, ...(o.name ? ['--name', o.name] : [])], o.text, 90_000);
@@ -205,6 +235,49 @@ export function resolve(list: AgentSession[], query: string): AgentSession {
     }
   }
   throw new OttoError(`no session matches "${query}" (otto sessions list --all)`);
+}
+
+/**
+ * A page of an agent's chat's history, by the id it's listed under (no listing: this is what a poll costs). Refused
+ * for an agent that keeps none Otto can read.
+ */
+export async function readMessages(agent: string, id: string, o: PageOptions = {}): Promise<Messages> {
+  const a = await adapter(agent);
+  if (!a.messages) throw new NoHistory(`${LABELS[agent] ?? agent} chats have no history in Otto yet`);
+  return a.messages(id, o);
+}
+
+/** A page of the history of the chat `query` means (of `list`, else this machine's), with which chat that is. */
+export async function chatMessages(query: string, o: PageOptions = {}, list?: AgentSession[]): Promise<Messages> {
+  const s = resolve(list ?? await listSessions(0), query);
+  return { ...(await readMessages(s.agent, s.id, o)), chat: { agent: s.agent, id: s.id, name: s.name, title: s.title, cwd: s.cwd } };
+}
+
+const clock = (ms: number) => (ms ? new Date(ms).toTimeString().slice(0, 5) : '--:--');
+const oneLine = (v: unknown, n = 160) => { const t = (typeof v === 'string' ? v : JSON.stringify(v) ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+
+/** A page of history as text, for reading in a terminal (an agent reading another's chat): one item a paragraph. */
+function showMessages(m: Messages, query: string, device?: string): string {
+  const c = m.chat;
+  const ctx = m.context ? `, context ${Math.round(m.context.used / 1000)}k${m.context.window ? ` of ${Math.round(m.context.window / 1000)}k` : ''}` : '';
+  const head = `${c ? `${label(c as AgentSession)} (${c.agent}, ${folder(c.cwd)})` : query}: ${m.state}${m.model ? `, ${m.model}` : ''}${m.effort ? ` ${m.effort}` : ''}${ctx}`;
+  const names = new Map(m.items.filter(i => i.type === 'tool_call').map(i => [i.call, i.name]));
+  const lines = m.items.map(i => {
+    const t = `[${clock(i.at)}]`;
+    switch (i.type) {
+      case 'user': return `${t} ${i.from === 'user' ? 'user' : i.from === 'otto' ? 'Otto' : `chat${i.by ? ` "${i.by}"` : ''}`}:\n${i.text}`;
+      case 'assistant': return `${t} assistant:\n${i.text}`;
+      case 'thinking': return `${t} thinking: ${oneLine(i.text, 300)}`;
+      case 'tool_call': return `${t} tool ${i.name}: ${i.summary ?? oneLine(i.input)}`;
+      case 'tool_result': return `${t} result${names.get(i.call) ? ` of ${names.get(i.call)}` : ''}${i.error ? ' (error)' : ''}: ${oneLine(i.output)}${i.cut ? ` (${i.cut} characters; --full for all)` : ''}`;
+      default: return `${t} (${i.text ?? i.kind ?? i.type})`;
+    }
+  });
+  const dev = device ? ` --device ${device}` : '';
+  const id = c?.id ?? query;
+  return [head, m.reset ? "(that cursor wasn't this chat's transcript: this is its last page)" : null,
+    m.older ? `(older: otto sessions messages${dev} ${id} --before ${m.older})` : null, ...lines,
+    m.cursor ? `(${m.more ? 'more' : 'what comes next'}: otto sessions messages${dev} ${id} --after ${m.cursor})` : null].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -461,6 +534,21 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       if (a.json) return out(JSON.stringify({ id: r.session.id, name: r.session.name, title: r.session.title, how: r.how, detail: r.detail }));
       return out(`sent to ${where}, ${r.how === 'live' ? 'live' : 'resumed'}: ${r.detail}`);
     }
+    case 'messages': case 'read': {
+      const query = a._.join(' ').trim();
+      if (!query) throw new OttoError('which chat? otto sessions messages [--device D] <id|name> [--limit N] [--before C | --after C] [--full] [--json]');
+      const o: PageOptions = { before: a.before ? String(a.before) : undefined, after: a.after ? String(a.after) : undefined, limit: a.limit ? Number(a.limit) : undefined, full: Boolean(a.full) };
+      let m: Messages;
+      if (device && device !== config.device) {
+        const q = new URLSearchParams({ chat: query });
+        for (const k of ['before', 'after'] as const) if (o[k]) q.set(k, o[k]!);
+        if (o.limit) q.set('limit', String(o.limit));
+        if (o.full) q.set('full', '1');
+        if (a.agent) q.set('agent', String(a.agent));
+        m = await (await relay(config, 'GET', `/devices/${encodeURIComponent(device)}/sessions/messages?${q}`)).json();
+      } else m = await (a.agent ? readMessages(String(a.agent), query, o) : chatMessages(query, o)).catch((e: any) => { throw e instanceof OttoError ? e : new OttoError(e.message); });
+      return out(a.json ? JSON.stringify(m, null, 2) : showMessages(m, query, device && device !== config.device ? device : undefined));
+    }
     case 'open': {
       const [chat] = a._;
       if (!chat) throw new OttoError('which chat? otto sessions open [--device D] [--agent A] <session_…|id>');
@@ -487,7 +575,7 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out(`started ${r.agent} chat ${r.id} in ${folder(r.cwd)}${device ? ` on ${device}` : ''} (${r.how})${r.url ? `: ${r.url}` : ''}`);
     }
   }
-  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions send [--device D] [--require-response] <id|name> [text] | otto sessions send --reply <token> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--trust] [text] | otto sessions open [--device D] <session_…>');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions messages [--device D] <id|name> [--limit N] [--before C|--after C] [--full] [--json] | otto sessions send [--device D] [--require-response] <id|name> [text] | otto sessions send --reply <token> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--trust] [text] | otto sessions open [--device D] <session_…>');
 }
 
 /** A device's servers, through the hub. */

@@ -126,6 +126,13 @@ a command that lists and opens another agent's chats; --device: on that machine)
   otto sessions search [--device D|all] [--limit N] [--json] <words>
                                            chats whose name, folder or conversation mentions the words (Claude Code,
                                            Codex: what was said; other agents: names), newest first, with a snippet
+  otto sessions messages [--device D] [--agent A] <id|name> [--limit N] [--before C | --after C] [--full] [--json]
+                                           what was said in a chat (Claude Code, Codex; a provider with a messages
+                                           verb): the last 20 items (the user's and other chats' words, the agent's,
+                                           its tool calls and their results, cut to 300 characters unless --full),
+                                           with its state, model and context used. --before: the page before a
+                                           cursor; --after: only what came since one (how a running turn is
+                                           followed). --json: the items as docs/messages.md has them
   otto sessions send [--device D] [--require-response] <id|name> [text]
                                            a message into that session (text from stdin when not given), headed
                                            with who sent it: live into a running one, else it's continued in the

@@ -11,6 +11,10 @@
 //
 //   list [--since MS]                  {sessions: [{id, title?, name?, cwd?, lastActive, state, url?, wake?}]}
 //                                      state: busy, idle or "not running"; wake: opening it first needs `open`
+//   messages <id> [--limit N] [--before C | --after C] [--full]
+//                                      {state, items, cursor, older, …}: a page of the chat's history, as
+//                                      docs/messages.md has it. Optional: without it the chat lists and takes
+//                                      messages, and has no history in Otto
 //   send <id>               (text)     {how?, detail?}
 //   start --cwd DIR [--name N] (text)  {id, url?, name?, cwd?, detail?}: a new chat in DIR (it exists), text its first
 //                                      message; url: where it opens (else the one its row in list has)
