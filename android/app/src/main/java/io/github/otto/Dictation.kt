@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit
  * overlay over another app) gets the microphone too. [stop] lets the last phrase come in; [cancel] drops it. The
  * listener is called on the main thread; [Listener.ended] once, at the end, with the reason if it failed.
  */
-class Dictation(private val ctx: Context, private val on: Listener) {
+class Dictation(private val ctx: Context, private val on: Listener, private val path: String = "/voice/transcribe") {
     interface Listener {
         fun draft(text: String)
         fun final(text: String)
@@ -67,7 +67,7 @@ class Dictation(private val ctx: Context, private val on: Listener) {
         }
         record = r
         val client = Clips.client().newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
-        ws = client.newWebSocket(Request.Builder().url("${Clips.BASE}/voice/transcribe").build(), object : WebSocketListener() {
+        ws = client.newWebSocket(Request.Builder().url("${Clips.BASE}$path").build(), object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val e = try { JSONObject(text) } catch (_: Exception) { return }
                 when (e.optString("type")) {
@@ -75,6 +75,8 @@ class Dictation(private val ctx: Context, private val on: Listener) {
                     "final" -> main.post { if (!over) on.final(e.optString("text")) }
                     "error" -> finish(e.optString("message").ifEmpty { "Dictation failed" })
                     "done" -> finish(null)
+                    // The other end has heard enough (the hub's dictation, stopped from the page that asked for it)
+                    "stop" -> finish(null)
                 }
             }
 
@@ -122,7 +124,9 @@ class Dictation(private val ctx: Context, private val on: Listener) {
                 if (!silencedChecked && System.currentTimeMillis() - started > 600) {
                     silencedChecked = true
                     if (r.activeRecordingConfiguration?.isClientSilenced == true) {
-                        finish("Android gave the lens no microphone: open Otto once, then try again")
+                        // Said to the other end too: whoever asked for the dictation is told why nothing comes
+                        ws?.send(JSONObject().put("type", "error").put("message", SILENCED).toString())
+                        finish(SILENCED)
                         return
                     }
                 }
@@ -149,8 +153,40 @@ class Dictation(private val ctx: Context, private val on: Listener) {
 
     companion object {
         private const val TAG = "Dictation"
+        private const val SILENCED = "Android gave Otto no microphone: unlock the phone, with Otto's handle showing, and try again"
         private const val RATE = 24_000
         private const val CHUNK = RATE * 2 / 5 // 200 ms of 16-bit samples
+    }
+}
+
+/**
+ * The hub's dictation: something with no microphone of its own (the Kindle pages) asked the hub for one, and the hub
+ * asked this phone (the `dictate` command, with the request's id). The microphone is streamed to the hub against
+ * that id (WebSocket /dictate/<id> on the box API) and written down there: nothing is transcribed or kept here. It
+ * ends when the hub says stop or hangs up. One at a time: a new request ends the one before.
+ */
+object HubDictation {
+    private var current: Dictation? = null
+
+    /** Starts listening for request [id]; throws with the reason when it can't. */
+    @Synchronized
+    fun start(ctx: Context, id: String): String {
+        if (!Regex("[\\w-]{6,40}").matches(id)) throw Exception("not a dictation id")
+        if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw Exception("Otto on the phone isn't allowed the microphone: allow it in Otto's app settings")
+        }
+        current?.cancel()
+        val app = ctx.applicationContext
+        val d = Dictation(app, object : Dictation.Listener {
+            override fun draft(text: String) {}
+            override fun final(text: String) {}
+            override fun ended(error: String?) {
+                Events.add(app, "dictation for the hub ended" + (error?.let { ": $it" } ?: ""))
+            }
+        }, "/dictate/$id")
+        current = d
+        d.start()
+        return "listening"
     }
 }
 

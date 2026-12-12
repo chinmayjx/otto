@@ -49,3 +49,8 @@ timezone = "Asia/Kolkata"
 # port = 9407
 # host = "127.0.0.1"
 # require_user = true   # false only on a dev hub with no login in front
+
+# This machine does the hub's dictation (the Kindle pages' mic, docs/ink.md): on the hub's host only. The Deepgram
+# key stays in this file on this machine.
+# [device.dictation]
+# deepgram_key_file = "~/.config/otto/deepgram.key"

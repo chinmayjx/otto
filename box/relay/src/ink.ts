@@ -26,6 +26,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Devices } from './devices.js';
+import type { Dictations } from './dictation.js';
 import type { LiveChats } from './live.js';
 
 export interface InkConfig {
@@ -41,7 +42,7 @@ const PER_PAGE = 10;
 const OPENING = 30; // items asked for when a chat opens, and per "Earlier messages"
 /** How long a list poll keeps the machines watching: a little over the Kindle's slowest poll. */
 const HOLD_MS = 75_000;
-const VERSION = '1';
+const VERSION = '2';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
@@ -169,7 +170,8 @@ const titleOf = (s: any) => s.name || s.title || '';
 const chatPath = (machine: string, s: { agent: string; id: string }) => `/c/${encodeURIComponent(machine)}/${encodeURIComponent(s.agent)}/${encodeURIComponent(s.id)}`;
 
 export class Ink {
-  constructor(private config: InkConfig, private devices: Devices, private live: LiveChats, private log = console.log) {}
+  /** dictations: the mic beside the reply box (dictation.ts); without it the pages have none. */
+  constructor(private config: InkConfig, private devices: Devices, private live: LiveChats, private log = console.log, private dictations: Dictations | null = null) {}
 
   /** One request for the pages (from their own listener, or the exposed names' one: expose.ts site()). */
   handle = (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -253,13 +255,28 @@ export class Ink {
       if (stamp === u.searchParams.get('stamp')) return send(200, { same: 1 });
       return send(200, { stamp, html: this.listHtml(rows, offline, Number(u.searchParams.get('p')) || 1) });
     }
+    // The mic (dictation.ts): a request made, polled (nothing new: { same: 1 }) and stopped
+    const mic = u.pathname.match(/^\/api\/mic(?:\/([\w-]{6,40})(\/stop)?)?$/);
+    if (mic) {
+      if (!this.dictations) return send(404, 'no dictation on this hub\n', 'text/plain');
+      const [, id, stop] = mic;
+      if (req.method === 'POST') {
+        if (!req.headers['x-ink']) return send(403, 'not from the Kindle pages\n', 'text/plain');
+        if (id && !stop) return send(404, 'not found\n', 'text/plain');
+        const d = id ? this.dictations.stop(id) : this.dictations.create();
+        return d ? send(200, d) : send(404, 'that dictation is over\n', 'text/plain');
+      }
+      const d = id && !stop ? this.dictations.get(id) : null;
+      if (!d) return send(404, 'that dictation is over\n', 'text/plain');
+      return send(200, String(d.version) === u.searchParams.get('v') ? { same: 1 } : d);
+    }
     const c = u.pathname.match(/^\/(api\/chat|c)\/([\w.-]{1,64})\/([\w.-]{1,64})\/([\w.:-]{1,200})(\/send)?$/);
     if (!c) return send(404, 'not found\n', 'text/plain');
     const [, kind, machine, agent, id, sending] = c;
     if (kind === 'c') {
       if (req.method !== 'GET' || sending) return send(404, 'not found\n', 'text/plain');
       const script = `<script>var CHAT = ${JSON.stringify(`/api/chat/${machine}/${agent}/${id}`)};</script>\n<script src="/chat.js?v=${VERSION}"></script>`;
-      return send(200, page('Chat', CHAT_BODY, script));
+      return send(200, page('Chat', chatBody(!!this.dictations), script));
     }
     if (sending) {
       if (req.method !== 'POST') return send(405, 'POST only\n', 'text/plain');
@@ -302,9 +319,9 @@ function read(req: http.IncomingMessage): Promise<Buffer> {
   });
 }
 
-const CHAT_BODY = `<div class="page" id="page"><div class="flow" id="flow"><p class="note">Loading&hellip;</p></div></div>
+const chatBody = (mic: boolean) => `<div class="page" id="page"><div class="flow" id="flow"><p class="note">Loading&hellip;</p></div></div>
 <div class="reply" id="reply"><table><tr>
-  <td class="box"><textarea id="text" rows="1"></textarea><div id="hint"><b id="hintname">Loading&hellip;</b><span id="hintctx"></span></div><a id="menub" href="/">&#9776;</a></td>
+  <td class="box"><textarea id="text" rows="1"></textarea><div id="hint"><b id="hintname">Loading&hellip;</b><span id="hintctx"></span></div><a id="menub" href="/">&#9776;</a></td>${mic ? '\n  <td class="send mic"><button id="micb">Mic</button></td>' : ''}
   <td class="send"><button id="sendb">Send</button></td>
 </tr></table></div>`;
 
