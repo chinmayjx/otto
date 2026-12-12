@@ -279,4 +279,25 @@ function connect(sock, timeoutMs = 60_000) {
   });
 }
 
-export async function send() { throw new Error('messages into Codex chats are not supported yet: open the chat in the ChatGPT app'); }
+/**
+ * A message into a Codex chat, through the remote-control daemon (started if it's down), as the ChatGPT app sends one:
+ * the thread resumed there (loaded, if it wasn't), then, while a turn runs, steered into it (turn/steer: Codex reads
+ * it before its next step, as when you type while it works), else a new turn with it. { how, detail }.
+ */
+export async function send(id, text) {
+  const woke = await wake();
+  const c = await connect(SOCKET);
+  try {
+    await c.call('initialize', { clientInfo: { name: 'otto', title: 'Otto', version: '1' } });
+    c.notify('initialized');
+    const r = await c.call('thread/resume', { threadId: id });
+    const input = [{ type: 'text', text, text_elements: [] }];
+    const running = (r?.thread?.turns ?? []).findLast(t => t.status === 'inProgress');
+    if (running) {
+      await c.call('turn/steer', { threadId: id, expectedTurnId: running.id, input });
+      return { how: 'live', detail: `steered into Codex's running turn${woke ? ' (its daemon started for it)' : ''}` };
+    }
+    await c.call('turn/start', { threadId: id, input });
+    return { how: 'resumed', detail: `a new turn in the Codex chat${woke ? ' (its daemon started for it)' : ''}` };
+  } finally { c.close(); }
+}
