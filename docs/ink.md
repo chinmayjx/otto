@@ -42,11 +42,12 @@ Only the hub's own pages can say a message is the user's: the relay drops `user`
 
 ```toml
 [ink]
-port = 9407          # the pages listen here, on 127.0.0.1 (host = "…" for another address)
-# require_user = false   # a dev hub with no login in front
+name = "ink"   # the pages at ink.<the [expose] domain>, on the listener machines' exposed ports are served on
 ```
 
-The edge sends the site's hostname to that port behind the hub's login, with `X-Otto-User` set as for exposed ports;
-without that header nothing is served. No part of it is public.
+Nothing else: that address is already behind the hub's login, which sets `X-Otto-User` (without it nothing is
+served), and the hub answers the name itself, so no machine can take it with `otto expose`. No part of it is public.
+For an edge that sends a hostname to a port instead: `port = 9407` (on 127.0.0.1; `host` for another address).
+`require_user = false` only on a dev hub with no login in front.
 
 Not there yet: the mic (the phone's, through the hub), stopping a turn, starting a chat, artifacts.

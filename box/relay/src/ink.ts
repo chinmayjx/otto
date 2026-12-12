@@ -1,8 +1,10 @@
 // Ink: Otto's chats on a Kindle. Plain pages for an e-ink browser (old WebKit: ES5, no animation, nothing modern),
 // served by the hub for every machine and every agent: the chat list, and one chat with a box to answer in.
 //
-// A listener of its own, [ink] port: the edge sends the site's hostname here, behind the same login as the hub's other
-// web addresses (it sets X-Otto-User; without it nothing is served, unless [ink] require_user = false on a dev hub).
+// Where: [ink] name = "ink" puts them at ink.<domain> on the listener the machines' exposed ports are served on
+// (expose.ts: the hub answers that name itself, behind the same login, and no machine can take it); or a listener of
+// their own, [ink] port, for an edge that sends a hostname there. Either way X-Otto-User must be set (the login's
+// check), unless [ink] require_user = false on a dev hub.
 //
 //   GET  /[?p=N]                          the chats of every machine, newest first, 10 a page, with page numbers
 //   GET  /c/<machine>/<agent>/<id>        one chat, paged like a book (ink/chat.js)
@@ -27,6 +29,8 @@ import type { Devices } from './devices.js';
 import type { LiveChats } from './live.js';
 
 export interface InkConfig {
+  /** [ink] name: the pages at <name>.<the exposed names' domain>, on that listener (expose.ts), with no port of their own. */
+  name: string | null;
   port: number | null;
   host: string;
   requireUser: boolean;
@@ -167,15 +171,18 @@ const chatPath = (machine: string, s: { agent: string; id: string }) => `/c/${en
 export class Ink {
   constructor(private config: InkConfig, private devices: Devices, private live: LiveChats, private log = console.log) {}
 
+  /** One request for the pages (from their own listener, or the exposed names' one: expose.ts site()). */
+  handle = (req: http.IncomingMessage, res: http.ServerResponse) => {
+    this.serve(req, res).catch(e => {
+      this.log(`ink: ${e.message ?? e}`);
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(`${e.message ?? e}\n`);
+    });
+  };
+
   listen(): http.Server | null {
     if (!this.config.port) return null;
-    const server = http.createServer((req, res) => {
-      this.serve(req, res).catch(e => {
-        this.log(`ink: ${e.message ?? e}`);
-        if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
-        res.end(`${e.message ?? e}\n`);
-      });
-    });
+    const server = http.createServer(this.handle);
     server.listen(this.config.port, this.config.host, () => this.log(`ink: the Kindle pages on ${this.config.host}:${this.config.port}`));
     return server;
   }

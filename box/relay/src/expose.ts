@@ -51,6 +51,8 @@ export class Exposures {
   private names: Record<string, Entry> = {};
   private agents = new Map<string, PipeAgent>();
   private tunnel: Tunnel | null = null;
+  /** The hub's own sites: names it answers itself (the Kindle pages), behind the same login. */
+  private sites = new Map<string, (req: http.IncomingMessage, res: http.ServerResponse) => void>();
 
   constructor(private config: ExposeConfig, private log = console.log) {
     try { this.names = JSON.parse(fs.readFileSync(config.file, 'utf8')).names ?? {}; } catch {}
@@ -61,6 +63,12 @@ export class Exposures {
     tunnel.on('device-gone', (d: DevicePeer) => {
       for (const [k, a] of this.agents) if (a.peer === d) { a.close(); this.agents.delete(k); }
     });
+  }
+
+  /** A name the hub answers itself: <name>.<domain> goes to handle, for whoever is signed in; no machine can take it. */
+  site(name: string, handle: (req: http.IncomingMessage, res: http.ServerResponse) => void) {
+    this.sites.set(name, handle);
+    this.log(`expose: ${this.url(name) ?? name} is the hub's own`);
   }
 
   url(name: string): string | null { return this.config.domain ? `https://${name}.${this.config.domain}` : null; }
@@ -75,7 +83,7 @@ export class Exposures {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'a port, 1 to 65535', code: 400 };
     const name = asked ?? `${device.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-${port}`;
     if (!NAME.test(name)) return { error: `"${name}": a name is lowercase letters, digits and dashes`, code: 400 };
-    if (RESERVED.includes(name) || this.config.reserved.includes(name)) return { error: `"${name}" is the hub's own: pick another name`, code: 403 };
+    if (RESERVED.includes(name) || this.config.reserved.includes(name) || this.sites.has(name)) return { error: `"${name}" is the hub's own: pick another name`, code: 403 };
     const held = this.names[name];
     if (held && held.device !== device) return { error: `"${name}" is taken: ${held.device} exposes its port ${held.port} there`, code: 409 };
     this.names[name] = { device, port, added: held?.added ?? new Date().toISOString() };
@@ -135,13 +143,15 @@ export class Exposures {
   }
 
   /** The machine, port and who is asking for a web request; or the page saying why not. */
-  private route(req: http.IncomingMessage): { d: DevicePeer; e: Entry; name: string; user: string } | { code: number; page: string } {
+  private route(req: http.IncomingMessage): { d: DevicePeer; e: Entry; name: string; user: string } | { code: number; page: string } | { site: (req: http.IncomingMessage, res: http.ServerResponse) => void } {
     const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     const domain = [this.config.domain, ...this.config.aliases].find(d => d && host.endsWith(`.${d}`));
     const name = domain ? host.slice(0, -domain.length - 1) : null;
     const user = String(req.headers['x-otto-user'] ?? '');
     if (this.config.requireUser && !user) return { code: 403, page: page('Not signed in', 'This address needs the hub\'s login.') };
     if (!name || !NAME.test(name)) return { code: 404, page: page('Not found', `Nothing is exposed at ${esc(host || 'this address')}.`) };
+    const site = this.sites.get(name);
+    if (site) return { site };
     const e = this.names[name];
     if (!e) return { code: 404, page: page('Not found', `Nothing is exposed at ${esc(host)}. On a machine: <code>otto expose &lt;port&gt; --name ${esc(name)}</code>`) };
     const d = this.tunnel?.devices.get(e.device);
@@ -179,6 +189,7 @@ export class Exposures {
 
   private web(req: http.IncomingMessage, res: http.ServerResponse) {
     const r = this.route(req);
+    if ('site' in r) return r.site(req, res);
     if ('page' in r) {
       res.writeHead(r.code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return void res.end(r.page);
@@ -200,6 +211,7 @@ export class Exposures {
   private upgrade(req: http.IncomingMessage, sock: net.Socket, head: Buffer) {
     sock.on('error', () => {});
     const r = this.route(req);
+    if ('site' in r) return void sock.destroy(); // the hub's own pages have no WebSockets
     if ('page' in r) {
       const body = Buffer.from(r.page);
       return void sock.end(`HTTP/1.1 ${r.code} ${http.STATUS_CODES[r.code]}\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`);
