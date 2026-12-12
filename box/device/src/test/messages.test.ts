@@ -87,6 +87,15 @@ test("a Claude chat: who spoke, its tools and results, and nothing for lines tha
   assert.deepEqual([body.state, body.model, body.effort, body.context.used, body.older], ['not running', 'claude-x', 'high', 1025, null]);
 });
 
+test("Otto's own reminders (a request still unanswered) are from otto, not the user", async () => {
+  const { convert } = await import('../../../../adapters/claude/messages.mjs' as any);
+  const codex = await import('../../../../adapters/codex/messages.mjs' as any);
+  const t = '[From Otto: Parser lead (lenovo) is still waiting for your response to request r1a2b3 (reminder 1 of 3). Answer with: otto sessions send --reply r1a2b3 "…".]';
+  const wrapped = `Another Claude session sent a message:\n${t}\n\nThis came from another Claude session — not typed by your user.`;
+  assert.deepEqual(convert({ type: 'user', isMeta: true, origin: { kind: 'peer' }, message: { content: wrapped } }).map((i: any) => [i.from, i.text]), [['otto', t]]);
+  assert.equal(codex.convert({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: t }] } })[0].from, 'otto');
+});
+
 test('in full, nothing is cut', async () => {
   const { body } = await get({ agent: 'claude', chat: A, full: '1' });
   assert.equal(body.items[3].output.length, 2000);
