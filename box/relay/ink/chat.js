@@ -1,0 +1,303 @@
+// One chat on the Kindle: pages like a book (tap the left third for back, anywhere else for next; swiping scrolls
+// too), new messages polled from the hub, a reply box that grows. ES5 only: the Kindle's browser is old.
+// CHAT is this chat's API path (/api/chat/<machine>/<agent>/<id>).
+(function () {
+  var LINE = 32;
+  var KEEP = 3; // lines of the previous page kept at the top of the next one, so you don't lose your place
+  var page = document.getElementById('page');
+  var flow = document.getElementById('flow');
+  var reply = document.getElementById('reply');
+  var text = document.getElementById('text');
+  var sendb = document.getElementById('sendb');
+  var menub = document.getElementById('menub');
+  // In the empty reply box: which chat this is (so a message doesn't go to the wrong one), and its model line.
+  var hint = document.getElementById('hint');
+  var h = 0, step = 0, end = 0;
+  var cursor = '', state = '', title = '', sending = false, timer = null;
+  var offline = false; // the last check failed, and the toast said so
+  var inflight = false, again = false; // one check at a time: two at once would both add the same messages
+  var statusEl = null, statusMsg = '';
+  var queued = []; // sent messages shown greyed at the bottom until the chat itself brings them back
+  var older = null, olderEl = null; // the cursor for earlier messages; the "Earlier messages" button above them
+  var seen = {}; // the items on the page, by id: one is never added twice
+  // Battery: the Kindle sleeps its Wi-Fi only between requests, and redraws e-ink on any DOM change. So the page is
+  // touched only when something changed, checks slow down as the chat goes quiet, and stop after PAUSE_MS without a
+  // tap until you touch the screen again.
+  var PAUSE_MS = 10 * 60 * 1000;
+  var changed = new Date().getTime(), touched = changed, paused = false;
+
+  function layout(follow) {
+    var avail = window.innerHeight - reply.offsetHeight;
+    var atEnd = page.scrollTop >= end - 2;
+    h = Math.floor(avail / LINE) * LINE; // whole lines only
+    page.style.height = h + 'px';
+    step = Math.max(LINE, h - KEEP * LINE);
+    end = Math.max(0, flow.offsetHeight - h);
+    // Where you are is kept: the page must never move under you. It follows new messages only if you're at the bottom.
+    if (follow === false && !atEnd) page.scrollTop = Math.min(page.scrollTop, end);
+    else page.scrollTop = end;
+  }
+
+  // A tap moves one page from wherever you are (swiping can leave you between pages), keeping KEEP lines.
+  function turn(dir) {
+    page.scrollTop = Math.max(0, Math.min(end, page.scrollTop + dir * step));
+  }
+  page.onclick = function (e) {
+    e = e || window.event;
+    var t = e.target || e.srcElement;
+    if (t.tagName === 'BUTTON' || t.tagName === 'A') return;
+    turn(e.clientX < window.innerWidth * 0.3 ? -1 : 1);
+  };
+
+  function grow() {
+    text.style.height = 'auto';
+    var max = 6 * 30 + 16;
+    text.style.height = Math.min(text.scrollHeight, max) + 'px';
+    text.style.overflowY = text.scrollHeight > max ? 'auto' : 'hidden';
+    sendb.style.height = text.offsetHeight + 'px';
+    label();
+    layout(false);
+  }
+  text.oninput = grow;
+  text.onkeyup = grow;
+
+  function label() {
+    var t = sending ? '…' : 'Send';
+    if (sendb.innerHTML !== t) sendb.innerHTML = t;
+    // ☰ (back to the chats) and the chat's name only while the box is empty, so a draft gets the box's full width.
+    var menu = !text.value;
+    if ((menub.style.display !== 'none') !== menu) menub.style.display = hint.style.display = menu ? '' : 'none';
+    if (text.className !== (menu ? 'withmenu' : '')) text.className = menu ? 'withmenu' : '';
+  }
+
+  function setHint(id, t) {
+    var el = document.getElementById(id);
+    if (el.getAttribute('data-t') === t) return; // unchanged: don't redraw
+    el.setAttribute('data-t', t);
+    el.innerHTML = '';
+    el.appendChild(document.createTextNode(t));
+  }
+  hint.onclick = function () { text.focus(); };
+
+  function statusLine() {
+    return state === 'working' ? 'Working…' : state === 'waiting' ? 'Waiting for you.' : '';
+  }
+
+  // The line under the last message; returns whether the page changed.
+  function showStatus(msg) {
+    if (msg === statusMsg && (!statusEl || statusEl === flow.lastChild)) return false;
+    statusMsg = msg;
+    if (!msg) {
+      if (statusEl) { flow.removeChild(statusEl); statusEl = null; }
+      return true;
+    }
+    if (!statusEl) { statusEl = document.createElement('p'); statusEl.className = 'status'; }
+    statusEl.innerHTML = '';
+    statusEl.appendChild(document.createTextNode(msg));
+    if (statusEl !== flow.lastChild) flow.appendChild(statusEl); // always last
+    return true;
+  }
+
+  // Errors show in a toast above the reply box: the Kindle browser doesn't show alert(). A tap on it, or 10 s,
+  // closes it.
+  var toastEl = null, toastTimer = null;
+  function toast(msg) {
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'toast';
+      toastEl.onclick = hideToast;
+      document.body.appendChild(toastEl);
+    }
+    toastEl.innerHTML = '';
+    toastEl.appendChild(document.createTextNode(msg));
+    toastEl.style.bottom = reply.offsetHeight + 8 + 'px';
+    toastEl.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 10000);
+  }
+  function hideToast() {
+    clearTimeout(toastTimer);
+    if (toastEl) toastEl.style.display = 'none';
+  }
+  // Why a request failed, in words: status 0 is no answer at all (Wi-Fi off, the hub unreachable).
+  function why(code, body) {
+    if (!code) return 'no connection (is the Kindle\'s Wi-Fi on?)';
+    body = (body || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    return body && body.length < 300 ? body : 'error ' + code;
+  }
+
+  function request(method, url, body, done) {
+    var x = new XMLHttpRequest();
+    x.open(method, url, true);
+    if (body) {
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.setRequestHeader('X-Ink', '1');
+    }
+    x.onreadystatechange = function () {
+      if (x.readyState === 4) done(x.status, x.responseText);
+    };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+
+  // Every 3 s while the agent works; else 8 s for a minute after something changed, then 25 s.
+  function delay() {
+    var quiet = new Date().getTime() - changed;
+    if (state === 'working' || sending) return 3000;
+    return quiet < 60000 ? 8000 : 25000;
+  }
+
+  function later(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(poll, ms);
+  }
+
+  function add(items, at) {
+    var n = 0;
+    for (var i = 0; i < items.length; i++) {
+      if (seen[items[i].id]) continue;
+      seen[items[i].id] = 1;
+      var div = document.createElement('div');
+      div.innerHTML = items[i].html;
+      flow.insertBefore(div, at);
+      // Your own message is in the chat now: its greyed copy goes
+      if (at === (queued[0] || null) && items[i].mine && queued.length) { flow.removeChild(queued.shift()); at = queued[0] || null; }
+      n++;
+    }
+    return n;
+  }
+
+  function poll() {
+    clearTimeout(timer);
+    timer = null;
+    if (inflight) { again = true; return; }
+    if (new Date().getTime() - touched > PAUSE_MS) {
+      paused = true;
+      if (showStatus('Paused to save battery. Tap to refresh.')) layout(false);
+      return;
+    }
+    inflight = true;
+    var url = CHAT + (cursor ? '?after=' + encodeURIComponent(cursor) + '&state=' + encodeURIComponent(state) + '&title=' + encodeURIComponent(title) : '');
+    request('GET', url, null, function (code, body) {
+      inflight = false;
+      if (code === 200) {
+        var d = JSON.parse(body);
+        if (!d.same) {
+          var was = state, dirty = false, fresh = !cursor || d.reset;
+          if (fresh) { flow.innerHTML = ''; statusEl = null; statusMsg = ''; queued = []; seen = {}; olderEl = null; dirty = true; }
+          if (d.title && d.title !== title) { title = d.title; document.title = title; }
+          setHint('hintname', title || 'Chat');
+          if (add(d.items, queued[0] || (statusEl && statusEl.parentNode === flow ? statusEl : null))) dirty = true;
+          if (fresh) showOlder(d.older);
+          if (d.cursor) cursor = d.cursor;
+          state = d.state;
+          setHint('hintctx', d.line || '');
+          label();
+          if (showStatus(statusLine())) dirty = true;
+          if (dirty || was !== state) changed = new Date().getTime();
+          if (dirty) layout(fresh ? undefined : false);
+          if (d.more) again = true; // more was written than one answer carries
+        }
+      } else if (!cursor) {
+        flow.innerHTML = '<p class="note">Couldn\'t load the chat: ' + why(code, body).replace(/</g, '&lt;') + '. Reload to try again.</p>';
+      } else if (!offline) {
+        offline = true; // said once per outage; checks go on as usual
+        toast('Lost touch with the chat: ' + why(code, body) + '. Still trying.');
+      }
+      if (code === 200 && offline) {
+        offline = false;
+        hideToast();
+      }
+      if (again) { again = false; poll(); } else later(delay());
+    });
+  }
+
+  // Any touch counts as reading: it resumes a paused page and brings the next check forward.
+  function touch() {
+    touched = new Date().getTime();
+    if (paused) {
+      paused = false;
+      changed = touched;
+      poll();
+    } else if (timer && delay() > 8000) {
+      changed = touched;
+      poll();
+    }
+  }
+  document.addEventListener('click', touch, true);
+  document.addEventListener('keydown', touch, true);
+  page.addEventListener('scroll', function () { touched = new Date().getTime(); });
+
+  sendb.onclick = function () {
+    var t = text.value.replace(/^\s+|\s+$/g, '');
+    if (sending || !t) return;
+    sending = true;
+    // Shown at once, greyed, below the chat; it goes when the chat itself brings the message back.
+    var q = document.createElement('div');
+    q.className = 'msg me queued';
+    var para = document.createElement('p');
+    para.appendChild(document.createTextNode(t));
+    q.appendChild(para);
+    flow.insertBefore(q, statusEl && statusEl.parentNode === flow ? statusEl : null);
+    queued.push(q);
+    text.value = '';
+    draft('');
+    grow();
+    layout();
+    request('POST', CHAT + '/send', {text: t}, function (code, body) {
+      sending = false;
+      if (code === 200) {
+        changed = new Date().getTime();
+        later(1500);
+      } else {
+        for (var i = 0; i < queued.length; i++) if (queued[i] === q) queued.splice(i, 1);
+        if (q.parentNode) flow.removeChild(q);
+        text.value = t + (text.value ? ' ' + text.value : '');
+        grow();
+        toast('Not sent: ' + why(code, body) + '. Your text is back in the box.');
+      }
+      label();
+    });
+  };
+
+  // Earlier messages: a chat opens with its last few; this button above them fetches the page before.
+  function showOlder(c) {
+    if (olderEl && olderEl.parentNode) olderEl.parentNode.removeChild(olderEl);
+    olderEl = null;
+    older = c || null;
+    if (!older) return;
+    olderEl = document.createElement('p');
+    olderEl.className = 'older';
+    var b = document.createElement('button');
+    b.innerHTML = 'Earlier messages';
+    b.onclick = loadOlder;
+    olderEl.appendChild(b);
+    flow.insertBefore(olderEl, flow.firstChild);
+  }
+  function loadOlder() {
+    olderEl.firstChild.innerHTML = 'Loading&hellip;';
+    request('GET', CHAT + '?before=' + encodeURIComponent(older), null, function (code, body) {
+      if (code !== 200) { olderEl.firstChild.innerHTML = 'Earlier messages'; return toast('Couldn\'t load earlier messages: ' + why(code, body)); }
+      var d = JSON.parse(body), at = olderEl.nextSibling, before = flow.offsetHeight, top = page.scrollTop;
+      add(d.items, at);
+      showOlder(d.older);
+      layout(false);
+      page.scrollTop = top + flow.offsetHeight - before; // the page you were on stays put
+    });
+  }
+
+  // The draft is kept, so leaving the chat never loses what you typed.
+  function draft(value) {
+    try {
+      if (value === undefined) return localStorage.getItem('draft:' + CHAT) || '';
+      if (value) localStorage.setItem('draft:' + CHAT, value); else localStorage.removeItem('draft:' + CHAT);
+    } catch (e) {}
+    return '';
+  }
+  text.onblur = function () { draft(text.value); };
+
+  if (!text.value) text.value = draft();
+  window.onresize = function () { layout(false); };
+  grow();
+  layout();
+  poll();
+})();

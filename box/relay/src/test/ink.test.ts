@@ -1,0 +1,28 @@
+// The Kindle pages' rendering: everything an agent or a user wrote is escaped, Markdown is the little the pages show,
+// and a chat's items are dumbed down (what was said in full; a tool call one line; results and thinking not at all).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { itemHtml, markdown } from '../ink.js';
+
+test('Markdown: escaped first, then bold, code, links, lists, code blocks', () => {
+  assert.equal(markdown('a <b>&</b> **bold** `x<y`'), '<p>a &lt;b&gt;&amp;&lt;/b&gt; <b>bold</b> <code>x&lt;y</code></p>');
+  assert.equal(markdown('- one\n- two\n\n1. first'), '<ul><li>one</li><li>two</li></ul><ol><li>first</li></ol>');
+  assert.equal(markdown('```js\n<script>\n```'), '<pre>&lt;script&gt;</pre>');
+  assert.equal(markdown('[site](https://example.com/a"b) [local](javascript:alert(1))'), '<p><a href="https://example.com/a&quot;b">site</a> <u>local</u>)</p>');
+  assert.equal(markdown('## Title'), '<p><b>Title</b></p>');
+});
+
+test('Markdown tables: a table when narrow, a card per row when wide', () => {
+  assert.equal(markdown('| a | b |\n|---|---|\n| 1 | 2 |'), '<table class="md"><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>');
+  assert.match(markdown('| a | b | c | d | e |\n|-|-|-|-|-|\n| 1 | 2 | 3 | 4 | 5 |'), /^<p class="rowcard"><b>1<\/b><br>b: 2<br>c: 3/);
+});
+
+test("a chat's items: said things in full, a tool call as one line, the rest left out", () => {
+  assert.equal(itemHtml({ type: 'user', from: 'user', text: 'hi <there>' }), '<div class="msg me"><p>hi &lt;there&gt;</p></div>');
+  assert.equal(itemHtml({ type: 'user', from: 'chat', by: 'Parser <lead>', text: 'x' }), '<div class="msg me"><p class="who">From Parser &lt;lead&gt;</p><p>x</p></div>');
+  assert.equal(itemHtml({ type: 'assistant', text: 'Done.' }), '<div class="msg"><p>Done.</p></div>');
+  assert.equal(itemHtml({ type: 'tool_call', name: 'mcp__otto-eyes__phone_screenshot', summary: 'Look at <it>' }), '<div class="tool">&rsaquo; phone_screenshot &middot; Look at &lt;it&gt;</div>');
+  assert.equal(itemHtml({ type: 'tool_result', output: 'lots' }), null);
+  assert.equal(itemHtml({ type: 'thinking', text: 'hm' }), null);
+  assert.equal(itemHtml({ type: 'something-new' }), null);
+});

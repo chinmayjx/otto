@@ -12,13 +12,15 @@ import { serve, serveBox } from './api.js';
 import { Devices } from './devices.js';
 import { Exposures } from './expose.js';
 import { LiveChats } from './live.js';
+import { Ink } from './ink.js';
 
 const config = loadConfig();
 const sessions = new Sessions(config.stateFile);
 const devices = new Devices(config.devicesFile, config.devicesState);
 const tunnel = new Tunnel(config.token, console.log, devices, new PhoneKeys(config.phoneKeysFile), config.requireKey);
 devices.attach(tunnel);
-new LiveChats().attach(tunnel);
+const live = new LiveChats();
+live.attach(tunnel);
 const exposures = new Exposures(config.expose);
 exposures.attach(tunnel);
 const browser = new Browser(tunnel, sessions);
@@ -32,4 +34,5 @@ const { handle } = serve(config.localPort, browser, device, sessions, clips, dev
 serveBox(tunnel, clips, bots, devices, handle);
 if (config.voiceDevice) console.log(`otto-bots: on the device ${config.voiceDevice}`);
 exposures.listen();
+new Ink(config.ink, devices, live).listen();
 clips.prune();

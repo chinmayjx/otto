@@ -11,6 +11,12 @@
 //                                     refresh), and its answer waited for; else what it said last
 //   GET  /sessions/search?q=…&limit=N {sessions}: the chats whose name, folder or conversation mentions q, newest first,
 //                                     each with match (title | text) and a snippet (cli/src/sessions.ts searchSessions)
+//   GET  /sessions/messages?chat=…[&agent=A][&limit=N][&before=C|&after=C][&full=1]
+//                                     a page of a chat's history (docs/messages.md): {state, model?, effort?, context?,
+//                                     items, cursor, older, more?, reset?, chat?}. The last N items (20), those before
+//                                     a cursor, or what came after one: a poll with after reads only what was written
+//                                     since. With agent, chat is the id it's listed under and nothing is listed for it
+//                                     (what a poll should send); without, chat is an id, a name or a title
 //   GET  /memory[?agent=]               {memories}: this machine's agents' memories (envelopes); /memory/show?ref=
 //                                     {ref, text}; /memory/search?q=[&agent=] {memories}; /memory/changes?since=
 //                                     {changes}: its log of changes to them, after since
@@ -28,7 +34,9 @@
 //   POST /sessions                    {text, cwd?, name?, model?, agent?}: the same, for older CLIs (cwd: this
 //                                     machine's own folder when not given; agent: claude)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already);
-//                                     {reply, text, by}: the answer to a request a chat here was asked
+//                                     {reply, text, by}: the answer to a request a chat here was asked;
+//                                     {chat, agent, text, user: "Kindle"}: the user's own words, typed on that in the
+//                                     hub's pages, delivered as theirs (cli/src/sessions.ts deliverAsUser)
 //   POST /sessions/open               {chat, agent?}: a claude.ai chat brought back (its server started or asked), so it
 //                                     answers; with a provider's agent, that chat (id) made ready by its provider
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
@@ -50,7 +58,7 @@ import http from 'node:http';
 import { listMemories, readLog, searchMemories, showMemory } from '@otto/cli/memory';
 import { loadConfig } from '@otto/cli';
 import { answer as answerRequest, check as checkRequests, openRequests } from '@otto/cli/requests';
-import { deliver, deliverAsking, listServers, listSessions, openChat, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
+import { chatMessages, deliver, deliverAsUser, deliverAsking, listServers, listSessions, openChat, readMessages, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -188,6 +196,16 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
         const limit = Math.min(Number(u.searchParams.get('limit')) || 50, 200);
         return send(200, { sessions: await searchSessions(q, await allChats(), limit) });
       }
+      if (u.pathname === '/sessions/messages' && req.method === 'GET') {
+        const chat = (u.searchParams.get('chat') ?? '').trim(), agent = u.searchParams.get('agent');
+        if (!chat) return send(400, 'chat, please: its id (with agent), or a name');
+        const o = {
+          before: u.searchParams.get('before') || undefined, after: u.searchParams.get('after') || undefined,
+          limit: Math.min(Number(u.searchParams.get('limit')) || 20, 500), full: !!u.searchParams.get('full'),
+        };
+        res.setHeader('cache-control', 'no-store');
+        return send(200, agent ? await readMessages(agent, chat, o) : await chatMessages(chat, o, await allChats()));
+      }
       if (u.pathname === '/sessions' && req.method === 'GET') {
         const since = Number(u.searchParams.get('since') ?? 0) || 0;
         const limit = Number(u.searchParams.get('limit')) || 0;
@@ -240,6 +258,14 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
       }
       if (u.pathname === '/sessions/send') {
         if (!body.chat || !body.text) return send(400, 'chat and text, please');
+        // user: the user's own words, typed on that (a Kindle) in the hub's pages; the relay lets only those say so
+        if (typeof body.user === 'string' && body.user) {
+          if (typeof body.agent !== 'string' || !body.agent) return send(400, 'agent, please, with user');
+          const r = await deliverAsUser(body.agent, String(body.chat), String(body.text), body.user.slice(0, 40));
+          stale();
+          log(`chats: the user's message (${body.user}) to ${String(body.chat).slice(0, 16)} (${r.how})`);
+          return send(200, { id: body.chat, how: r.how, detail: r.detail });
+        }
         // require: the asking chat ({device, id, label}), for an answer it's owed (cli/src/requests.ts); the header is
         // made here then, with the request's token. Without it the text comes headed already.
         const q = body.require;
