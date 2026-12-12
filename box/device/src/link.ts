@@ -3,7 +3,9 @@
 //
 //   to the relay:   device <name> <token|-> 2 <key>; "sig <signature>" for the relay's "challenge <nonce>"; then
 //                   info <json>, ping every 30 s, dial <req> box
-//   from the relay: challenge <nonce>, ok | no <reason>, open <pipe> sessions, dialed <req> <pipe>|-, bye <reason>, ping
+//   from the relay: challenge <nonce>, ok | no <reason>, open <pipe> sessions, dialed <req> <pipe>|-, bye <reason>, ping,
+//                   chats watch <limit> | chats unwatch (live.ts)
+//   and to it:      chats <json> (live.ts: the chats, then what changed in them, while watched)
 //
 // The key (cli/src/key.ts) is this machine's on the hub: the relay checks each link's signature against the public
 // half it kept when the machine joined. A device from before keys still has a token: it goes once more, with the key,
@@ -28,7 +30,7 @@ const CONNECT_MS = 10_000;
 
 export type LinkState = 'linking' | 'linked' | 'down';
 
-/** Events: "pipe" (service, socket) for each pipe the relay opened; "state" (state). */
+/** Events: "pipe" (service, socket) for each pipe the relay opened; "state" (state); "chats" (the line's words after it). */
 export class Link extends EventEmitter {
   state: LinkState = 'down';
   since = Date.now();
@@ -63,6 +65,9 @@ export class Link extends EventEmitter {
 
   /** Tells the relay what this device is now. */
   sendInfo() { this.write(`info ${JSON.stringify(this.info())}`); }
+
+  /** A line to the relay, while linked (dropped otherwise). */
+  say(line: string) { if (this.state === 'linked') this.write(line); }
 
   /** A pipe of this device's own to one of the relay's services (box: the box API). */
   pipe(service: string): Promise<net.Socket> {
@@ -136,6 +141,7 @@ export class Link extends EventEmitter {
             this.log(`link: the relay dropped this link: ${w.slice(1).join(' ')}${wait ? ' (another machine with this name, or it was removed). Trying again in 60 s.' : ''}`);
             break;
           case 'open': this.openPipe(w[1], w[2]); break;
+          case 'chats': this.emit('chats', w.slice(1)); break;
           case 'dialed': {
             const x = this.dials.get(w[1]);
             if (!x) break;

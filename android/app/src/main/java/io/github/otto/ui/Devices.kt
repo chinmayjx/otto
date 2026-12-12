@@ -90,6 +90,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.otto.Tunnel
 import io.github.otto.Clips
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -242,7 +243,9 @@ object DevicesApi {
         val a = o.getJSONArray("entries")
         JSONObject().put("dir", dir ?: "~").put("folders", org.json.JSONArray((0 until a.length()).map { a.getJSONObject(it) }.filter { it.optBoolean("dir") }.map { it.getString("name") }))
     }
-    fun chats(device: String, limit: Int): String = call(quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit&all=1")
+    /** fresh: its Claude app chats' titles asked of claude.ai now (pulled to refresh): slower. */
+    fun chats(device: String, limit: Int, fresh: Boolean = false): String =
+        call(if (fresh) searching else quick, "GET", "/devices/${enc(device)}/sessions?limit=$limit&all=1${if (fresh) "&fresh=1" else ""}")
     /** A search waits longer: a machine's first one asks claude.ai which chat each transcript is. */
     private val searching: OkHttpClient by lazy { Clips.client().newBuilder().connectTimeout(5, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build() }
     fun search(device: String, q: String): String = call(searching, "GET", "/devices/${enc(device)}/sessions/search?q=${enc(q)}&limit=60")
@@ -271,7 +274,10 @@ object DevicesApi {
 
 /**
  * The machines (for the sheet; what was known last at once, from Store "devices", then the box's), and every
- * machine's chats in one list for the Chats section, refreshed every 10 s while it's in view.
+ * machine's chats in one list for the Chats section. While it's in view they come live: the app watches them on its
+ * tunnel (chats watch: box/relay/src/live.ts) and each machine's list, then what changes in it, is pushed. Without the
+ * tunnel (the handle off, an older relay) they're asked for every minute instead. Pulled to refresh, they're asked
+ * for fresh (claude.ai's titles too).
  */
 @Stable
 class DevicesModel(private val ctx: Context) {
@@ -307,6 +313,13 @@ class DevicesModel(private val ctx: Context) {
 
     private val scope = MainScope()
     private var loop: Job? = null
+
+    /** Watching the chats on the tunnel now (Chats in view), and whether the relay took the watch (chats-on). */
+    private var watching = false
+    private var liveOn = false
+    /** Each machine's list as pushed (rows by "<agent>/<id>", as JSON), and its "<epoch>:<version>". */
+    private val liveRows = mutableMapOf<String, LinkedHashMap<String, JSONObject>>()
+    private val liveVersion = mutableMapOf<String, String>()
 
     /** Each machine's last answer (its chats, whether it has older ones, its text for Store "chats"), by name. */
     private val got = mutableMapOf<String, List<ChatItem>>()
@@ -402,28 +415,112 @@ class DevicesModel(private val ctx: Context) {
         }
     }
 
-    /** The Chats section came into view (or went): the chats now, and every 10 s while it's there. */
+    /**
+     * The Chats section came into view (or went): its chats watched on the tunnel while it's there (pushed: nothing asked
+     * every few seconds), else asked for every minute. Out of view, or the app in the background: not watched.
+     */
     fun shown(on: Boolean) {
+        if (on == onScreen) return
+        onScreen = on
         loop?.cancel()
         loop = null
-        // Rows keep their places while the list is looked at; coming back to it (15 s away: not a swipe past, which the
-        // pager also says as shown/hidden) sorts it afresh, working chats first.
-        if (!on) { if (hiddenAt == 0L) hiddenAt = System.currentTimeMillis(); return }
-        if (hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 15_000) order = emptyList()
-        hiddenAt = 0L
+        if (!on) { unwatch(); return }
+        // Rows keep their places while the list is on screen; each time it comes back (from anywhere, after any time
+        // away, a swipe past too) it's sorted afresh: working chats first, then live ones, then the newest.
+        resort()
+        watch()
         loop = scope.launch {
+            // A relay that takes the watch says so at once; one that doesn't (older, or no tunnel) gets asked. So does a
+            // machine that hasn't pushed its chats (an older one): only those, while the rest are pushed.
+            delay(3_000)
             while (isActive) {
-                refresh()
-                delay(10_000)
+                if (!liveOn || !Tunnel.connected) refresh()
+                else refresh(only = { it !in liveRows })
+                delay(60_000)
             }
         }
+    }
+
+    private fun known() = JSONObject().apply { liveVersion.forEach { (k, v) -> put(k, v) } }.toString()
+
+    private fun watch() {
+        watching = true
+        liveOn = false
+        Tunnel.onChats = { line -> scope.launch { onChats(line) } }
+        Tunnel.onConnected = { scope.launch { if (watching) { liveOn = false; Tunnel.send("chats watch $limit ${known()}") } } }
+        Tunnel.send("chats watch $limit ${known()}")
+    }
+
+    private fun unwatch() {
+        if (!watching) return
+        watching = false
+        liveOn = false
+        Tunnel.onChats = null
+        Tunnel.onConnected = null
+        Tunnel.send("chats unwatch")
+    }
+
+    /** A chats line from the relay: the watch taken, or a machine's list, what changed in it, or that it's gone. */
+    private fun onChats(line: String) {
+        if (!watching) return
+        if (line == "chats-on") { liveOn = true; return }
+        val w = line.split(" ", limit = 3)
+        if (w.size < 3) return
+        val name = w[1]
+        val o = runCatching { JSONObject(w[2]) }.getOrNull() ?: return
+        liveOn = true
+        if (o.optBoolean("gone")) {
+            liveRows.remove(name); liveVersion.remove(name)
+            refreshDevices { chats = steady(merged()) }
+            return
+        }
+        val epoch = o.optString("epoch")
+        val rows: LinkedHashMap<String, JSONObject>
+        if (o.optBoolean("full")) {
+            rows = LinkedHashMap()
+            o.optJSONArray("sessions")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { rows[rowKey(it)] = it } }
+        } else {
+            val had = liveRows[name]
+            // A change to a list this phone doesn't have: the relay's whole list, please
+            if (had == null || liveVersion[name] != "$epoch:${o.optInt("base")}") {
+                liveVersion.remove(name)
+                Tunnel.send("chats watch $limit ${known()}")
+                return
+            }
+            rows = had
+            o.optJSONArray("changed")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { rows[rowKey(it)] = it } }
+            o.optJSONArray("removed")?.let { a -> for (i in 0 until a.length()) rows.remove(a.optString(i)) }
+        }
+        liveRows[name] = rows
+        liveVersion[name] = "$epoch:${o.optInt("version")}"
+        val sorted = rows.values.sortedByDescending { it.optDouble("lastActive", 0.0) }
+        val text = JSONObject().put("sessions", JSONArray(sorted)).put("more", o.optBoolean("more")).toString()
+        took(name, text)
+        // A machine whose chats come before the hub said it's online (it just linked): the machines again
+        if (name !in chatMachines(devices)) refreshDevices { chats = steady(merged()) }
+        else chats = steady(merged())
+        more = got.keys.any { gotMore[it] == true }
+        chatsError = null
+        fetched = true
+        val keep = JSONObject().apply { raw.forEach { (k, v) -> put(k, v) } }.toString()
+        scope.launch(Dispatchers.IO) { Store.write(ctx, "chats", keep) }
+    }
+
+    private fun rowKey(o: JSONObject) = "${o.optString("agent", "claude")}/${o.optString("id")}"
+
+    /** A machine's chats as its text ({sessions, more}): what's shown and kept of it. */
+    private fun took(name: String, text: String) {
+        val list = runCatching { DevicesApi.parseChats(name, text) }.getOrNull() ?: return
+        got[name] = list
+        gotMore[name] = DevicesApi.hasMore(text)
+        raw[name] = text
     }
 
     /**
      * Asks every machine for its chats, and shows each machine's as it answers (a slow one doesn't hold up the rest);
      * a machine that doesn't answer keeps what it sent last.
      */
-    private suspend fun refresh() {
+    private suspend fun refresh(fresh: Boolean = false, only: (String) -> Boolean = { true }) {
         busy = true
         try {
             val ds = withContext(Dispatchers.IO) { mark(DevicesApi.parseDevices(DevicesApi.list())) }
@@ -432,12 +529,18 @@ class DevicesModel(private val ctx: Context) {
             val machines = chatMachines(ds)
             val failed = mutableListOf<String>()
             coroutineScope {
-                machines.map { name ->
+                machines.filter(only).map { name ->
                     launch {
-                        val text = withContext(Dispatchers.IO) { runCatching { DevicesApi.chats(name, limit) }.getOrNull() }
+                        val text = withContext(Dispatchers.IO) { runCatching { DevicesApi.chats(name, limit, fresh) }.getOrNull() }
                         val list = text?.let { runCatching { DevicesApi.parseChats(name, it) }.getOrNull() }
                         if (list == null) failed += name
-                        else { got[name] = list; gotMore[name] = DevicesApi.hasMore(text); raw[name] = text }
+                        else {
+                            took(name, text)
+                            // While pushed, changes come on top of this list now
+                            if (name in liveRows) liveRows[name] = LinkedHashMap<String, JSONObject>().also { m ->
+                                JSONObject(text).optJSONArray("sessions")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { m[rowKey(it)] = it } }
+                            }
+                        }
                         // Until the list has an order, it's sorted as it fills in; after, rows keep their places
                         chats = if (order.isEmpty()) sorted(merged()) else steady(merged())
                     }
@@ -516,17 +619,26 @@ class DevicesModel(private val ctx: Context) {
     fun loadMore() {
         if (!more || busy) return
         limit += PAGE
+        if (watching) Tunnel.send("chats watch $limit ${known()}")
         scope.launch { refresh() }
     }
 
     /** The order chats were first shown in, so activity, a refresh or bringing one back doesn't move rows under a finger. */
     private var order = listOf<String>()
-    private var hiddenAt = 0L
+    /** Chats is on screen now (shown()). */
+    private var onScreen = false
+
+    /** The list sorted afresh (Chats came back into view, or was pulled to refresh). */
+    private fun resort() {
+        order = emptyList()
+        chats = steady(merged())
+    }
 
     fun key(c: ChatItem) = "${c.device}/${c.id}"
 
     /**
-     * Live ones first, then the newest; once shown, a chat keeps its place (until Chats is come back to: shown()). New ones come in at the top, except older
+     * Live ones first, then the newest; once shown, a chat keeps its place (until Chats comes back into view, or is pulled
+     * to refresh: resort()). New ones come in at the top, except older
      * ones than any shown (a next page), which go at the end.
      */
     private fun steady(list: List<ChatItem>): List<ChatItem> {
@@ -564,12 +676,17 @@ class DevicesModel(private val ctx: Context) {
 
     fun isOpening(c: ChatItem) = key(c) in opening
 
+    /** Pulled to refresh: every machine asked now, claude.ai's titles and archives too (what that changes is pushed as well). */
     fun pull() {
         pulled = true
-        scope.launch { refresh() }
+        resort()
+        scope.launch { refresh(fresh = true) }
     }
 
-    fun destroy() = scope.cancel()
+    fun destroy() {
+        unwatch()
+        scope.cancel()
+    }
 }
 
 /**

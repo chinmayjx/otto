@@ -53,24 +53,25 @@ export async function api(method, p, body) {
   return text ? JSON.parse(text) : {};
 }
 
-let cache = { at: 0, rows: null, error: null };
+let cache = { at: 0, rows: null, error: null, dirty: false };
 
 /**
  * The account's recent chats on claude.ai (the newest 100, not archived): [{ id (session_…), title, env
- * (environment_id: the server's device), updated (ms) }], kept 10 s. null when claude.ai can't be asked.
+ * (environment_id: the server's device), updated (ms) }], kept maxAge ms (Infinity: asked only once, and again after
+ * a change made from here, changed()). null when claude.ai can't be asked.
  */
-export async function chats() {
-  if (cache.rows && Date.now() - cache.at < 10_000) return cache.rows;
-  if (!cache.rows && cache.error && Date.now() - cache.at < 60_000) return null; // failing: ask once a minute
+export async function chats(maxAge = 10_000) {
+  if (cache.rows && !cache.dirty && Date.now() - cache.at < maxAge) return cache.rows;
+  if (!cache.rows && cache.error && !cache.dirty && Date.now() - cache.at < Math.max(maxAge, 60_000)) return null; // failing: ask once a minute at most
   try {
     const data = (await api('GET', '/v1/sessions?limit=100')).data ?? [];
     cache = {
-      at: Date.now(), error: null,
+      at: Date.now(), error: null, dirty: false,
       rows: data.filter(x => /^session_[A-Za-z0-9]+$/.test(x.id ?? '') && x.session_status !== 'archived' && x.environment_id)
         .map(x => ({ id: x.id, title: x.title || null, env: x.environment_id, updated: Date.parse(x.updated_at ?? '') || 0 })),
     };
   } catch (e) {
-    cache = { at: Date.now(), rows: cache.rows, error: String(e.message ?? e) };
+    cache = { at: Date.now(), rows: cache.rows, error: String(e.message ?? e), dirty: false };
   }
   return cache.rows;
 }
@@ -110,7 +111,7 @@ export async function archive(chat) {
 }
 
 /** Asks claude.ai again on the next chats() (a chat was brought back). */
-export function changed() { cache.at = 0; }
+export function changed() { cache.at = 0; cache.dirty = true; }
 
 /** One chat's device (environment_id). */
 export async function envOf(chat) {

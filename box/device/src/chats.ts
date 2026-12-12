@@ -2,11 +2,13 @@
 // handed to it, as one more connection. The answers come from the otto CLI's own sessions code (cli/src/sessions.ts),
 // the one implementation of listing, sending and starting.
 //
-//   GET  /sessions?since=MS&limit=N   {sessions, more}: running ones and those active since MS, newest first; at most
-//                                     N of each agent's, so one agent's many chats don't push another's out (more: some
-//                                     agent has older ones; ask again with a bigger N for them). From the last list at
-//                                     once (it's refreshed behind it, when older than a few seconds): a phone opening
-//                                     Chats shouldn't wait for every transcript and claude.ai
+//   GET  /sessions?since=MS&limit=N[&fresh=1]  {sessions, more}: running ones and those active since MS, newest
+//                                     first; at most N of each agent's, so one agent's many chats don't push another's
+//                                     out (more: some agent has older ones; ask again with a bigger N for them). From
+//                                     the last list at once (it's refreshed behind it, when older than a few seconds;
+//                                     while the hub watches, it's the watched one, live.ts): a phone opening Chats
+//                                     shouldn't wait for every transcript. claude.ai only with fresh (the app's pull to
+//                                     refresh), and its answer waited for; else what it said last
 //   GET  /sessions/search?q=…&limit=N {sessions}: the chats whose name, folder or conversation mentions q, newest first,
 //                                     each with match (title | text) and a snippet (cli/src/sessions.ts searchSessions)
 //   GET  /memory[?agent=]               {memories}: this machine's agents' memories (envelopes); /memory/show?ref=
@@ -59,10 +61,11 @@ import { status } from './status.js';
 import { listApps, listWindows, windowAction } from './windows.js';
 import { attachTerminal } from './terminal.js';
 import type { DeviceConfig } from './config.js';
+import { LiveChats, limited } from './live.js';
 
 const CACHE_MS = 5000;
 
-export function chatsServer(config: DeviceConfig, log = console.log): http.Server {
+export function chatsServer(config: DeviceConfig, log = console.log, live = new LiveChats(log)): http.Server {
   // Who may run commands here (otto exec): any of the owner's machines, as the relay names it. No per-machine list:
   // the assistant on the hub needs every machine anyway, and it can already start a chat on any of them, so a list
   // only made the machines ask each other's leave. A machine is cut off by revoking its key; exec = false turns it off here.
@@ -72,20 +75,22 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
   let cached: { at: number; list: any[] } | null = null;
   let refreshing: Promise<any[]> | null = null;
   let generation = 0;
-  const refresh = () => {
-    if (refreshing) return refreshing;
+  const refresh = (maxAge = Infinity) => {
+    if (refreshing && maxAge) return refreshing;
     const g = generation;
-    const p = listSessions(0).then(list => { if (g === generation) cached = { at: Date.now(), list }; return list; });
+    const p = listSessions(0, { maxAge }).then(list => { if (g === generation) cached = { at: Date.now(), list }; return list; });
     refreshing = p;
     void p.catch(() => {}).finally(() => { if (refreshing === p) refreshing = null; });
     return p;
   };
   const allChats = async () => {
+    const watched = live.current();
+    if (watched) return watched;
     if (!cached) return refresh();
     if (Date.now() - cached.at > CACHE_MS) void refresh().catch(e => log(`chats: listing failed: ${e.message ?? e}`));
     return cached.list;
   };
-  const stale = () => { generation++; cached = null; refreshing = null; };
+  const stale = () => { generation++; cached = null; refreshing = null; live.touch(); };
   // Requests chats owe answers to (cli/src/requests.ts): while any is open here, the chats asked are looked at every
   // REQUESTS_MS, and one that finished a turn without answering is reminded.
   let checking = false;
@@ -185,16 +190,13 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       if (u.pathname === '/sessions' && req.method === 'GET') {
         const since = Number(u.searchParams.get('since') ?? 0) || 0;
         const limit = Number(u.searchParams.get('limit')) || 0;
-        const list = (await allChats()).filter(s => s.state !== 'not running' || s.lastActive >= since);
-        const taken = new Map<string, number>();
-        let more = false;
-        const sessions = !limit ? list : list.filter(s => {
-          const n = taken.get(s.agent) ?? 0;
-          taken.set(s.agent, n + 1);
-          if (n >= limit) more = true;
-          return n < limit;
-        });
-        return send(200, { sessions, more });
+        let all: any[];
+        if (u.searchParams.get('fresh')) {
+          // Pulled to refresh: claude.ai asked now, and the watchers told what that changed too
+          stale();
+          all = await refresh(0);
+        } else all = await allChats();
+        return send(200, limited(all.filter(s => s.state !== 'not running' || s.lastActive >= since), limit));
       }
       if (req.method !== 'POST') return send(404, 'not found');
       const body = JSON.parse((await read(req)).toString('utf8') || '{}');

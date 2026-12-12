@@ -48,6 +48,7 @@ function running() {
 
 
 /** Every transcript, by session id (the newest, when copies sit in more than one folder). */
+let lastTranscripts = new Map();
 function transcripts() {
   const all = new Map();
   let dirs = [];
@@ -64,7 +65,28 @@ function transcripts() {
       if (!had || mtime > had.mtime) all.set(id, { file, mtime });
     }
   }
+  lastTranscripts = all;
   return all;
+}
+
+/**
+ * A cheap fingerprint of what list() reads from disk, for watching it (box/device/src/live.ts): it changes when a
+ * session starts, ends, goes busy or idle, is renamed, or a running one's transcript is written, and when a new
+ * transcript appears. A few dozen stats, where list() stats every transcript there is. Not claude.ai: a chat's title
+ * there, or its archiving, is seen only when list() asks claude.ai again.
+ */
+export function stamp() {
+  const parts = [];
+  for (const r of running().values()) {
+    parts.push(`${r.sessionId}:${r.pid}:${r.updatedAt ?? 0}:${r.statusUpdatedAt ?? 0}:${r.status ?? ''}:${r.name ?? ''}`);
+    const t = lastTranscripts.get(r.sessionId);
+    if (t) { try { parts.push(String(fs.statSync(t.file).mtimeMs)); } catch {} }
+  }
+  // A new transcript (a session's first words) changes its folder; a new folder changes PROJECTS.
+  let dirs = [];
+  try { dirs = fs.readdirSync(PROJECTS); parts.push(String(fs.statSync(PROJECTS).mtimeMs)); } catch {}
+  for (const d of dirs) { try { parts.push(d + ':' + fs.statSync(path.join(PROJECTS, d)).mtimeMs); } catch {} }
+  return parts.join('|');
 }
 
 /** A file's lines from the start, up to max bytes (a transcript can be tens of MB; what we need is near the top). */
@@ -152,23 +174,27 @@ export function title(id) {
  * running now are left out. The Remote Control servers' chats come from claude.ai (id: their session_…, title:
  * claude.ai's), the others from their transcripts. Each: { agent, id, name, title, cwd, lastActive (ms), state: busy |
  * idle | not running, remote (a chat in the Claude app), chat (its claude.ai session), server (a Remote Control chat's:
- * running | stopped), pid (while running) }.
+ * running | stopped), pid (while running) }. maxAge: how old claude.ai's last answer may be (claudeai.mjs chats();
+ * Infinity: only the first answer, and one after a change made here).
  */
-export async function list({ since = 0 } = {}) {
+export async function list({ since = 0, maxAge } = {}) {
   const local = listLocal({ since });
   // The Remote Control servers' chats, from claude.ai: every one of them (not only those that ran lately on this
   // machine), with its title and link, and the state of its server; a running one's process adds its state.
   const servers = listServers(), byEnv = new Map(servers.map(sv => [sv.env, sv]));
   const serverOf = cwd => servers.find(sv => sv.folders.includes(cwd));
-  const rows = byEnv.size ? await claudeChats() : null;
+  const rows = byEnv.size ? await claudeChats(maxAge) : null;
   if (!rows) return local.map(x => (x.remote && serverOf(x.cwd) ? { ...x, server: serverOf(x.cwd).running ? 'running' : 'stopped' } : x));
   const byChat = new Map(local.filter(x => x.chat).map(x => [x.chat, x]));
+  // A running chat's name as the user gave it (renamed in the app, on claude.ai or with /rename): its session file has
+  // it at once, where claude.ai's list is only as new as it was last asked
+  const live = running(), given = id => { const r = live.get(id); return r?.nameSource && r.nameSource !== 'derived' ? r.name ?? null : null; };
   const out = [];
   for (const c of rows) {
     const sv = byEnv.get(c.env), l = byChat.get(c.id);
     if (!sv || (!l && c.updated < since)) continue;
     out.push({
-      agent: 'claude', id: c.id, name: null, title: c.title ?? l?.title ?? null, cwd: sv.cwd,
+      agent: 'claude', id: c.id, name: (l && given(l.id)) || null, title: c.title ?? l?.title ?? null, cwd: sv.cwd,
       lastActive: Math.max(c.updated, l?.lastActive ?? 0), state: l?.state ?? 'not running', remote: true, chat: c.id,
       server: sv.running ? 'running' : 'stopped', ...(l?.pid ? { pid: l.pid } : {}),
     });

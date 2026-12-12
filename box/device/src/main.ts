@@ -15,6 +15,7 @@ import { exposedFile } from '@otto/cli/expose';
 import { servePort } from './ports.js';
 import { rtcLib } from './rtc.js';
 import { Link } from './link.js';
+import { LiveChats } from './live.js';
 import { proxy } from './proxy.js';
 import { startSampling } from './status.js';
 
@@ -62,7 +63,16 @@ const info = () => ({
 });
 
 const link = new Link(config, info);
-const chats = chatsServer(config);
+// Live chats (live.ts): watched while the hub says so, on this link; a new link starts unwatched
+const live = new LiveChats();
+live.on('say', (json: string) => link.say(`chats ${json}`));
+link.on('chats', (w: string[]) => {
+  if (!config.chats) return;
+  if (w[0] === 'watch') live.watch(Number(w[1]) || 50);
+  else if (w[0] === 'unwatch') live.unwatch();
+});
+link.on('state', (s: string) => { if (s !== 'linked') live.unwatch(); });
+const chats = chatsServer(config, console.log, live);
 link.on('pipe', (service: string, s: net.Socket) => {
   if (service === 'sessions') return void chats.emit('connection', s);
   if (service === 'bots' && config.botsPort) {

@@ -103,9 +103,12 @@ export async function desktop({ device = '', box = '' } = {}) {
   // goes out with each attempt too: while it's stopped, the stopped card instead of a spinner.
   // The path the stream takes now: direct (WebRTC: its connection, for the round trip) or through the hub (why not
   // direct). Frames drawn are counted for the info sheet.
-  let path = null, attempt = 0, frames = 0;
+  // Only while the page is on screen: left hidden (another section, the second screen put away: the app says so,
+  // AppWeb.shown) it asks the machine nothing, and after AWAY ms its stream is dropped too, until it's shown again.
+  const AWAY = 15000;
+  let path = null, attempt = 0, frames = 0, paused = document.hidden, away = 0;
   async function connect() {
-    if (gone) return;
+    if (gone || paused) return;
     if (rfb && rfb._rfbConnectionState !== 'disconnected') { rfb.dropped = true; rfb.disconnect(); }
     $('target').replaceChildren(); // one canvas only: a leftover one would show unscaled over the live one
     $('status').textContent = 'Connecting…';
@@ -155,18 +158,15 @@ export async function desktop({ device = '', box = '' } = {}) {
   }
   // A Mac's lock screen: unlocked with the owner's fingerprint (the app asks for it; the Mac types its own password:
   // box/device/src/unlock.ts). Looked at on each connection, on coming back to the page and every 5 s while it's shown.
-  // The fingerprint is asked for on its own once per lock, the first time it's seen locked; after that (a cancel, a
-  // failure) only the Unlock button asks. The prompt hides this page while it's up, and the page reconnects after:
-  // neither counts as a new lock, or it would ask again and again. A check with no answer changes nothing.
-  let asked = false, unlocking = false, failed = false;
+  // The fingerprint is asked for only by the Unlock button, never on its own. A check with no answer changes nothing.
+  let unlocking = false, failed = false;
   async function checkLock() {
     if (document.hidden || unlocking || gone) return;
     const l = await deviceLock(device);
     if (unlocking || !l || gone) return;
-    if (!l.locked) { $('lock').hidden = true; asked = false; failed = false; return; }
+    if (!l.locked) { $('lock').hidden = true; failed = false; return; }
     if (!failed) $('locktext').textContent = `${device} is locked`;
     $('lock').hidden = false;
-    if (!asked) { asked = true; unlock(); }
   }
   async function unlock() {
     unlocking = true;
@@ -182,7 +182,19 @@ export async function desktop({ device = '', box = '' } = {}) {
   }
   $('unlock').addEventListener('click', unlock);
   every(checkLock, 5000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLock(); }, on);
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(away);
+    if (document.hidden) {
+      // The fingerprint prompt hides the page too while it's up: the stream stays for it.
+      away = setTimeout(() => {
+        if (gone || !document.hidden || unlocking) return;
+        paused = true;
+        attempt++; // a connection being made is given up
+        if (rfb && rfb._rfbConnectionState !== 'disconnected') { rfb.dropped = true; rfb.disconnect(); }
+      }, AWAY);
+    } else if (paused) { paused = false; connect(); }
+    else checkLock();
+  }, on);
 
   connect();
 
@@ -469,7 +481,7 @@ export async function desktop({ device = '', box = '' } = {}) {
   // apps, for the menu's search: window.ccmDesktopApps(), answered as desktopApps.
   let winBusy = false;
   const windows = async () => {
-    if (gone || winBusy || !device) return;
+    if (gone || winBusy || !device || document.hidden) return;
     winBusy = true;
     try { nativeSend('desktopBar', { state: await deviceWindows(device) }); } finally { winBusy = false; }
   };
@@ -629,6 +641,7 @@ export async function desktop({ device = '', box = '' } = {}) {
     stop.abort();
     timers.forEach(clearInterval);
     clearInterval(sheetTimer);
+    clearTimeout(away);
     resized.disconnect();
     if (rfb) { rfb.dropped = true; try { rfb.disconnect(); } catch {} }
   };

@@ -117,6 +117,20 @@ const when = s => Date.parse(String(s).replace(' ', 'T').replace(/(\.\d{3})\d+/,
  */
 const busy = r => /RUNNING/.test(r.status) || Date.now() - when(r.last_modified_time) < 20_000;
 
+/** Until when a conversation the last list() saw counts as busy for its recent change alone (busy()). */
+let busyUntil = 0;
+
+/**
+ * A cheap fingerprint of what list() reads, for watching it (box/device/src/live.ts): the summaries database (and its
+ * write-ahead log), and while a conversation counts as busy for a recent change, the time, so its going idle shows.
+ * Not agy's processes (a scan of /proc): an agy started or stopped shows when the list is next read in full.
+ */
+export function stamp() {
+  const m = f => { try { return String(fs.statSync(f).mtimeMs); } catch { return '-'; } };
+  const file = path.join(DIR, 'conversation_summaries.db');
+  return [m(file), m(file + '-wal'), Date.now() < busyUntil ? Math.floor(Date.now() / 5000) : 0].join('|');
+}
+
 /**
  * Antigravity's conversations active since `since` (ms), and those open in a running agy: { agent: 'antigravity', id,
  * name, title, cwd, lastActive, state: busy | idle | not running, remote, chat, url }. With the machine's instance
@@ -125,6 +139,7 @@ const busy = r => /RUNNING/.test(r.status) || Date.now() - when(r.last_modified_
 export function list({ since = 0 } = {}) {
   const d = db();
   if (!d) return [];
+  busyUntil = 0;
   try {
     const procs = running();
     const live = new Map(procs.filter(p => !p.serve && p.conversation && p.link).map(p => [p.conversation, p.link]));
@@ -136,6 +151,7 @@ export function list({ since = 0 } = {}) {
       let cwd = null;
       try { cwd = decodeURIComponent((JSON.parse(r.workspace_uris)[0] ?? '').replace(/^file:\/\//, '')) || null; } catch {}
       const link = live.get(r.conversation_id);
+      busyUntil = Math.max(busyUntil, when(r.last_modified_time) + 20_000);
       return {
         agent: 'antigravity', id: r.conversation_id, name: null,
         title: (unheaded(r.title) || unheaded(r.preview)).split('\n')[0].slice(0, 120) || null,
