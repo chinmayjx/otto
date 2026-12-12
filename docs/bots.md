@@ -117,11 +117,51 @@ What's said on calls is kept in the bot's state folder (`voice-transcript.jsonl`
 the bot has it). A call's last lines wait, for the record, in front of the bot's next message; if otto-bots stops
 before then, they go to the bot when it starts again.
 
-**Dictation.** The collector (the lens's panel, and the one under the artifact viewer) has a mic: what you say is
-written into its note as you say it, a phrase at a time. The phone streams the audio to the voice server
-(`/voice/transcribe`), which runs an OpenAI realtime transcription session (`gpt-4o-transcribe`) with the assistant's
-key or Codex sign-in (the Codex sign-in when there's no assistant). If that can't start and `[voice]
-deepgram_key_file` names a Deepgram key, Deepgram's live Nova-3 does it instead.
+**Dictation.** One service writes down what you say, for everything that dictates: the collector (the lens's panel,
+and the one under the artifact viewer) and the Kindle pages' mic. The collector's phone streams its audio to the voice
+server (`/voice/transcribe`, through the `bots` pipe); for the Kindle the relay asks the phone to listen and passes the
+audio on to the machine that serves `dictation` (`box/relay/src/dictation.ts`), which on the hub is the assistant's
+container: `[device.dictation] engine = "bots"` makes its otto-device join the `dictation` pipe to otto-bots, which
+answers `/transcribe`. Both run an OpenAI realtime transcription session with the assistant's transcription settings
+(the voice channel's `transcription`: model, languages, keywords; else `gpt-4o-transcribe` in English) on its key or
+Codex sign-in, so dictation hears you as calls do, with no call up. If that can't start and `[voice]
+deepgram_key_file` names a Deepgram key, Deepgram's live Nova-3 does it instead. One WebSocket per dictation: 16-bit
+mono PCM at 24 kHz in binary frames, then `{"type":"stop"}`; out come `{type: "ready", engine}`, `draft` (the phrase so
+far), `final`, `error` (in plain words: Codex not signed in, its sign-in expired, no Deepgram key) and, last, `done`.
 
 The voice server's port is `[voice] port` in `~/.config/otto/config.toml` (9336); the relay passes the app's
 `/voice/…` requests to it. Notifications go through the relay's local API (`[relay] local_port`).
+
+## Moving a bot to another machine
+
+`otto bot export` and `otto bot import` move a bot, the assistant included, from one machine to another (the devbox to
+the hub's container, the hub to a laptop):
+
+```sh
+sudo systemctl stop otto-bots                          # on the old machine: only one may run it
+env -u CLAUDE_CONFIG_DIR -u CODEX_HOME otto bot export otto --sign-ins --out ~/otto-bot-otto.tgz
+# carry the file to the new machine yourself (scp, tailscale file cp), then there:
+otto bot import otto-bot-otto.tgz --schedules-device devbox --start
+```
+
+The archive (0600) holds the bot's config with its tokens and keys (the voice's settings among them), the schedules
+and each one's `runs.jsonl` and `fired.json` (so nothing runs twice or is missed), the channels' logs, the voice's
+history, the files the user sent, and a copy of the agent's memory (Claude Code's, for the bot's folder); `--logs` adds
+the bot's and the runs' logs, `--sign-ins` Claude Code's and Codex's logins (the same login on two machines: when one
+renews it, the other can be logged out, so stop using it on the old one), `--no-schedules` and `--no-memory` leave
+those out. Export refuses while otto-bots runs the bot (`--live`: for a rehearsal). Delete the file once it's imported.
+
+The import checks every file against the manifest, changes nothing when it can't finish (a bot of that name, a
+schedule there, another bot that's the assistant), and makes it fit the new machine: a new conversation, with a note
+in the memory saying where the old one is (`otto sessions messages --device <old> <id>`); the bot's folder and
+device-less schedules' folders moved to the new home; with `--schedules-device D`, schedules that named no device run
+on D, where they ran before. It doesn't start the bot unless `--start` (`otto bot start` later).
+
+## The assistant on the hub
+
+The assistant runs on the hub, in a container (`install/assistant/`: the image, `start.sh`, `hub.md` its
+instructions, `instance.sh` an instance's home, config, link and container). Production and development are two
+instances of one image, `prod` and `dev`, each linked to its relay as the device `hub`; the relay's `[voice] device =
+"hub"` sends the voice, the schedules, `otto send` and the channels' logs there, over that device's link. It only
+dispatches: chats, files and the rest of the work stay on the user's machines, and its chat commands always name a
+device. `otto send --file` from any machine uploads the file, so a file made on a device reaches the user through it.
