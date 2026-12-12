@@ -18,8 +18,6 @@ const DEEPGRAM = `wss://api.deepgram.com/v1/listen?model=nova-3&encoding=linear1
   + '&interim_results=true&smart_format=true&endpointing=400';
 /** How long finishing waits for the last phrase's text. */
 const FLUSH_MS = 6000;
-/** How clearly something must be speech for dictation to write it down (OpenAI server VAD, 0 to 1; calls use 0.5). */
-const DICTATION_VAD = 0.2;
 
 export interface TranscribeOptions {
   /** "codex" mints the session's key from the Codex sign-in; anything else uses apiKey. */
@@ -32,6 +30,9 @@ export interface TranscribeOptions {
   /** The assistant's transcription settings, as its voice sends them to OpenAI (model, language or languages,
    * keywords, prompt): dictation hears the user as the calls do. They win over model and language. */
   transcription?: Record<string, unknown>;
+  /** How OpenAI hears it (Settings › Voice, settings.ts dictation()): the speech bar (server VAD threshold, 0 to 1),
+   *  the pause that ends a phrase, and noise reduction ('off', 'near_field', 'far_field'). */
+  hearing?: { threshold: number; silenceMs: number; noise: string };
   /** A file holding a Deepgram key (DEEPGRAM_API_KEY=…, or the key alone), for when OpenAI can't start. */
   deepgramKeyFile?: string;
   log(m: string): void;
@@ -125,6 +126,7 @@ export function settings(o: TranscribeOptions): Record<string, unknown> {
 }
 
 async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
+  const h = o.hearing ?? { threshold: 0.2, silenceMs: 500, noise: 'off' };
   const session = {
     type: 'transcription',
     audio: {
@@ -132,10 +134,10 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
         format: { type: 'audio/pcm', rate: RATE },
         transcription: settings(o),
         // Unlike a call (where a high bar keeps noise from interrupting the agent), dictation has nothing to
-        // interrupt, and the mic may be a phone lying across the room (the Kindle's): a low bar, and no noise
-        // reduction, which took a distant voice for noise and dropped whole phrases.
-        turn_detection: { type: 'server_vad', threshold: DICTATION_VAD, silence_duration_ms: 500 },
-        noise_reduction: null,
+        // interrupt, and the mic may be a phone lying across the room (the Kindle's): by default a low bar, and no
+        // noise reduction, which took a distant voice for noise and dropped whole phrases.
+        turn_detection: { type: 'server_vad', threshold: h.threshold, silence_duration_ms: h.silenceMs },
+        noise_reduction: h.noise === 'off' ? null : { type: h.noise },
       },
     },
   };

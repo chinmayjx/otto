@@ -27,6 +27,7 @@ import http from 'node:http';
 import { ownerOnly } from '@otto/cli/peer';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { transcriber, type Transcriber } from '../../transcribe.js';
+import { dictation } from './settings.js';
 import { AndroidCall } from './android.js';
 import type { Voice } from './index.js';
 import { serveWatch } from './watch.js';
@@ -186,6 +187,7 @@ function dictate(ws: WebSocket, d: ServerDeps) {
     auth: voice ? String(voice.auth ?? 'api-key') : 'codex',
     apiKey: typeof voice?.apiKey === 'string' ? voice.apiKey : undefined,
     transcription: voice?.transcription && typeof voice.transcription === 'object' ? voice.transcription as Record<string, unknown> : undefined,
+    hearing: dictation(voice ?? {}),
     deepgramKeyFile: d.deepgramKeyFile,
     language: d.dictationLanguage,
     log: d.log,
