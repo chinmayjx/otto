@@ -1,0 +1,12 @@
+#!/bin/sh
+# Otto, installed: its CLI with the Node it came with, and through the CLI everything else Otto runs on this machine
+# (otto daemon: the link to the hub, the service; otto eyes: the MCP server; otto session-id: for agents' configs).
+# This file is <install>/versions/<version>/bin/otto, run as <install>/current/bin/otto: that path stays the same
+# across updates, so it's the one services and agents' configs hold (OTTO_ROOT, OTTO_BIN).
+ROOT="$(cd "$(dirname "$0")/.." && pwd -L)"
+export OTTO_ROOT="$ROOT" OTTO_BIN="$ROOT/bin/otto"
+NODE="$ROOT/runtime/node"
+# A Mac: Otto.app's copy of that same Node (the installer keeps them the same), so macOS asks for "Otto", not "node"
+APP="$HOME/Applications/Otto.app/Contents/MacOS/Otto"
+if [ "$(uname)" = Darwin ] && [ -x "$APP" ]; then NODE="$APP"; fi
+exec "$NODE" "$ROOT/cli/dist/main.js" "$@"

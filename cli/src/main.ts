@@ -8,6 +8,10 @@ import { bot } from './bots.js';
 import { channel, schedule, send } from './schedules.js';
 import { serversCommand, sessions } from './sessions.js';
 import { memory } from './memory.js';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/** Otto's files: the installed copy's, or the checkout's (this file is cli/dist/main.js). */
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 import { exec } from './exec.js';
 import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
@@ -435,6 +439,17 @@ async function main(argv: string[]) {
 
     case 'setup':
       return setup(config, parseArgs(argv.slice(1)), out);
+
+    // What the installed otto runs everything else as (it brings its own Node): this machine's link to the hub (otto
+    // daemon: what the service runs), the eyes MCP server, an agent's session id (agents' configs).
+    case 'daemon':
+      return void await import(pathToFileURL(path.join(ROOT, 'box/device/dist/main.js')).href);
+    case 'eyes':
+      return void await import(pathToFileURL(path.join(ROOT, 'mcp/dist/main.js')).href);
+    case 'session-id': {
+      if (!cmd || !/^[a-z]+$/.test(cmd)) throw new OttoError('otto session-id <agent>');
+      return void await import(pathToFileURL(path.join(ROOT, 'adapters', cmd, 'session.mjs')).href);
+    }
 
     case 'artifact': {
       const short: Record<string, string> = { '-t': '--title', '-d': '--description', '-a': '--artifact', '-n': '--note', '-o': '--out', '-f': '--force' };

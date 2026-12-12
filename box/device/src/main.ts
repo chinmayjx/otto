@@ -5,6 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import net from 'node:net';
 import os from 'node:os';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chatsServer } from './chats.js';
@@ -20,7 +21,9 @@ import { startSampling } from './status.js';
 const config = loadConfig();
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
+/** What this is: an installed copy's VERSION (written when it was packaged), else the checkout's commit. */
 function version(): string {
+  try { return fs.readFileSync(path.join(repo, 'VERSION'), 'utf8').trim(); } catch {}
   try { return execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return '?'; }
 }
 
