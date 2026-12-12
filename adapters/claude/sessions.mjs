@@ -61,10 +61,10 @@ function transcripts() {
     for (const f of files) {
       if (!f.endsWith('.jsonl')) continue;
       const file = path.join(PROJECTS, d, f);
-      let mtime;
-      try { mtime = fs.statSync(file).mtimeMs; } catch { continue; }
+      let mtime, size;
+      try { ({ mtimeMs: mtime, size } = fs.statSync(file)); } catch { continue; }
       const id = f.slice(0, -6), had = all.get(id);
-      if (!had || mtime > had.mtime) all.set(id, { file, mtime });
+      if (!had || mtime > had.mtime) all.set(id, { file, mtime, size });
     }
   }
   lastTranscripts = all;
@@ -227,6 +227,7 @@ function listLocal({ since = 0 } = {}) {
   for (const id of new Set([...live.keys(), ...files.keys()])) {
     const r = live.get(id), t = files.get(id);
     if (!r && t.mtime < since) continue;
+    if (!r && t.size === 0) continue; // nothing was ever said in it (a session that was opened and left)
     const f = t ? factsOf(t) : null;
     const h = f ? f.head : { title: null, cwd: null, headless: false };
     if (!r && h.headless) continue;

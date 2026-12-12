@@ -164,8 +164,8 @@ function ago(ms: number): string {
 }
 
 const AGENT: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
-/** A chat's name: the one it was given, then what it's about (once, when they're the same). */
-const titleOf = (s: any) => [s.name, s.title].filter((t, i, a) => t && a.indexOf(t) === i).join(': ');
+/** A chat's name, as the app's Chats shows it: the one it was given, else what it's about. */
+const titleOf = (s: any) => s.name || s.title || '';
 const chatPath = (machine: string, s: { agent: string; id: string }) => `/c/${encodeURIComponent(machine)}/${encodeURIComponent(s.agent)}/${encodeURIComponent(s.id)}`;
 
 export class Ink {

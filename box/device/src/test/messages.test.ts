@@ -148,9 +148,28 @@ test('by name, through the list, with which chat it is', async () => {
   assert.deepEqual([body.chat.agent, body.chat.id], ['claude', A]);
 });
 
-test('no such chat is a 404; an agent with no history says so', async () => {
+test('no such chat is a 404, for every agent', async () => {
   assert.equal((await get({ agent: 'claude', chat: 'nope' })).status, 404);
   const r = await get({ agent: 'antigravity', chat: 'x' });
   assert.equal(r.status, 404);
-  assert.match(r.body, /no history/);
+  assert.match(r.body, /no transcript/);
+});
+
+test("an Antigravity transcript's steps: the user's words out of their wrapper, calls paired with the steps after them, messages from other chats", async () => {
+  const { convert } = await import('../../../../adapters/antigravity/messages.mjs' as any);
+  const step = (o: object) => convert({ status: 'DONE', created_at: at, ...o });
+  assert.deepEqual(step({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>\nFix the tabs\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: x.\n</ADDITIONAL_METADATA>' })
+    .map((i: any) => [i.type, i.from, i.text]), [['user', 'user', 'Fix the tabs']]);
+  const turn = step({ step_index: 4, type: 'PLANNER_RESPONSE', model: 'gemini-x', thinking: 'Reading first.\n\n', tool_calls: [
+    { name: 'run_command', args: { CommandLine: 'ls -la', toolSummary: 'List the folder' } }, { name: 'read_file', args: { Path: '/work/a.txt' } }] });
+  assert.deepEqual(turn.map((i: any) => [i.type, i.call ?? null, i.summary ?? i.text]), [['thinking', null, 'Reading first.'], ['tool_call', '5', 'ls -la'], ['tool_call', '6', '/work/a.txt']]);
+  assert.deepEqual(turn[1].input, { CommandLine: 'ls -la' });
+  assert.deepEqual(step({ step_index: 5, type: 'GENERIC', content: 'Created At: a\nCompleted At: b\nCommand exited with code 0.' }).map((i: any) => [i.type, i.call, i.output]), [['tool_result', '5', 'Command exited with code 0.']]);
+  assert.equal(step({ step_index: 7, type: 'PLANNER_RESPONSE', content: 'Done.' })[0].final, true);
+  const sys = (sender: string, said: string) => step({ step_index: 8, type: 'SYSTEM_MESSAGE', content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=${at} sender=${sender} priority=MESSAGE_PRIORITY_HIGH content=${said}\n</SYSTEM_MESSAGE>` });
+  assert.deepEqual(sys('system', '[From session Parser lead via Otto]\n\nKeep CRLF.').map((i: any) => [i.from, i.by, i.text]), [['chat', 'Parser lead', 'Keep CRLF.']]);
+  assert.deepEqual(sys('system', '[From the user (typed on their Kindle) via Otto]\n\nGo on.').map((i: any) => [i.from, i.via, i.text]), [['user', 'Kindle', 'Go on.']]);
+  assert.deepEqual(sys('system', '[Notice] All your subagents have been stopped'), []);
+  assert.equal(sys('11111111-2222-4333-8444-555555555555/task-5', 'Task id "x/task-5" finished with result:\nDuration: 4s')[0].kind, 'task');
+  assert.deepEqual(convert({ type: 'A_NEW_KIND', step_index: 9 }), []);
 });
