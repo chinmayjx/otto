@@ -178,7 +178,12 @@ export async function relay(config: Config, method: string, p: string, body?: un
 export async function bots(config: Config, method: string, p: string, body?: unknown): Promise<Response> {
   let r: Response;
   try {
-    r = await fetch(config.bots + p, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+    r = await fetch(config.bots + p, {
+      method,
+      ...(body === undefined ? {} : Buffer.isBuffer(body)
+        ? { body: new Uint8Array(body), headers: { 'content-type': 'application/octet-stream' } }
+        : { body: JSON.stringify(body) }),
+    });
   } catch {
     throw new OttoError(`otto-bots isn't running (expected at ${config.bots}); start it with: systemctl start otto-bots`);
   }

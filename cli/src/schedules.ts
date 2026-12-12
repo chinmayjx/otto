@@ -24,9 +24,17 @@ export async function send(config: Config, a: Args, out: Out) {
   if (!channel) throw new OttoError('missing a channel: otto send telegram|otto_voice|notify "text" (or --file F [--caption C])');
   const text = words.length ? words.join(' ') : a.file ? undefined : readStdin().trim();
   if (!a.file && !text) throw new OttoError('nothing to send: give the text, or --file');
-  const file = a.file ? path.resolve(String(a.file)) : undefined;
-  if (file && !fs.existsSync(file)) throw new OttoError(`no file ${file}`);
-  out(await (await bots(config, 'POST', '/send', { channel, text, file, caption: a.caption, bot: a.bot, by: sender(config) })).text());
+  if (!a.file) return out(await (await bots(config, 'POST', '/send', { channel, text, bot: a.bot, by: sender(config) })).text());
+  // The file's bytes go up, not its path: otto-bots may be on another machine (the hub's assistant).
+  const file = path.resolve(String(a.file));
+  let st: fs.Stats;
+  try { st = fs.statSync(file); } catch { throw new OttoError(`no file ${file}`); }
+  if (!st.isFile()) throw new OttoError(`${file} isn't a file`);
+  if (st.size > 50 << 20) throw new OttoError(`${file} is over 50 MB, Telegram's limit: publish it as an artifact and send the link`);
+  const q = new URLSearchParams({ upload: path.basename(file), channel, by: sender(config) });
+  if (a.caption) q.set('caption', String(a.caption));
+  if (a.bot) q.set('bot', String(a.bot));
+  out(await (await bots(config, 'POST', `/send?${q}`, fs.readFileSync(file))).text());
 }
 
 /** "30m", "2h", "1d" (or plain minutes) as milliseconds. */

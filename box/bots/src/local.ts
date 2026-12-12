@@ -5,6 +5,8 @@
 //   POST   /send                          body {channel, text? | file + caption?, bot?, by?}: a message to the user on
 //                                         a channel (telegram, otto_voice: spoken on a call or a notification, notify:
 //                                         a phone notification); by is who sent it, for the channel's log
+//   POST   /send?upload=<name>&channel=…&caption=…&bot=…&by=…   body: a file's bytes (up to 50 MB), from any machine
+//                                         (otto send --file): kept in ~/.local/state/otto/outbox/, then sent
 //   GET    /channels/<kind>/log?since=MS&limit=N   {entries}: that channel's log (channel-log.ts)
 //   GET    /schedules                     {timezone, schedules: [view]} (runner.ts ScheduleView)
 //   POST   /schedules                     body {name, prompt, at?, every?, cron?, once?, agent?, cwd?, model?, timeout?}
@@ -15,11 +17,16 @@
 //   GET    /schedules/<name>/runs/<id>    {run, steps: [{kind: prompt|text|tool|result, text}]}: what the run did
 import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { readChannel } from './channel-log.js';
 import { type Scheduler } from './schedules/runner.js';
 import * as store from './schedules/store.js';
 import type { Schedule } from './schedules/store.js';
 import { check } from './schedules/when.js';
+import { ottoState } from './config.js';
+
+/** Telegram's limit for a file. */
+const UPLOAD_MAX = 50 << 20;
 
 export interface LocalDeps {
   /** Sends on a channel; resolves to where it went, e.g. "telegram (otto)". */
@@ -32,7 +39,12 @@ export function reply(res: http.ServerResponse, code: number, body: unknown) {
   res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
 }
 
-export function readBody(req: http.IncomingMessage, max = 1 << 20): Promise<any> {
+export async function readBody(req: http.IncomingMessage, max = 1 << 20): Promise<any> {
+  const s = (await readRaw(req, max)).toString('utf8');
+  try { return s ? JSON.parse(s) : {}; } catch { throw new Error('not JSON'); }
+}
+
+export function readRaw(req: http.IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -40,10 +52,7 @@ export function readBody(req: http.IncomingMessage, max = 1 << 20): Promise<any>
       size += c.length;
       if (size > max) { reject(new Error('too big')); req.destroy(); } else chunks.push(c);
     });
-    req.on('end', () => {
-      const s = Buffer.concat(chunks).toString('utf8');
-      try { resolve(s ? JSON.parse(s) : {}); } catch { reject(new Error('not JSON')); }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
@@ -106,6 +115,20 @@ const tool = (name: string, input: any) => {
 export async function local(req: http.IncomingMessage, res: http.ServerResponse, u: URL, d: LocalDeps): Promise<boolean> {
   const p = u.pathname;
   const tz = d.scheduler.timezone;
+  if (p === '/send' && req.method === 'POST' && u.searchParams.has('upload')) {
+    // A file sent from wherever the sender is (another machine, through the hub): its bytes are the body, kept in
+    // the outbox here, then sent like a file on this machine.
+    const q = (k: string) => u.searchParams.get(k) ?? undefined;
+    const channel = q('channel');
+    if (!channel) throw new Error('name a channel');
+    const name = path.basename(q('upload') || 'file').replace(/[^\w.@+,()\- ]/g, '_').slice(-120) || 'file';
+    const data = await readRaw(req, UPLOAD_MAX);
+    const dir = path.join(ottoState(), 'outbox');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, `${Date.now()}-${name}`);
+    fs.writeFileSync(file, data, { mode: 0o600 });
+    return reply(res, 200, `sent on ${await d.send({ channel, file, caption: q('caption'), bot: q('bot'), by: q('by') || 'someone on the box' })}`), true;
+  }
   if (p === '/send' && req.method === 'POST') {
     const b = await readBody(req, 64 << 10);
     if (typeof b.channel !== 'string' || !b.channel) throw new Error('name a channel');
