@@ -574,7 +574,7 @@ class DevicesModel(private val ctx: Context) {
 
 /**
  * The Chats section: every machine's chats in one list (pinned ones first, then live ones, then the newest), each with
- * its machine and folder. A claude.ai chat opens at its link (https://claude.ai/code/<session>), in whichever app the
+ * its machine and agent. A claude.ai chat opens at its link (https://claude.ai/code/<session>), in whichever app the
  * phone gives such links to; one that's asleep (its Remote Control server stopped, or its Claude gone) is brought back
  * first, and says "starting…" meanwhile. A chat that runs only on its machine has no link, and says so. New chats: ask
  * the assistant. The search box finds chats by name or folder at once, and the machines find them by what was said
@@ -643,10 +643,12 @@ fun ChatsScreen(model: DevicesModel) {
             }
             // The machine filter stays put above the list (it's the main filter), rather than scrolling away under the top bar
             if (machines.size > 1) {
+                val dark = cs.surface.luminance() < 0.5f
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)) {
                     item { FilterChip("All", model.chats.size, machine == null, true) { machine = null } }
                     items(machines, key = { it.first }) { (m, online) ->
-                        FilterChip(model.title(m), counts[m] ?: 0, machine == m, online) { machine = if (machine == m) null else m }
+                        val dot = hashTint(m).let { if (dark) it.first else it.second }
+                        FilterChip(model.title(m), counts[m] ?: 0, machine == m, online, dot = dot) { machine = if (machine == m) null else m }
                     }
                 }
             }
@@ -881,6 +883,11 @@ private fun NewChat(model: DevicesModel, first: String?, d: Draft, scope: kotlin
 @Composable
 private fun ChatSheet(c: ChatItem, model: DevicesModel, sheets: Sheets, pinned: () -> Unit) {
     SheetTitle(c.label)
+    if (c.cwd.isNotEmpty()) {
+        Text(c.cwd, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     val on = model.isPinned(c)
     SheetRow(if (on) Ic.unpin else Ic.pin, if (on) "Unpin" else "Pin", if (on) "Take it off the top of Chats" else "Keep it at the top of Chats") {
         sheets.dismiss()
@@ -900,12 +907,16 @@ private fun SectionHeader(title: String, sub: String?) {
 
 /** A machine to show the chats of (tapped again: all of them). */
 @Composable
-private fun FilterChip(name: String, count: Int, on: Boolean, online: Boolean, onClick: () -> Unit) {
+private fun FilterChip(name: String, count: Int, on: Boolean, online: Boolean, dot: Color? = null, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(50)
     Row(Modifier.clip(shape).background(if (on) cs.onSurface else cs.surfaceContainerLow)
         .border(1.dp, if (on) cs.onSurface else cs.outlineVariant, shape).clickable(onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 6.dp).alpha(if (online || on) 1f else 0.55f), verticalAlignment = Alignment.CenterVertically) {
+        if (dot != null && !on) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(5.dp))
+        }
         Text(name, fontSize = 13.sp, color = if (on) cs.surface else cs.onSurfaceVariant)
         if (count > 0) Text("$count", fontSize = 12.sp, color = (if (on) cs.surface else cs.onSurfaceVariant).copy(alpha = 0.6f),
             modifier = Modifier.padding(start = 5.dp))
@@ -924,16 +935,16 @@ private val TINTS = mapOf(
     "antigravity" to (Color(0xFF8AA9FF) to Color(0xFF3A6FE8)),
 )
 
-/** Any other agent's (a provider's) tint, picked from its name: a hue of its own, at the theme's shade. */
-private fun providerTint(agent: String): Pair<Color, Color> {
-    val hue = ((agent.hashCode() % 360 + 360) % 360).toFloat()
+/** A tint picked from a name (a device or a custom provider): a hue of its own, at the theme's shade. */
+private fun hashTint(name: String): Pair<Color, Color> {
+    val hue = ((name.hashCode() % 360 + 360) % 360).toFloat()
     return Color(ColorUtils.HSLToColor(floatArrayOf(hue, 0.55f, 0.70f))) to Color(ColorUtils.HSLToColor(floatArrayOf(hue, 0.55f, 0.36f)))
 }
 
 /** A scheduled run's chat ("schedule <name>: …"): the schedule's name. */
 private val SCHEDULED = Regex("^schedule ([^:\\s]+):")
 
-/** A chat: its name and status, then labels for its machine, folder and agent; tapping opens it (bringing it back first). */
+/** A chat: its name on top, then its machine and agent on the left and its status on the right; tapping opens it (bringing it back first). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean, query: String? = null, onLong: () -> Unit = {}) {
@@ -950,30 +961,29 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean, query
         }
         .alpha(if (c.url == null) 0.7f else 1f)
         .padding(horizontal = 14.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(scheduled ?: c.label, fontSize = 15.sp, fontWeight = if (awake) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (awake) cs.onSurface else cs.onSurface.copy(alpha = 0.82f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(10.dp))
-            StatusPill(c, model.isOpening(c))
-        }
+        Text(scheduled ?: c.label, fontSize = 15.sp, fontWeight = if (awake) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (awake) cs.onSurface else cs.onSurface.copy(alpha = 0.82f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
         // A search's find: what was said around the words, the words in bold
         if (query != null && c.snippet != null) {
             Spacer(Modifier.height(4.dp))
             Text(highlight(c.snippet, query, cs.onSurface), fontSize = 13.sp, lineHeight = 17.sp, color = cs.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // Where, on the left (the machine, then the folder on it); the agent on the right, under the status
+            // Which machine and agent, right under the name; status on the right
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showDevice) Label(model.title(c.device), cs.onSurfaceVariant, cs.surfaceContainerHighest)
-                folderName(c.cwd)?.let { Label(it, cs.onSurfaceVariant, cs.surfaceContainerHighest, Modifier.weight(1f, fill = false)) }
+                if (showDevice) {
+                    val devTint = hashTint(c.device).let { if (dark) it.first else it.second }
+                    Label(model.title(c.device), devTint, devTint.copy(alpha = 0.16f), Modifier.weight(1f, fill = false), bold = true)
+                }
+                val tint = (TINTS[c.agent] ?: hashTint(c.agent)).let { if (dark) it.first else it.second }
+                Label(AGENTS[c.agent] ?: c.agentLabel ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
                 if (scheduled != null) Label("scheduled", cs.onSurfaceVariant.copy(alpha = 0.75f), null)
             }
             Spacer(Modifier.width(10.dp))
-            val tint = (TINTS[c.agent] ?: providerTint(c.agent)).let { if (dark) it.first else it.second }
-            Label(AGENTS[c.agent] ?: c.agentLabel ?: c.agent, tint, tint.copy(alpha = 0.16f), bold = true)
+            StatusPill(c, model.isOpening(c))
         }
     }
 }
