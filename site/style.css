@@ -12,6 +12,8 @@
   font-display: swap;
 }
 :root {
+  --bar-height: 76px;
+  scroll-padding-top: var(--bar-height);
   --ink: #142822;
   --quiet: #495b54;
   --paper: #fcf9f1;
@@ -42,22 +44,48 @@ code, samp { font: .88em var(--mono); }
 svg:not(.neon) { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; width: 1.3em; height: 1.3em; vertical-align: middle; }
 .bar, footer, .mark, .bar nav, footer nav, .button, .github, .more, .actions { display: flex; align-items: center; }
 .bar, footer { justify-content: space-between; }
-.bar { height: 88px; }
+.site-header { position: sticky; top: 0; z-index: 5; }
+.site-header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--paper) 91%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 -1px var(--rule);
+}
+/* Fade just the backing as the page leaves the top. The links stay still. */
+@supports (animation-timeline: scroll()) and (animation-range: 0px 32px) {
+  .site-header::before {
+    animation: reveal-bar linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0px 32px;
+  }
+  @keyframes reveal-bar { from { opacity: 0; } to { opacity: 1; } }
+}
+.bar { height: var(--bar-height); }
+.bar nav a { display: inline-flex; align-items: center; min-height: 40px; }
 .bar a, footer a { color: inherit; }
 .bar nav, footer nav { gap: clamp(20px, 3vw, 44px); font-weight: 575; font-size: .95rem; }
 .mark { gap: .28em; font-weight: 770; font-size: 1.95rem; letter-spacing: -.065em; }
 .mark:hover, .github:hover, .button:hover { text-decoration: none; }
 .github { gap: 9px; border: 1px solid #14282260; padding: 8px 17px; border-radius: 100px; }
 .github:hover, .secondary:hover { background: #fffcf5; }
-.github span { font-size: 1.1em; }
+.github span:last-child { font-size: 1.1em; }
 footer { border-top: 1px solid var(--rule); padding-block: 32px 44px; }
 footer .mark { font-size: 1.55rem; }
 
-/* The sky extends behind the text. Keep the tree line low on narrow screens. */
+/* Keep the landscape at its native aspect ratio and fade the sky before its top edge. */
 .vista {
-  background: linear-gradient(to top, transparent min(32vw, 540px), #fcf6e9 min(50vw, 850px)),
+  margin-top: calc(-1 * var(--bar-height));
+  padding-top: 88px;
+  background: linear-gradient(to top, transparent min(27vw, 540px), #fcf6e9 min(41.6vw, 850px)),
     radial-gradient(ellipse 64% 79% at 20% 27%, #fcf6e9 24%, #fcf6e9ed 45%, transparent 79%),
-    url("assets/valley.webp") center bottom / 100% min(50vw, 850px) no-repeat #fcf6e9;
+    url("assets/valley.webp") center bottom / 100% auto no-repeat #fcf6e9;
+}
+@media (min-width: 2150px) {
+  .vista { background-position: center; }
 }
 .hero { display: grid; grid-template-columns: 56% 44%; align-items: center; padding: clamp(25px, 3vw, 52px) 0 clamp(40px, 4vw, 66px); }
 .intro { padding-bottom: clamp(80px, 10vw, 170px); }
@@ -186,9 +214,9 @@ blockquote { font: var(--serif); font-size: clamp(1.4rem, 2.3vw, 2rem); line-hei
   .button { gap: 12px; padding: 13px 19px; }
 }
 @media (max-width: 800px) {
-  .bar { height: 70px; }
+  :root { --bar-height: 60px; }
+  .vista { padding-top: 70px; }
   .bar nav { gap: 20px; }
-  .wide { display: none; }
   .mark { font-size: 1.65rem; }
   .mark img { width: 31px; height: 31px; }
   .github { padding: 6px 12px; }
@@ -207,6 +235,11 @@ blockquote { font: var(--serif); font-size: clamp(1.4rem, 2.3vw, 2rem); line-hei
   .features svg { margin-bottom: 12px; }
 }
 @media (max-width: 580px) {
+  .bar nav { gap: clamp(12px, 4vw, 24px); font-size: .9rem; }
+  .bar nav a { justify-content: center; min-width: 44px; min-height: 44px; white-space: nowrap; }
+  .bar nav .wide, .github span { display: none; }
+  .bar .github { padding: 0; margin-right: -10px; border: 0; border-radius: 0; font-size: 1.05rem; }
+  .bar .github:hover { background: transparent; color: var(--accent); }
   .features { grid-template-columns: 1fr; }
   .strip { gap: 18px 10px; padding-block: 24px; font-size: .82rem; }
   .strip li { gap: 7px; }
@@ -216,7 +249,7 @@ blockquote { font: var(--serif); font-size: clamp(1.4rem, 2.3vw, 2rem); line-hei
 }
 @media (max-width: 375px) {
   .button { padding: 12px 14px; font-size: .855rem; }
-  .secondary svg, .github span { display: none; }
+  .secondary svg { display: none; }
   .strip { font-size: .77rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -254,13 +287,12 @@ blockquote { font: var(--serif); font-size: clamp(1.4rem, 2.3vw, 2rem); line-hei
 .doc .next { margin-top: 44px; font-weight: 500; }
 @media (min-width: 860px) {
   .docs { grid-template-columns: 200px minmax(0, 1fr); gap: 48px; }
-  .docs-nav { position: sticky; top: 20px; align-self: start; flex-direction: column; padding: 34px 0 0; border: 0; }
+  .docs-nav { position: sticky; top: var(--bar-height); align-self: start; flex-direction: column; padding: 34px 0 0; border: 0; }
   .docs-nav a { border-radius: 9px; }
 }
 .doc .fig { margin: 26px auto 6px; max-width: 440px; }
 .doc .fig.arch { max-width: 380px; }
 .reading .bar, .reading footer { width: min(90%, 1060px); }
-.reading .bar { border-bottom: 1px solid var(--rule); }
 .reading footer { font-size: .9rem; }
 .reading footer a { text-decoration: underline; }
 .doc { font-size: 1.04rem; overflow-wrap: anywhere; }

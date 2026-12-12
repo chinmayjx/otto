@@ -47,17 +47,19 @@ def page(slug, title, desc, body, md_name):
     <link rel="canonical" href="{BASE}{url(slug)}" />
     <link rel="alternate" type="text/markdown" href="{BASE}docs/{md_name}" title="This page as Markdown" />
     <link rel="alternate" type="text/plain" href="{BASE}llms-full.txt" title="All of Otto's documentation as one text file" />
-    <link rel="stylesheet" href="{up}style.css?v=11" />
+    <link rel="stylesheet" href="{up}style.css?v=13" />
   </head>
   <body class="reading">
     <a class="skip" href="#main">Skip to content</a>
-    <header class="bar wrap">
-      <a class="mark" href="{up}"><img src="{up}assets/otto.svg" width="37" height="37" alt="">Otto</a>
-      <nav aria-label="Main">
-        <a href="{up}docs/">Docs</a>
-        <a href="{up}docs/setup/">Set it up</a>
-        <a class="wide" href="https://github.com/chinmayjx/otto">GitHub ↗</a>
-      </nav>
+    <header class="site-header">
+      <div class="bar wrap">
+        <a class="mark" href="{up}"><img src="{up}assets/otto.svg" width="37" height="37" alt="">Otto</a>
+        <nav aria-label="Main">
+          <a href="{up}docs/">Docs</a>
+          <a href="{up}docs/setup/">Set it up</a>
+          <a href="https://github.com/chinmayjx/otto">GitHub ↗</a>
+        </nav>
+      </div>
     </header>
     <div class="docs">
       <nav class="docs-nav" aria-label="Documentation">{nav}</nav>
