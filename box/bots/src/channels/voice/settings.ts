@@ -1,0 +1,95 @@
+// The voice's settings the user tunes from the Otto app (Settings › Voice), so they calibrate it for where they are
+// (a noisy street, a quiet room, the loudspeaker) instead of the box hard-coding numbers.
+//
+// The box owns the list: GET /voice/settings gives each setting with its label, help, kind (choice, slider, switch),
+// range or options, current value, and when it applies (which engine, which turn mode). The app draws whatever comes,
+// so a new setting needs no new app. POST /voice/settings with {key: value, …} changes them: they're kept in the
+// assistant's voice config and apply from the next call; turn detection and noise reduction also apply at once to a
+// gpt-realtime call that's on, so the user can calibrate mid-call.
+import type { ChannelConfig } from '../../config.js';
+
+export interface Option { value: string; label: string }
+export interface Setting {
+  key: string;
+  label: string;
+  help: string;
+  kind: 'choice' | 'slider' | 'switch';
+  value: string | number | boolean;
+  options?: Option[];
+  min?: number; max?: number; step?: number; unit?: string;
+  /** Shown only while these other settings have one of these values. */
+  when?: Record<string, (string | boolean)[]>;
+}
+
+/** gpt-realtime's voices. gpt-live picks its own. */
+const VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
+const REALTIME = ['openai-realtime', 'openai-live']; // gpt-live falls back to gpt-realtime's settings
+
+/** The settings, with the values in this config (OpenAI's defaults where it sets none). */
+export function describe(c: ChannelConfig): Setting[] {
+  const td = (c.turnDetection ?? {}) as Record<string, unknown>;
+  const nr = c.noiseReduction === null ? 'off' : String((c.noiseReduction as any)?.type ?? 'far_field');
+  const realtime = { provider: REALTIME };
+  return [
+    { key: 'provider', label: 'Voice engine', kind: 'choice', value: String(c.provider ?? 'openai-realtime'),
+      help: 'Live listens and talks at once and takes turns by itself, but has no settings: in a noisy place it can keep '
+        + 'listening. Realtime takes turns by the settings below. The phone\'s own speech is the most basic.',
+      options: [
+        { value: 'openai-live', label: 'Live (full duplex)' },
+        { value: 'openai-realtime', label: 'Realtime (tunable)' },
+        { value: 'android', label: 'This phone\'s own speech' },
+      ] },
+    { key: 'turnMode', label: 'When your turn ends', kind: 'choice', value: String(td.type ?? 'server_vad'), when: realtime,
+      help: 'After a pause: you\'re done when you go quiet for the time below. When you finish a thought: a model '
+        + 'judges from your words whether you\'re done.',
+      options: [{ value: 'server_vad', label: 'After a pause' }, { value: 'semantic_vad', label: 'When you finish a thought' }] },
+    { key: 'threshold', label: 'Noise rejection', kind: 'slider', value: Number(td.threshold ?? 0.5), min: 0.3, max: 0.95, step: 0.05,
+      when: { ...realtime, turnMode: ['server_vad'] },
+      help: 'How clearly something has to be speech to count. Higher ignores more street noise but needs you to speak up; '
+        + 'lower catches quiet speech but noise can start a turn. 0.5 is OpenAI\'s default.' },
+    { key: 'silenceMs', label: 'Pause before it answers', kind: 'slider', value: Number(td.silence_duration_ms ?? 500), min: 200, max: 1500, step: 50,
+      unit: 'ms', when: { ...realtime, turnMode: ['server_vad'] },
+      help: 'How long you have to be quiet before it answers. Longer lets you pause mid-sentence; shorter answers faster.' },
+    { key: 'eagerness', label: 'How soon it answers', kind: 'choice', value: String(td.eagerness ?? 'auto'),
+      when: { ...realtime, turnMode: ['semantic_vad'] },
+      help: 'Low waits longer for you to finish; high answers as soon as you might be done.',
+      options: ['low', 'medium', 'high', 'auto'].map(v => ({ value: v, label: v[0].toUpperCase() + v.slice(1) })) },
+    { key: 'noise', label: 'Noise reduction', kind: 'choice', value: nr, when: realtime,
+      help: 'Near: the phone is close to your mouth, or a headset. Far: the phone is away from you, on the loudspeaker.',
+      options: [{ value: 'near_field', label: 'Near (phone close, headset)' }, { value: 'far_field', label: 'Far (loudspeaker)' }, { value: 'off', label: 'Off' }] },
+    { key: 'interrupt', label: 'Stop when I talk over it', kind: 'switch', value: td.interrupt_response !== false, when: realtime,
+      help: 'Whether talking while it speaks cuts it off.' },
+    { key: 'voice', label: 'Voice', kind: 'choice', value: String(c.voice ?? 'marin'), when: realtime,
+      help: 'How Realtime sounds (Live picks its own).',
+      options: VOICES.map(v => ({ value: v, label: v[0].toUpperCase() + v.slice(1) })) },
+    { key: 'ackFiller', label: 'Say a word as it hands off', kind: 'switch', value: c.ackFiller !== false, when: { provider: ['openai-live'] },
+      help: 'Whether Live says something short ("On it") when it passes work on.' },
+  ];
+}
+
+/** Applies {key: value, …} to the config, checked against describe(); throws on anything wrong. */
+export function apply(c: ChannelConfig, patch: Record<string, unknown>): void {
+  const all = new Map(describe(c).map(s => [s.key, s]));
+  const v: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    const s = all.get(key);
+    if (!s) throw new Error(`no setting "${key}"`);
+    if (s.kind === 'switch' && typeof value !== 'boolean') throw new Error(`${key}: on or off`);
+    if (s.kind === 'choice' && !s.options!.some(o => o.value === value)) throw new Error(`${key}: one of ${s.options!.map(o => o.value).join(', ')}`);
+    if (s.kind === 'slider' && (typeof value !== 'number' || !(value >= s.min! && value <= s.max!))) throw new Error(`${key}: ${s.min} to ${s.max}`);
+    v[key] = value;
+  }
+  if (v.provider === 'openai-live' && c.auth !== 'codex') throw new Error('Live needs the Codex sign-in (otto bot voice <bot> --auth codex)');
+  const now = Object.fromEntries(describe(c).map(s => [s.key, s.value]));
+  const x = { ...now, ...v };
+  if ('provider' in v) c.provider = x.provider;
+  if ('voice' in v) c.voice = x.voice;
+  if ('ackFiller' in v) c.ackFiller = x.ackFiller;
+  if ('noise' in v) c.noiseReduction = x.noise === 'off' ? null : { type: x.noise };
+  if (['turnMode', 'threshold', 'silenceMs', 'eagerness', 'interrupt'].some(k => k in v)) {
+    c.turnDetection = x.turnMode === 'semantic_vad'
+      ? { type: 'semantic_vad', eagerness: x.eagerness, interrupt_response: x.interrupt, create_response: true }
+      : { type: 'server_vad', threshold: x.threshold, prefix_padding_ms: 300, silence_duration_ms: x.silenceMs,
+        interrupt_response: x.interrupt, create_response: true };
+  }
+}

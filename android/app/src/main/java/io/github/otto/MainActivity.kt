@@ -185,9 +185,11 @@ class MainActivity : AppCompatActivity() {
                 false, "Copy the command") { copy("otto bot voice ${bots.firstOrNull() ?: "<bot>"}") }
             return
         }
-        val how = if (a.optString("provider") == "android") "this phone's own speech" else "a realtime voice (OpenAI)"
+        val how = when (a.optString("provider")) { "android" -> "this phone's own speech"; "openai-live" -> "OpenAI's live voice"; else -> "a realtime voice (OpenAI)" }
         item("Assistant: ${a.optString("bot")}", "${a.optString("agent")}, through $how. Long-press the handle (or swipe it in › Assistant) to talk; " +
             "what it says with no call on comes as a notification.", true, if (bots.size > 1) "Change" else null) { pickAssistant(bots, a.optString("bot")) }
+        item("Voice settings", "The voice engine, and how it hears you: noise rejection, the pause before it answers, noise " +
+            "reduction. Changes apply from the next call, and to a call that's on.", true, "Adjust") { VoiceSettings.show(this) }
     }
 
     private fun pickLongPress() {
