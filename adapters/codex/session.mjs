@@ -4,7 +4,7 @@
 // thread's first prompt, from its rollout file.
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, titleOf } from '../lib.mjs';
+import { HOME, titleOf, unheaded } from '../lib.mjs';
 
 const id = process.env.CODEX_THREAD_ID;
 if (!id) process.exit(1);
@@ -30,7 +30,7 @@ function title() {
     if (e.type !== 'response_item' || p?.type !== 'message' || p.role !== 'user') continue;
     const text = (p.content ?? []).map(c => c.text ?? '').join('\n');
     if (/^\s*(<|# AGENTS\.md)/.test(text)) continue; // environment context and instructions
-    const t = titleOf(text);
+    const t = titleOf(unheaded(text));
     if (t) return t;
   }
   return 'Codex';

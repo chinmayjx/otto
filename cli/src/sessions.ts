@@ -12,10 +12,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { configDir } from './bots.js';
-import { type Config, OttoError, relay } from './lib.js';
+import { type Config, OttoError, relay, session } from './lib.js';
 import { ago as since, listDevices } from './devices.js';
 import { readStdin, sender } from './schedules.js';
 import { call, provider, providers, type Provider } from './providers.js';
+import { answer, askHeader, dropRequest, openRequest, type Party } from './requests.js';
 
 type Out = (s: string) => void;
 interface Args { _: string[]; [k: string]: any }
@@ -190,8 +191,11 @@ export function resolve(list: AgentSession[], query: string): AgentSession {
   throw new OttoError(`no session matches "${query}" (otto sessions list --all)`);
 }
 
-/** The line a message starts with: who it's from, and how to answer the user. */
-export const header = (from: string) => `[From ${from} via Otto. Reply to the user with: otto send otto_voice "…"]`;
+/**
+ * The line a message starts with: who it's from. How to answer, if it's wanted, is the sender's to say in the message
+ * (the voice writes "answer me with otto send otto_voice …" into its own), or --require-response's (askHeader).
+ */
+export const header = (from: string) => `[From ${from} via Otto]`;
 
 /** Text, as given, into the session `query` means (on this machine): where it went, and how. */
 export async function deliver(query: string, text: string) {
@@ -200,9 +204,35 @@ export async function deliver(query: string, text: string) {
   return { session: s, ...r };
 }
 
-/** Sends text to the session `query` means, headed with who sent it and how to answer; where it went, and how. */
+/** Sends text to the session `query` means, headed with who sent it; where it went, and how. */
 export async function sendToSession(config: Config, query: string, text: string) {
   return deliver(query, `${header(sender(config))}\n\n${text}`);
+}
+
+/**
+ * Text into the session `query` means (on this machine), asking `from` for a response (requests.ts): a request opened,
+ * the message headed with how to answer it. here: this machine's name on the hub. Where it went, how, and the token.
+ */
+export async function deliverAsking(query: string, text: string, by: string, from: Party, here: string | null) {
+  const s = resolve(await listSessions(0), query);
+  if (s.id === from.id && (from.device ?? null) === here) throw new OttoError("a chat can't ask itself for a response");
+  const r = openRequest(from, { device: here, id: s.id, agent: s.agent, label: label(s) });
+  try {
+    const d = await (await adapter(s.agent)).send(s.id, `${askHeader(by, r.token)}\n\n${text}`);
+    return { session: s, ...d, token: r.token };
+  } catch (e) { dropRequest(r.token); throw e; }
+}
+
+/** Who's sending, with the machine: for headers another machine's chat reads. */
+const by = (config: Config) => `${sender(config)}${config.device ? ` on ${config.device}` : ''}`;
+
+/** The chat running this command, as a request names it; refused when it isn't a chat that can take the answer. */
+function asker(config: Config): Party {
+  const me = session(config);
+  if (me.id === 'default' || /^(bot|schedule)-/.test(me.id)) {
+    throw new OttoError('--require-response needs a chat to send the answer back into: run it from an agent\'s chat (Claude Code, Codex)');
+  }
+  return { device: config.device, id: me.id, label: `${me.title || me.id}${config.device ? ` (${config.device})` : ''}` };
 }
 
 /**
@@ -380,10 +410,28 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out([...lines, ...notes].join('\n'));
     }
     case 'send': {
+      if (a.reply !== undefined) { // an answer to a request (requests.ts): back to the chat that asked, wherever it is
+        if (a['require-response']) throw new OttoError("an answer can't itself require a response: to ask something back, send a new message with --require-response");
+        const token = String(a.reply);
+        const text = a._.length ? a._.join(' ') : readStdin().trim();
+        if (!text) throw new OttoError(`nothing to answer with: otto sessions send --reply ${token} "text"`);
+        const r = await answer(config, token, text, by(config), (q, t) => deliver(q, t));
+        if (a.json) return out(JSON.stringify({ token, to: r.from, state: 'answered' }));
+        return out(`answered ${token}: sent to ${r.from.label}`);
+      }
       const [query, ...words] = a._;
       if (!query) throw new OttoError('missing a session: otto sessions send <id|name> "text" (text from stdin when not given)');
       const text = words.length ? words.join(' ') : readStdin().trim();
       if (!text) throw new OttoError('nothing to send: give the text, or pipe it in');
+      if (a['require-response']) {
+        const from = asker(config);
+        const r = device && device !== config.device
+          ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/send`, { chat: query, text, by: by(config), require: from })).json()
+          : await deliverAsking(query, text, by(config), from, config.device).then(d => ({ id: d.session.id, name: d.session.name, title: d.session.title, cwd: d.session.cwd, how: d.how, detail: d.detail, token: d.token }))
+            .catch((e: any) => { throw e instanceof OttoError ? e : new OttoError(e.message); });
+        if (a.json) return out(JSON.stringify(r));
+        return out(`asked ${[r.name, r.title].filter(Boolean).join(': ') || '(untitled)'} (${String(r.id).startsWith('session_') ? r.id : String(r.id).slice(0, 8)}${device ? ` on ${device}` : ''}), request ${r.token}: its answer will arrive here as a message; it's reminded if it finishes a turn without one`);
+      }
       if (device && device !== config.device) {
         const r = await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/send`, { chat: query, text: `${header(sender(config))}\n\n${text}` })).json();
         if (a.json) return out(JSON.stringify(r));
@@ -423,7 +471,7 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out(`started ${r.agent} chat ${r.id} in ${folder(r.cwd)}${device ? ` on ${device}` : ''} (${r.how})${r.url ? `: ${r.url}` : ''}`);
     }
   }
-  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--trust] [text] | otto sessions open [--device D] <session_…>');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions send [--device D] [--require-response] <id|name> [text] | otto sessions send --reply <token> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--trust] [text] | otto sessions open [--device D] <session_…>');
 }
 
 /** A device's servers, through the hub. */

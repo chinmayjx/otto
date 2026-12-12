@@ -45,7 +45,9 @@
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';
 import { listMemories, readLog, searchMemories, showMemory } from '@otto/cli/memory';
-import { deliver, listServers, listSessions, openChat, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
+import { loadConfig } from '@otto/cli';
+import { check as checkRequests, openRequests } from '@otto/cli/requests';
+import { deliver, deliverAsking, listServers, listSessions, openChat, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -84,6 +86,18 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
     return cached.list;
   };
   const stale = () => { generation++; cached = null; refreshing = null; };
+  // Requests chats owe answers to (cli/src/requests.ts): while any is open here, the chats asked are looked at every
+  // REQUESTS_MS, and one that finished a turn without answering is reminded.
+  let checking = false;
+  const requestTimer = setInterval(async () => {
+    if (checking || !openRequests().length) return;
+    checking = true;
+    try {
+      stale();
+      await checkRequests(loadConfig(), await refresh(), (q, t) => deliver(q, t), log);
+    } catch (e: any) { log(`requests: ${e.message ?? e}`); } finally { checking = false; }
+  }, Number(process.env.OTTO_REQUESTS_MS) || 15_000);
+  requestTimer.unref();
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const send = (code: number, body: unknown) => {
@@ -215,10 +229,16 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       }
       if (u.pathname === '/sessions/send') {
         if (!body.chat || !body.text) return send(400, 'chat and text, please');
-        const r = await deliver(String(body.chat), String(body.text));
+        // require: the asking chat ({device, id, label}), for an answer it's owed (cli/src/requests.ts); the header is
+        // made here then, with the request's token. Without it the text comes headed already.
+        const q = body.require;
+        if (q && (typeof q.id !== 'string' || !q.id || typeof q.label !== 'string' || typeof body.by !== 'string')) return send(400, 'require: {device, id, label}, and by, please');
+        const r = q
+          ? await deliverAsking(String(body.chat), String(body.text), body.by, { device: typeof q.device === 'string' ? q.device : null, id: q.id, label: q.label }, config.name)
+          : { ...(await deliver(String(body.chat), String(body.text))), token: undefined };
         stale();
-        log(`chats: sent to ${r.session.id.slice(0, 8)} (${r.how})`);
-        return send(200, { id: r.session.id, name: r.session.name, title: r.session.title, cwd: r.session.cwd, how: r.how, detail: r.detail });
+        log(`chats: sent to ${r.session.id.slice(0, 8)} (${r.how})${r.token ? `, request ${r.token}` : ''}`);
+        return send(200, { id: r.session.id, name: r.session.name, title: r.session.title, cwd: r.session.cwd, how: r.how, detail: r.detail, ...(r.token ? { token: r.token } : {}) });
       }
       if (u.pathname === '/sessions/start' || u.pathname === '/sessions') {
         const old = u.pathname === '/sessions';
