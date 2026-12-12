@@ -46,8 +46,12 @@ export function titleOf(text) {
   return first.length > 40 ? first.slice(0, 40).replace(/\s+\S*$/, '') + '…' : first;
 }
 
-/** What was said in a message Otto passed on: without its first line, who sent it (otto sessions send, start). */
-export const unheaded = t => String(t ?? '').replace(/^\[From [^\]\n]* via Otto\.[^\]\n]*\]\s*/, '');
+/**
+ * What was said in a message Otto passed on: without its first line, who sent it (otto sessions send, start): "[From X
+ * via Otto]", "[From X via Otto. It asks for a response: …]", "[Reply from X via Otto, to request …]", and the older
+ * "[From X via Otto. Reply to the user with: …]".
+ */
+export const unheaded = t => String(t ?? '').replace(/^\[(?:From|Reply from) [^\n]*? via Otto(?:[.,][^\n]*)?\]\s*/, '');
 
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

@@ -15,6 +15,7 @@ const claudeDir = path.join(root, 'claude');
 const folder = path.join(root, 'work', 'proj');
 const other = path.join(root, 'work', 'gone');
 const fresh = path.join(root, 'work', 'fresh');
+const untrusted = path.join(root, 'work', 'untrusted');
 const dirName = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-');
 const pointer = (cwd: string) => path.join(claudeDir, 'projects', dirName(cwd), 'bridge-pointer.json');
 const hasTmux = (() => { try { execFileSync('tmux', ['-V']); return true; } catch { return false; } })();
@@ -40,6 +41,8 @@ before(async () => {
 [ "$1" = remote-control ] || exit 2
 f="${claudeDir}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')/bridge-pointer.json"
 [ -n "$FAKE_FAIL" ] && { echo "Error: not signed in"; exit 1; }
+# A folder named "untrusted" asks Claude's trust question until ~/.claude.json says it's trusted.
+case "$(pwd)" in */untrusted) grep -q '"hasTrustDialogAccepted": true' "${root}/claude.json" || { echo "Trust this folder? [y/N]"; exec sleep 600; } ;; esac
 # A folder that never had a server: a new device, and the empty chat a new server opens with.
 [ -f "$f" ] || { mkdir -p "$(dirname "$f")"; printf '{"sessionId":"session_05Opened","environmentId":"env_new","source":"standalone"}' > "$f"; }
 start=$( [ -r /proc/$$/stat ] && awk '{print $22}' /proc/$$/stat || echo "")
@@ -173,4 +176,17 @@ test('a new chat in a folder that never had a server: one is made for it, the ch
   assert.equal(made.at(-1)!.body.title, 'my name');
   assert.ok(!calls.slice(before).some(c => c.includes('/archive')));
   await servers.stopServer(fresh);
+});
+
+test("a folder Claude doesn't trust: refused, unless the start says to trust it, which records it as Claude's dialog does", { skip: !hasTmux && 'no tmux' }, async () => {
+  fs.mkdirSync(untrusted, { recursive: true });
+  await assert.rejects(servers.startSession({ agent: 'claude', cwd: untrusted, text: 'go' }), /doesn't trust .*untrusted yet: start the chat with --trust/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'claude.json'), 'utf8')).projects[untrusted], undefined, 'nothing recorded without --trust');
+  const r = await servers.startSession({ agent: 'claude', cwd: untrusted, text: 'go', trust: true });
+  assert.equal(r.how, 'server started');
+  assert.match(r.detail ?? '', /now trusts .*untrusted/);
+  const json = JSON.parse(fs.readFileSync(path.join(root, 'claude.json'), 'utf8'));
+  assert.equal(json.projects[untrusted].hasTrustDialogAccepted, true);
+  assert.equal(json.oauthAccount.organizationUuid, 'org-1', 'the rest of the file is kept');
+  await servers.stopServer(untrusted);
 });

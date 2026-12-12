@@ -126,11 +126,16 @@ a command that lists and opens another agent's chats; --device: on that machine)
   otto sessions search [--device D|all] [--limit N] [--json] <words>
                                            chats whose name, folder or conversation mentions the words (Claude Code,
                                            Codex: what was said; other agents: names), newest first, with a snippet
-  otto sessions send [--device D] <id|name> [text]
+  otto sessions send [--device D] [--require-response] <id|name> [text]
                                            a message into that session (text from stdin when not given), headed
-                                           with who sent it and how to reply (otto send otto_voice): live into a
-                                           running one, else it's continued in the background (claude --bg --resume)
-  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [--permission-mode P] [text|--empty]
+                                           with who sent it: live into a running one, else it's continued in the
+                                           background. --require-response: it owes this chat an answer (returns at
+                                           once; the answer arrives here as a message; Otto reminds it when it
+                                           finishes a turn without one, 3 times, then tells this chat)
+  otto sessions send --reply <token> [text]
+                                           the answer to a request (its token is in the asking message's first
+                                           line), back into the chat that asked, on whichever machine
+  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [--permission-mode P] [--trust] [text|--empty]
                                            a new chat there, the agent's own (Claude Code: on the folder's Remote
                                            Control server, made or started for it; Codex: in its remote-control
                                            daemon; Antigravity: agy -p; else a provider's), headed like a message,
@@ -138,7 +143,9 @@ a command that lists and opens another agent's chats; --device: on that machine)
                                            --cwd: an existing folder on that machine; the agent names the chat
                                            unless --name; --permission-mode (Claude Code): auto unless given;
                                            --empty (Claude Code): no first message, a chat to type into (once its
-                                           Claude is up)
+                                           Claude is up); --trust (Claude Code): a folder it doesn't trust yet is
+                                           trusted for it, as its trust question would be; only when the user asked
+                                           for that folder (the app's New chat always trusts: the user typed it)
   otto sessions open [--device D] [--agent A] <session_…|id>
                                            brings a claude.ai chat back so it answers (its Remote Control server
                                            started, or asked to take it back), then prints its link; --agent: a
@@ -223,7 +230,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force', 'empty']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force', 'empty', 'trust', 'require-response']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };

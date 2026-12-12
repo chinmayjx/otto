@@ -60,7 +60,9 @@ export function sessionTool(name: string, args: any): Promise<string> {
   const chat = String(args?.chat ?? '').trim(), text = String(args?.text ?? '').trim();
   if (!chat || !text) return Promise.resolve('Failed: give the chat and the text');
   // A stopped session is continued in the background first (claude --bg --resume), which takes a few seconds.
-  return otto(['sessions', 'send', ...(device ? ['--device', device] : []), chat], text, 75_000);
+  // How to answer is the voice's to say, in its message (the header only says who it's from)
+  const asked = `${text}\n\n(I'm on an Otto voice call: answer me with otto send otto_voice "…")`;
+  return otto(['sessions', 'send', ...(device ? ['--device', device] : []), chat], asked, 75_000);
 }
 
 export const isSessionTool = (name: string) => SESSION_TOOLS.some(t => t.name === name);

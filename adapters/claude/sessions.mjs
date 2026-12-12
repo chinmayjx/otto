@@ -115,7 +115,7 @@ function readHead(file) {
         if (e.type === 'queue-operation' && e.operation === 'enqueue') text = e.content;
         else if (e.type === 'user' && typeof e.message?.content === 'string') text = e.message.content;
         // A message Otto passed on starts with who sent it (otto sessions send): the title is what follows.
-        if (typeof text === 'string') text = text.replace(/^\[From [^\]\n]* via Otto\.[^\]\n]*\]\s*/, '');
+        if (typeof text === 'string') text = unheaded(text);
         if (typeof text === 'string' && !/^\s*</.test(text) && !/^This session is being continued/.test(text)) title = titleOf(text) || null;
       }
       if (title && cwd && origin) break;
@@ -221,7 +221,7 @@ function listLocal({ since = 0 } = {}) {
 /** What a transcript line says (the user's words or Claude's), for a search: null for tool output, commands, notes. */
 function spoken(e) {
   const c = e.message?.content;
-  const unwrap = s => s.replace(/^\[From [^\]\n]* via Otto\.[^\]\n]*\]\s*/, '');
+  const unwrap = s => unheaded(s);
   if (typeof c === 'string') return e.type === 'user' && !/^\s*</.test(c) ? unwrap(c) : null;
   if (!Array.isArray(c)) return null;
   const text = c.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n');
@@ -315,8 +315,8 @@ export async function send(id, text) {
  * chat, named `name` or "<machine> chat <time>", returned once a Claude serves it, so it answers when opened.
  * Returns { agent, id (session_…), cwd, url, how, detail }.
  */
-export async function start({ text, cwd, name, model, permissionMode }) {
-  const { server, started, opened } = await ensureServer(cwd);
+export async function start({ text, cwd, name, model, permissionMode, trust = false }) {
+  const { server, started, opened, trusted } = await ensureServer(cwd, { trust });
   // Named for what it's asked, not for who passed it on (a header like otto sessions send's)
   const asked = text ? unheaded(text) : '';
   const title = name || (asked ? await nameFor(asked) || titleOf(asked) : emptyTitle());
@@ -335,7 +335,7 @@ export async function start({ text, cwd, name, model, permissionMode }) {
   return {
     agent: 'claude', id: chat, cwd: server.cwd, url: `https://claude.ai/code/${chat}`,
     how: started ? 'server started' : 'started',
-    detail: `a new chat on the Remote Control server in ${server.cwd}${started ? ' (started for it)' : ''}`,
+    detail: `a new chat on the Remote Control server in ${server.cwd}${started ? ' (started for it)' : ''}${trusted ? `; Claude Code now trusts ${trusted}` : ''}`,
   };
 }
 

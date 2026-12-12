@@ -35,6 +35,7 @@ otto sessions list --device lenovo             # that machine's chats
 otto sessions list --device all                # every online machine's
 otto sessions send --device lenovo <chat> "…"   # a message into one, live (or continued in the background)
 otto sessions start --device lenovo [--agent codex] --cwd ~/code/app "…"   # a new chat there, in the agent's app
+                                               # (--trust: a folder Claude Code doesn't trust yet, on the user's say-so)
 otto exec --device lenovo -- 'ls ~/code'        # a command there: its output here, its exit code otto's
 ```
 
