@@ -433,10 +433,12 @@ class DevicesModel(private val ctx: Context) {
         hiddenAt = 0L
         watch()
         loop = scope.launch {
-            // A relay that takes the watch says so at once; one that doesn't (older, or no tunnel) gets asked
+            // A relay that takes the watch says so at once; one that doesn't (older, or no tunnel) gets asked. So does a
+            // machine that hasn't pushed its chats (an older one): only those, while the rest are pushed.
             delay(3_000)
             while (isActive) {
                 if (!liveOn || !Tunnel.connected) refresh()
+                else refresh(only = { it !in liveRows })
                 delay(60_000)
             }
         }
@@ -521,7 +523,7 @@ class DevicesModel(private val ctx: Context) {
      * Asks every machine for its chats, and shows each machine's as it answers (a slow one doesn't hold up the rest);
      * a machine that doesn't answer keeps what it sent last.
      */
-    private suspend fun refresh(fresh: Boolean = false) {
+    private suspend fun refresh(fresh: Boolean = false, only: (String) -> Boolean = { true }) {
         busy = true
         try {
             val ds = withContext(Dispatchers.IO) { mark(DevicesApi.parseDevices(DevicesApi.list())) }
@@ -530,7 +532,7 @@ class DevicesModel(private val ctx: Context) {
             val machines = chatMachines(ds)
             val failed = mutableListOf<String>()
             coroutineScope {
-                machines.map { name ->
+                machines.filter(only).map { name ->
                     launch {
                         val text = withContext(Dispatchers.IO) { runCatching { DevicesApi.chats(name, limit, fresh) }.getOrNull() }
                         val list = text?.let { runCatching { DevicesApi.parseChats(name, it) }.getOrNull() }

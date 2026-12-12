@@ -71,7 +71,7 @@ export class LiveChats extends EventEmitter {
   watch(limit: number) {
     const was = this.limit;
     this.limit = Math.max(1, Math.min(limit || 50, 1000));
-    if (!was) this.log(`chats: watched (${this.limit} a agent)`);
+    if (!was) this.log(`chats: watched (${this.limit} per agent)`);
     this.needFull = true;
     if (!this.timer) {
       this.timer = setInterval(() => void this.check(), TICK_MS);
