@@ -14,8 +14,10 @@
 //                                     {changes}: its log of changes to them, after since
 //   GET  /sessions/folders?agent=&dir=  {dir, folders}: the folders a new chat in agent can start in, in dir (default:
 //                                     home, or the provider's own start folder)
-//   POST /sessions/start              {agent, cwd, text}: a new chat in that agent (built in, or a provider's), in cwd
-//                                     (it must exist; ~ is home), text its first message. The agent's own chat, made
+//   POST /sessions/start              {agent, cwd, text, empty?, trust?}: a new chat in that agent (built in, or a
+//                                     provider's), in cwd (it must exist; ~ is home), text its first message (empty:
+//                                     none, Claude's only), trust: the folder trusted for it if the agent asks (the
+//                                     hub sets it for the app's New chat). The agent's own chat, made
 //                                     as its app makes one and named by it: {agent, id, cwd, url?, how, detail?}, url
 //                                     opening it in the agent's app. Up to a minute or so (a server or daemon started
 //                                     for it). 400 for bad input or no such folder, 404 an agent not here, 502 the
@@ -227,7 +229,7 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
         const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
         const r = await startSession({
           agent: str(body.agent) ?? 'claude', cwd: str(body.cwd) ?? config.cwd, text: empty ? '' : body.text, empty,
-          name: str(body.name), model: str(body.model), permissionMode: str(body.permissionMode),
+          name: str(body.name), model: str(body.model), permissionMode: str(body.permissionMode), trust: body.trust === true,
         });
         stale();
         log(`chats: started ${r.agent} ${r.id} in ${r.cwd} (${r.how})`);

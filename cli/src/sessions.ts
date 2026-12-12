@@ -47,7 +47,7 @@ export class BadStart extends Error { status = 400; }
 interface Adapter {
   list(o: { since: number }): AgentSession[] | Promise<AgentSession[]>;
   send(id: string, text: string): Promise<{ how: 'live' | 'resumed'; detail: string }>;
-  start(o: { text: string; cwd: string; name?: string; model?: string; permissionMode?: string }): Promise<Omit<Started, 'agent'> & { agent?: string }>;
+  start(o: { text: string; cwd: string; name?: string; model?: string; permissionMode?: string; trust?: boolean }): Promise<Omit<Started, 'agent'> & { agent?: string }>;
   /** Whether this machine can start its chats (the agent installed, signed in or paired as it needs). */
   canStart?(): boolean;
   /** The chats whose conversation mentions text: by the id they're listed under, or (a Claude app chat) its chat. */
@@ -207,9 +207,11 @@ export async function sendToSession(config: Config, query: string, text: string)
 
 /**
  * A new chat on this machine: agent's (built in, or a provider's), in cwd (it must exist; ~ is home), with text as its
- * first message. name: what to call it, where the agent takes one (else the agent names it).
+ * first message. name: what to call it, where the agent takes one (else the agent names it). trust: the agent may
+ * trust the folder for it, if it asks first (Claude Code): the user chose this folder (the app's New chat, or an
+ * agent passing on the user's say-so with --trust); else an untrusted folder is refused.
  */
-export async function startSession(o: { agent?: string; cwd: string; text: string; name?: string; model?: string; permissionMode?: string; empty?: boolean }): Promise<Started> {
+export async function startSession(o: { agent?: string; cwd: string; text: string; name?: string; model?: string; permissionMode?: string; empty?: boolean; trust?: boolean }): Promise<Started> {
   const text = String(o.text ?? '').trim();
   // An empty chat (someone will type into it): Claude Code's only, where the app makes them too
   if (o.empty && (o.agent ?? 'claude') !== 'claude') throw new BadStart('an empty chat is Claude Code\'s only');
@@ -224,7 +226,7 @@ export async function startSession(o: { agent?: string; cwd: string; text: strin
     try { dir = fs.statSync(cwd).isDirectory(); } catch {}
     if (!dir) throw new BadStart(`no such folder: ${o.cwd}`);
   }
-  const r = await (await adapter(agent)).start({ text, cwd, name: o.name || undefined, model: o.model || undefined, permissionMode: o.permissionMode || undefined });
+  const r = await (await adapter(agent)).start({ text, cwd, name: o.name || undefined, model: o.model || undefined, permissionMode: o.permissionMode || undefined, trust: o.trust === true });
   return { ...r, agent };
 }
 
@@ -408,11 +410,11 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
     case 'start': case 'new': {
       const empty = Boolean(a.empty);
       const text = empty ? '' : a._.length ? a._.join(' ') : readStdin().trim();
-      if (!text && !empty) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] "text" (or --empty)');
+      if (!text && !empty) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--trust] "text" (or --empty)');
       const body = {
         agent: a.agent ? String(a.agent) : 'claude', text: empty ? '' : `${header(sender(config))}\n\n${text}`, empty, cwd: a.cwd ? String(a.cwd) : undefined,
         name: a.name ? String(a.name) : undefined, model: a.model ? String(a.model) : undefined,
-        permissionMode: String(a['permission-mode'] ?? 'auto'),
+        permissionMode: String(a['permission-mode'] ?? 'auto'), trust: Boolean(a.trust),
       };
       const r: Started = device && device !== config.device
         ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/start`, body)).json()
@@ -421,7 +423,7 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out(`started ${r.agent} chat ${r.id} in ${folder(r.cwd)}${device ? ` on ${device}` : ''} (${r.how})${r.url ? `: ${r.url}` : ''}`);
     }
   }
-  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [text] | otto sessions open [--device D] <session_…>');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions send [--device D] <id|name> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--trust] [text] | otto sessions open [--device D] <session_…>');
 }
 
 /** A device's servers, through the hub. */

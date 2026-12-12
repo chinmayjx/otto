@@ -315,8 +315,8 @@ export async function send(id, text) {
  * chat, named `name` or "<machine> chat <time>", returned once a Claude serves it, so it answers when opened.
  * Returns { agent, id (session_…), cwd, url, how, detail }.
  */
-export async function start({ text, cwd, name, model, permissionMode }) {
-  const { server, started, opened } = await ensureServer(cwd);
+export async function start({ text, cwd, name, model, permissionMode, trust = false }) {
+  const { server, started, opened, trusted } = await ensureServer(cwd, { trust });
   // Named for what it's asked, not for who passed it on (a header like otto sessions send's)
   const asked = text ? unheaded(text) : '';
   const title = name || (asked ? await nameFor(asked) || titleOf(asked) : emptyTitle());
@@ -335,7 +335,7 @@ export async function start({ text, cwd, name, model, permissionMode }) {
   return {
     agent: 'claude', id: chat, cwd: server.cwd, url: `https://claude.ai/code/${chat}`,
     how: started ? 'server started' : 'started',
-    detail: `a new chat on the Remote Control server in ${server.cwd}${started ? ' (started for it)' : ''}`,
+    detail: `a new chat on the Remote Control server in ${server.cwd}${started ? ' (started for it)' : ''}${trusted ? `; Claude Code now trusts ${trusted}` : ''}`,
   };
 }
 

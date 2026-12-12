@@ -251,7 +251,10 @@ test('linked: online with its info, and its chats pass through the hub', async (
   assert.equal(n.status, 200);
   assert.deepEqual(await n.json(), { sessions: [{ id: 's1', name: 'one' }] });
   assert.deepEqual([got.method, got.url], ['POST', '/sessions/start']);
-  assert.deepEqual(JSON.parse(got.body), { agent: 'codex', cwd: '~/w', text: 'go' });
+  assert.deepEqual(JSON.parse(got.body), { agent: 'codex', cwd: '~/w', text: 'go', empty: false, trust: false });
+  // Trust only when a machine says so (the app's New chat always trusts: the hub sets it for the phone)
+  await fetch(api + '/devices/alpha/sessions/start', { method: 'POST', body: JSON.stringify({ agent: 'claude', cwd: '~/w', empty: true, trust: true }) });
+  assert.deepEqual(JSON.parse(got.body), { agent: 'claude', cwd: '~/w', empty: true, trust: true });
   assert.equal((await fetch(api + '/devices/alpha/sessions/start')).status, 405);
 
   d.close();

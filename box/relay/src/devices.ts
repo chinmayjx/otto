@@ -350,7 +350,9 @@ export class Devices implements DeviceCheck {
       try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
       const b = (body ?? {}) as any;
       const pass = toChat === '/open' ? { chat: b.chat, agent: b.agent }
-        : toChat === '/start' ? { agent: b.agent, cwd: b.cwd, text: b.text, name: b.name, model: b.model, permissionMode: b.permissionMode }
+        // trust: a folder the user typed into the app's New chat is one they trust (adapters/claude/servers.mjs); a
+        // machine's start (an agent's otto sessions start) trusts only when it says so (--trust)
+        : toChat === '/start' ? { agent: b.agent, cwd: b.cwd, text: b.text, empty: b.empty === true, name: b.name, model: b.model, permissionMode: b.permissionMode, trust: caller.kind === 'phone' || b.trust === true }
           : body;
       // Starting a chat can start a server or a daemon first, and an agent's first answer: the longest wait here.
       r = await this.request(name, 'POST', toChat ? `/sessions${toChat}` : '/sessions', pass, toChat === '/start' || !toChat ? 120_000 : 70_000);

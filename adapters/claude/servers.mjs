@@ -14,6 +14,11 @@
 //   it was started some other way.
 // - A folder no server has run in gets one only for a new chat there (ensure(): `claude remote-control` run there,
 //   in the same tmux session), never from start(): `otto servers start` and opening a chat work on existing servers.
+// - Trust: Claude asks once per folder whether to trust it, and a server won't start until it's answered. A user
+//   typing a folder into New chat has answered it (there's no lesser mode the question would choose between), so
+//   ensure(cwd, { trust: true }) records the answer as Claude's own dialog does (trust()); without it, an untrusted
+//   folder is refused. An agent starting a chat passes it only when the user asked for that folder: a repo it just
+//   cloned shouldn't run its hooks on its own say-so.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -183,6 +188,39 @@ function failure(name, what) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/** The folder Claude keeps cwd's trust under: its git repo's root (Claude looks no higher), else cwd itself. */
+function trustRoot(cwd) {
+  try {
+    const top = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (top) return top;
+  } catch {}
+  return cwd;
+}
+
+/** Whether Claude Code trusts cwd (its trust dialog was answered yes there). */
+export function trusted(cwd) {
+  return readJson(CLAUDE_JSON)?.projects?.[trustRoot(cwd)]?.hasTrustDialogAccepted === true;
+}
+
+/**
+ * Records cwd as trusted, as Claude's trust dialog does when answered yes: ~/.claude.json's
+ * projects.<root>.hasTrustDialogAccepted (root: trustRoot). Written whole and renamed into place, so a Claude reading it
+ * never sees half of it. Returns the folder trusted.
+ */
+export function trust(cwd) {
+  const root = trustRoot(cwd);
+  const data = readJson(CLAUDE_JSON);
+  if (!data) throw new Error(`can't read ${CLAUDE_JSON} to record the trust in ${root}`);
+  const project = ((data.projects ??= {})[root] ??= {});
+  if (project.hasTrustDialogAccepted === true) return root;
+  project.hasTrustDialogAccepted = true;
+  const tmp = `${CLAUDE_JSON}.otto-tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  try { fs.chmodSync(tmp, fs.statSync(CLAUDE_JSON).mode & 0o777); } catch {}
+  fs.renameSync(tmp, CLAUDE_JSON);
+  return root;
+}
+
 /**
  * Starts the folder's server (as its device, bringing back `chat`, else its last chat), unless it runs. Returns its
  * row.
@@ -217,7 +255,7 @@ async function launch(cwd) {
     // A folder Claude Code hasn't been trusted in asks first, and would wait for an answer: that's the user's to give
     if (/Trust .*\[y\/N\]/.test(runTmux('capture-pane', '-p', '-J', '-t', `=${name}:`).out)) {
       runTmux('kill-session', '-t', `=${name}`);
-      throw new Error(`Claude Code hasn't been trusted in ${cwd} yet: run claude there once and answer its trust question`);
+      throw new Error(`Claude Code doesn't trust ${trustRoot(cwd)} yet: start the chat with --trust if the user asked for this folder`);
     }
     await sleep(400);
   }
@@ -226,17 +264,19 @@ async function launch(cwd) {
 
 /**
  * The folder's server, running, for a new chat there: as it is, started, or made (a folder no server has run in).
- * { server: its row, started: whether it had to be, opened: the chat it opened with, when starting it made a new one
- * (a fresh server always does: an empty chat named after the machine) }.
+ * trust: the folder is trusted first (trust()), when it isn't. { server: its row, started: whether it had to be,
+ * opened: the chat it opened with, when starting it made a new one (a fresh server always does: an empty chat named
+ * after the machine), trusted: the folder whose trust was recorded for it, if any }.
  */
-export async function ensure(cwd) {
+export async function ensure(cwd, { trust: allow = false } = {}) {
   const s = list().find(x => x.cwd === cwd || x.folders.includes(cwd));
-  if (s?.running) return { server: s, started: false, opened: null };
+  if (s?.running) return { server: s, started: false, opened: null, trusted: null };
+  const recorded = allow && !trusted(s?.cwd ?? cwd) ? trust(s?.cwd ?? cwd) : null;
   const file = path.join(projectDir(s?.cwd ?? cwd), 'bridge-pointer.json');
   const before = readJson(file)?.sessionId || null;
   const up = s ? await start(s.cwd) : await launch(cwd);
   const after = readJson(file)?.sessionId || null;
-  return { server: up, started: true, opened: after && after !== before ? after : null };
+  return { server: up, started: true, opened: after && after !== before ? after : null, trusted: recorded };
 }
 
 /**
@@ -298,4 +338,4 @@ export async function open(chat) {
   throw new Error(`the server in ${s.cwd} is up, but the chat's Claude didn't start in ${OPEN_MS / 1000} s`);
 }
 
-export const _test = { tmuxName, projectDir };
+export const _test = { tmuxName, projectDir, trustRoot };

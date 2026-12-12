@@ -130,7 +130,7 @@ a command that lists and opens another agent's chats; --device: on that machine)
                                            a message into that session (text from stdin when not given), headed
                                            with who sent it and how to reply (otto send otto_voice): live into a
                                            running one, else it's continued in the background (claude --bg --resume)
-  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [--permission-mode P] [text|--empty]
+  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [--permission-mode P] [--trust] [text|--empty]
                                            a new chat there, the agent's own (Claude Code: on the folder's Remote
                                            Control server, made or started for it; Codex: in its remote-control
                                            daemon; Antigravity: agy -p; else a provider's), headed like a message,
@@ -138,7 +138,9 @@ a command that lists and opens another agent's chats; --device: on that machine)
                                            --cwd: an existing folder on that machine; the agent names the chat
                                            unless --name; --permission-mode (Claude Code): auto unless given;
                                            --empty (Claude Code): no first message, a chat to type into (once its
-                                           Claude is up)
+                                           Claude is up); --trust (Claude Code): a folder it doesn't trust yet is
+                                           trusted for it, as its trust question would be; only when the user asked
+                                           for that folder (the app's New chat always trusts: the user typed it)
   otto sessions open [--device D] [--agent A] <session_…|id>
                                            brings a claude.ai chat back so it answers (its Remote Control server
                                            started, or asked to take it back), then prints its link; --agent: a
