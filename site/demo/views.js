@@ -1,5 +1,5 @@
-import { icon } from './icons.js';
-import { samples, preview } from './samples.js';
+import { icon, mountain } from './icons.js?v=21';
+import { samples, preview, thumbnail } from './samples.js?v=21';
 
 const shared = ['Chats', 'Artifacts', 'Browser', 'Schedules'];
 const machineViews = ['Desktop', 'Files', 'Terminal', 'Status'];
@@ -34,33 +34,56 @@ export function newChat(host) {
     <button type="submit" aria-label="Start chat">${icon('send')}</button></form>`;
 }
 
-export function conversation(chat) {
-  const sample = samples[chat.id];
-  const artifact = sample || samples.site;
-  return `<div class="agent-head">${action('inbox','Return to Chats','back')}<div><strong>${text(chat.title)}</strong><small>${chat.agent} · ${chat.host}</small></div></div>
-    <div class="exchange" role="log" aria-label="Messages">
-      <p class="prompt">${text(chat.prompt)}</p>
-      <strong>${chat.agent}</strong>
-      <p>${sample?.reply || 'This is a local demo. Here’s a sample page to try in Otto’s artifact viewer.'}</p>
-      <button class="artifact-link" data-artifact="${sample ? chat.id : 'site'}">${artifact.title} ↗</button>
-      ${sample ? `<p>${sample.detail}</p>` : ''}
-      <p class="timestamp">${sample ? sample.time + ' ago' : 'Just now'}</p>
-      ${chat.followedUp ? followUp(chat) : ''}
-    </div>
-    <div class="agent-footer">
-      ${sample && !chat.followedUp ? `<button data-action="follow">Show me the project files${icon('send')}</button>Try a sample follow-up` : 'Sample conversation'}
-    </div>`;
+const byline = (chat, time) => `<div class="byline" data-agent="${chat.agent}">
+  ${icon('agent')}<strong>${chat.agent}</strong><small>${time}</small></div>`;
+
+function nextStep(chat, ran) {
+  const {id, host} = chat;
+  if (id === 'site') return `<p>${samples.site.detail}</p>
+    <button class="deep-link" data-section="Desktop" data-machine="${host}">
+      ${icon('Desktop')}Open ${host} desktop${icon('open')}</button>`;
+  if (id === 'api') return `<p>${ran ? 'The larger test finished. No errors in 5,000 requests.' : samples.api.detail}</p>
+    <button class="deep-link" data-action="review">
+      ${icon('Terminal')}${ran ? 'View terminal output' : 'Review in Terminal'}${icon('open')}</button>`;
+  return samples[id] ? `<p>${samples[id].detail}</p>` : '';
 }
 
-function followUp(chat) {
-  return `<p class="prompt">Show me the project files</p>
-    <strong>${chat.agent}</strong>
-    <p>Here’s the project folder on ${chat.host}.</p>
-    <button class="artifact-link" data-action="project">~/${chat.folder} ↗</button>`;
+export function conversation(chat, fromSite, ran) {
+  const sample = samples[chat.id];
+  const id = sample ? chat.id : 'site';
+  const artifact = samples[id];
+  const follow = id === 'site' ? 'Ask Codex to check the API' : 'Show me the project files';
+  return `<div class="agent-head"><div><strong>${text(chat.title)}</strong><small>${chat.agent} · ${chat.host}</small></div></div>
+    <div class="exchange" role="log" aria-label="Messages">
+      <p class="prompt">${fromSite ? '<small>Claude Code · MacBook</small>How fast is the routes API now?' : text(chat.prompt)}</p>
+      ${byline(chat, fromSite || !sample ? 'Just now' : sample.time + ' ago')}
+      <p>${sample?.reply || 'This is a local demo. Here’s a sample page to explore.'}</p>
+      <button class="artifact-link" data-artifact="${id}">${thumbnail(id)}
+        <span>${artifact.title}<small>${id === 'docs' ? 'Markdown' : 'HTML'} · v${artifact.versions}</small></span>${icon('open')}</button>
+      ${nextStep(chat, ran)}
+      ${chat.followedUp ? followUp(chat, follow) : ''}
+    </div>
+    ${sample && !chat.followedUp ? `<div class="agent-footer">
+      <button data-action="follow">${follow}${icon('send')}</button>
+    </div>` : ''}
+  `;
+}
+
+function followUp(chat, prompt) {
+  return `<p class="prompt">${prompt}</p>${byline(chat, 'Just now')}
+    ${chat.id === 'site' ? `<p>I asked Codex on Cloud to time the routes API.</p>
+      ${chat.waiting ? '<p class="waiting" tabindex="-1" role="status">Waiting for Codex…</p>' :
+        `<button class="agent-reply" data-action="codex">
+          <strong>Codex · Cloud</strong>
+          <span>124&nbsp;ms median, down from 480&nbsp;ms.</span>
+          <b>Open chat ${icon('open')}</b>
+        </button>`}` :
+      `<p>Here’s the project folder on ${chat.host}.</p>
+      <button class="deep-link" data-action="project">${icon('Files')}~/${chat.folder}${icon('open')}</button>`}`;
 }
 
 const card = ([id, item]) => `<button class="artifact" data-artifact="${id}" data-public="${!!item.public}">
-  <span class="thumb thumb-${id}">${id === 'site' ? '' : item.title}</span>
+  ${thumbnail(id)}
   <strong>${item.title}</strong>
   <small>${id === 'docs' ? 'Markdown' : 'HTML'} · v${item.versions} · ${item.time}${item.public ? ' · Public' : ''}</small></button>`;
 
@@ -73,7 +96,7 @@ export function versionList(id) {
 export function titleBar(state) {
   const {section, host, artifact, version, consoleTab} = state;
   if (artifact) return `<button class="title-block" data-action="versions"><strong>${samples[artifact].title}</strong>
-    <small>${samples[artifact].public ? 'Public · ' : ''}v${version} ▾</small></button>${action('home','All artifacts','home')}${dots}`;
+    <small>${samples[artifact].public ? 'Public · ' : ''}v${version} ${icon('down')}</small></button>${action('home','All artifacts','home')}${dots}`;
   switch (section) {
     case 'Browser': return `<span class="address">trails.example</span>
       <span class="tab-count" aria-hidden="true">1</span>${dots}`;
@@ -93,12 +116,7 @@ function desktop() {
     <div class="map-window" role="img" aria-label="A desktop browser waiting for a CAPTCHA before downloading the Pine Valley trail map">
       <div class="window-bar"><i></i><span>trails.example</span>${dots}</div>
       <div class="map-download">
-        <strong>
-          <svg viewBox="0 0 32 24" aria-hidden="true">
-            <circle cx="23" cy="6" r="5" fill="#ed713b" stroke="none"/>
-            <path d="M1 21 12 3l11 18H1Zm18-7 4-5 8 12h-8M8 10l4 3 4-3"/>
-          </svg>Trail guide
-        </strong>
+        <strong>${mountain}Trail guide</strong>
         <p>Complete this check to download the Pine Valley trail map.</p>
         <div class="captcha">
           I’m not a robot
@@ -109,6 +127,55 @@ function desktop() {
         </div>
       </div>
     </div>
+  </div>`;
+}
+
+function machineStatus(host, count) {
+  const {system, uptime, cores, cpu, memory, disk} = {
+    MacBook: {system: 'macOS', uptime: '2d 4h', cores: 10, cpu: 13, memory: [6.6, 16], disk: [123, 512]},
+    Cloud: {system: 'Ubuntu', uptime: '6d 8h', cores: 4, cpu: 22, memory: [4, 8], disk: [33, 100]},
+    Linux: {system: 'Fedora', uptime: '1d 7h', cores: 8, cpu: 31, memory: [18.9, 32], disk: [108, 256]},
+  }[host];
+  const percent = ([used, total]) => Math.round(used / total * 100);
+  // Each sample ends at the reading displayed above the graph.
+  const trace = (name, value, offsets) => {
+    const points = offsets.map((n,i) => `${i * 8},${100 - value - n}`).join(' ');
+    return `<g class="${name}"><polyline points="${points}"/><circle cx="240" cy="${100-value}" r="3"/></g>`;
+  };
+  return `<article class="machine-status">
+    <header><h3>${host}</h3><span>Online</span></header>
+    <p>${system} · ${cores} cores · Up ${uptime}</p>
+    <section class="activity">
+      <div class="readings">
+        <div class="cpu">CPU<strong>${cpu}%</strong></div>
+        <div class="memory">Memory<strong>${percent(memory)}%</strong></div>
+        <div>Chats<strong>${count}</strong></div>
+      </div>
+      <svg viewBox="-4 -4 248 108" role="img" aria-label="CPU and memory usage over the last 30 minutes">
+        <path d="M0 25H240 M0 50H240 M0 75H240 M0 100H240" stroke="#36363d" stroke-width="1" stroke-dasharray="2 4"/>
+        ${trace('memory', percent(memory), [-8,-7,-7,-6,-4,-4,-5,-5,-3,-3,-3,-3,-5,-6,-4,-4,-2,2,2,0,0,-1,-1,-2,-2,0,1,1,1,-1,0])}
+        ${trace('cpu', cpu, [-5,-6,3,0,5,32,22,29,4,7,1,-4,-2,13,4,1,-1,16,51,32,34,20,9,13,-4,1,3,18,9,3,0])}
+      </svg>
+      <div class="chart-labels"><span>30 min ago</span><span>Now</span></div>
+    </section>
+    ${[['Memory', memory], ['Disk', disk]].map(([label, pair]) => `
+      <section class="capacity"><div>${label}<span>${pair.join(' / ')} GB</span></div>
+        <div class="track"><i style="width:${percent(pair)}%"></i></div>
+      </section>`).join('')}
+  </article>`;
+}
+
+function benchmark(ran) {
+  return `<div class="shell benchmark">
+    <p>Cloud · ~/api</p>
+    <pre><b>$</b> npm run bench -- -n 5000${ran ? '' : '▍'}</pre>
+    ${ran ? `<pre>GET /routes\n\nRequests     5,000\nErrors           0\nMedian      126 ms\n\n<b>✓ Test complete</b>\n\n$ ▍</pre>` :
+      `<div class="review">
+        <strong>Review command</strong>
+        <p>Run 5,000 requests against the test API on Cloud?</p>
+        <button data-action="run-sample">Press Enter ${icon('enter')}</button>
+        <small>Demo only · No requests are sent</small>
+      </div>`}
   </div>`;
 }
 
@@ -131,14 +198,12 @@ export function content(state, chats) {
         items([...(showHidden ? ['.gitignore'] : []),'README.md','build.log'], name =>
           `<button data-file="${name}">${icon('file')}${name}</button>`) + '</div>';
     }
-    case 'Terminal': return `<div class="shell"><pre><b>~/${files[0].folder}</b> $ ${consoleTab === 'logs' ? 'tail build.log\n'+buildLog : building ? 'npm run build\n'+buildLog : 'npm test\n\n✓ Route search   8/8\n✓ Offline maps  10/10\n✓ Trail sync     6/6\n\n24 passed · 0 failed'}\n\n$ ▍</pre>
+    case 'Terminal':
+      if (consoleTab === 'otto') return benchmark(state.ran);
+      return `<div class="shell"><pre><b>~/${files[0].folder}</b> $ ${consoleTab === 'logs' ? 'tail build.log\n'+buildLog : building ? 'npm run build\n'+buildLog : 'npm test\n\n✓ Route search   8/8\n✓ Offline maps  10/10\n✓ Trail sync     6/6\n\n24 passed · 0 failed'}\n\n$ ▍</pre>
       ${consoleTab !== 'logs' ? `<button data-action="build">${building ? 'Run sample tests' : 'Run sample build'}</button>` : ''}</div>`;
     case 'Desktop': return desktop();
-    case 'Status': return `<div class="cards"><h3>${host}</h3><p class="online">● &nbsp; Online</p>
-      ${items(['CPU','Memory','Disk'], (label,i) => {
-        const usage = [13,41,24][i] + machines.indexOf(host)*9;
-        return `<section>${label} · ${usage}%<meter max="100" value="${usage}"></meter></section>`;
-      })}</div>`;
+    case 'Status': return machineStatus(host, chats.filter(c => c.host === host).length);
     case 'Schedules': return `<div class="cards"><h3>Schedules</h3>
       <section><small>Every weekday · 09:00</small>Summarize overnight test failures.<small>Cloud · Codex</small></section>
       <section><small>Friday · 16:00</small>Draft this week’s release notes.<small>MacBook · Claude Code</small></section></div>`;

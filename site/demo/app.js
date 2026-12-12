@@ -1,9 +1,9 @@
-import { icon } from './icons.js';
-import { samples, routes } from './samples.js';
+import { icon } from './icons.js?v=21';
+import { samples, routes } from './samples.js?v=21';
 import {
   machines, agents, switcher, newChat, conversation,
   titleBar, content, versionList, text,
-} from './views.js?v=18';
+} from './views.js?v=21';
 
 export function init(phone) {
   const $ = selector => phone.querySelector(selector);
@@ -43,12 +43,15 @@ export function init(phone) {
   let origin;
   let menu;
   let agentChat;
+  let fromSite = false;
   let parked;
+  let returnHintShown = false;
+  let returnHelp;
   // The second screen and the agent are separate surfaces. Hiding a surface
   // leaves its view, search, scroll position and selected version intact.
   const state = {
     section: 'Chats', host: '', artifact: '', version: 1, route: 0, browserRoute: 0,
-    folder: '', showHidden: false, file: '', consoleTab: 'main', building: false,
+    folder: '', showHidden: false, file: '', consoleTab: 'main', building: false, ran: false,
   };
   const focus = el => el?.focus({preventScroll: true});
 
@@ -87,22 +90,76 @@ export function init(phone) {
     workspace.classList.toggle('showing', !show);
     agent.hidden = !show;
     screen.classList.toggle('over-chat', show);
-    handle.setAttribute('aria-label', show ? 'Open Otto screen' : 'Return to agent chat');
+    handle.setAttribute('aria-label', show ? 'Open Chats' : 'Return to agent chat');
     if (show) {
       if (agentChat !== current) {
-        agent.innerHTML = conversation(current);
+        agent.innerHTML = conversation(current, fromSite, state.ran);
         agentChat = current;
+        $('.exchange').scrollTop = 0;
         if (current.followedUp) $('.exchange').scrollTop = $('.exchange').scrollHeight;
       }
-      focus(agent.querySelector(current.followedUp ? '[data-action="project"]' : '.artifact-link'));
+      focus(agent.querySelector(current.followedUp ? '.agent-reply, [data-action="project"], .waiting' : '.artifact-link'));
     } else {
       focus(state.section === 'Chats' && current.row.isConnected ? current.row : button);
     }
   }
 
+  function openChat(id, linked = false) {
+    current = chats.find(chat => chat.id === id);
+    fromSite = linked;
+    agentChat = null;
+    showAgent(true);
+  }
+
+  function followUp(chat) {
+    chat.followedUp = true;
+    if (chat.id === 'site') {
+      // This round trip is entirely local. A late reply must never open a chat.
+      chat.waiting = true;
+      setTimeout(() => {
+        chat.waiting = false;
+        if (agentChat !== chat) return;
+        agentChat = null;
+        if (!agent.hidden) showAgent(true);
+      }, 1250);
+    }
+    agentChat = null;
+    showAgent(true);
+  }
+
+  function dismissReturnHelp() {
+    if (!returnHelp) return;
+    returnHelp.remove();
+    returnHelp = null;
+    workspace.inert = false;
+  }
+
+  function showReturnHelp() {
+    if (returnHintShown || returnHelp) return;
+    returnHintShown = true;
+    workspace.inert = true;
+    returnHelp = document.createElement('button');
+    returnHelp.type = 'button';
+    returnHelp.className = 'demo-help return-help';
+    returnHelp.setAttribute('aria-label', 'Tap the handle to go back to the chat. Tap anywhere to continue.');
+    returnHelp.innerHTML = `<span class="guide-handle">
+        <em>Tap the handle<br>to go back to the chat</em>
+        <svg aria-hidden="true" viewBox="0 0 52 48"><path d="M2 42Q38 40 47 5m-12 9 12-9 3 14"/></svg>
+      </span>
+      <span class="guide-start">Tap anywhere to continue</span>`;
+    returnHelp.addEventListener('click', event => {
+      event.stopPropagation();
+      dismissReturnHelp();
+      focus(button);
+    });
+    screen.append(returnHelp);
+    focus(returnHelp);
+  }
+
   function render() {
     const {section, host, artifact} = state;
     const inChats = section === 'Chats';
+    const fromAgent = !agent.hidden;
     button.innerHTML = icon(section) + (host ? `<span>${host}</span>` : '') + icon('down');
     button.lastElementChild.classList.add('chevron');
     button.setAttribute('aria-label', 'Switch the views, '+section+(host ? ' on '+host : ''));
@@ -113,10 +170,13 @@ export function init(phone) {
     page.setAttribute('aria-label', section);
     page.innerHTML = inChats ? '' : content(state, chats);
     page.scrollTop = 0;
-    if (!agent.hidden) showAgent(false);
+    if (fromAgent) {
+      showAgent(false);
+      if (!inChats) showReturnHelp();
+    }
   }
 
-  function select(section, host = '', folder) {
+  function select(section, host = '', folder, consoleTab = 'main') {
     // As in Screen.openSection, leaving a viewer parks it. Picking Artifacts
     // from inside its own viewer goes back to the grid instead.
     if (state.artifact && section !== 'Artifacts') {
@@ -127,20 +187,21 @@ export function init(phone) {
       state.folder = folder || '';
       state.file = '';
     }
+    if (section === 'Terminal') state.consoleTab = consoleTab;
     Object.assign(state, {section, host, artifact: ''});
     if (section === 'Artifacts' && parked) {
       Object.assign(state, parked);
       parked = null;
     }
     render();
-    focus(button);
+    if (!returnHelp) focus(button);
   }
 
   function openArtifact(id, version = samples[id].versions) {
     parked = null;
     Object.assign(state, {section: 'Artifacts', host: '', artifact: id, version, route: 0});
     render();
-    focus(button);
+    if (!returnHelp) focus(button);
   }
 
   function closeSheet() {
@@ -184,16 +245,17 @@ export function init(phone) {
     if (!b || (b.type === 'submit' && b.form)) return;
     const data = b.dataset;
     if (b === button) return openSwitcher();
-    if (b === handle) return showAgent(agent.hidden);
+    if (b === handle) {
+      dismissReturnHelp();
+      if (!agent.hidden) return select('Chats');
+      return showAgent(true);
+    }
     if (b === $('#start')) return openSheet('new', 'New chat', newChat(filter), b);
     if (b.closest('.filters')) {
       filter = filter === data.host ? '' : data.host || '';
       return filterChats();
     }
-    if (data.chat) {
-      current = chats.find(chat => chat.id === data.chat);
-      return showAgent(true);
-    }
+    if (data.chat) return openChat(data.chat);
     if (menu) closeSheet();
     if (data.section) return select(data.section, data.machine);
     if (data.artifact) return openArtifact(data.artifact);
@@ -203,11 +265,16 @@ export function init(phone) {
     if (data.console) state.consoleTab = data.console;
     switch (data.action) {
       case 'cancel': return;
-      case 'inbox': return select('Chats');
-      case 'follow':
-        current.followedUp = true;
+      case 'follow': return followUp(current);
+      case 'codex': return openChat('api', true);
+      case 'review':
+        select('Terminal', current.host, undefined, 'otto');
+        if (!returnHelp) focus($('[data-action="run-sample"]') || button);
+        return;
+      case 'run-sample':
+        state.ran = true;
         agentChat = null;
-        return showAgent(true);
+        break;
       case 'project': return select('Files', current.host, current.folder);
       case 'route': {
         const key = state.artifact ? 'route' : 'browserRoute';
@@ -218,7 +285,8 @@ export function init(phone) {
       case 'windows': return openSheet('options', 'Windows', state.section === 'Desktop'
         ? `<button data-section="Terminal" data-machine="${state.host}">Terminal</button>
            <button data-section="Files" data-machine="${state.host}">Files</button>`
-        : '<button data-console="main">main</button><button data-console="logs">logs</button>', b);
+        : '<button data-console="main">main</button><button data-console="logs">logs</button>' +
+          (state.host === 'Cloud' ? '<button data-console="otto">otto</button>' : ''), b);
       case 'up': if (state.file) state.file = ''; else state.folder = ''; break;
       case 'hidden': state.showHidden = !state.showHidden; break;
       case 'home':
@@ -252,6 +320,7 @@ export function init(phone) {
     row.innerHTML = `<strong>${text(prompt)}</strong><small>${host}</small>
       <b class="${['claude','codex','agy'][index]}">${agents[index]}</b><span class="live">Live</span>`;
     current = {row, id, host, title: prompt, agent: agents[index], prompt, folder: form.get('folder'), group: 'Live'};
+    fromSite = false;
     chats.unshift(current);
     query.value = filter = '';
     filterChats();
@@ -261,7 +330,8 @@ export function init(phone) {
 
   phone.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
-      if (menu) closeSheet();
+      if (returnHelp) { dismissReturnHelp(); focus(button); }
+      else if (menu) closeSheet();
       else if (!agent.hidden || state.section !== 'Chats') select('Chats');
       else if (query.value) { query.value = ''; filterChats(); }
     }
@@ -276,6 +346,23 @@ export function init(phone) {
   document.addEventListener('pointerdown', event => {
     if (menu && !phone.contains(event.target)) closeSheet();
   });
+
+  // Match Android OverlayService's pill scale pulse on press/release.
+  let handleDown = 0;
+  let handleTimer;
+  handle.addEventListener('pointerdown', () => {
+    clearTimeout(handleTimer);
+    handleDown = performance.now();
+    handle.classList.add('pressed');
+  });
+  const releaseHandle = () => {
+    const left = Math.max(0, 90 - (performance.now() - handleDown));
+    clearTimeout(handleTimer);
+    handleTimer = setTimeout(() => handle.classList.remove('pressed'), left);
+  };
+  handle.addEventListener('pointerup', releaseHandle);
+  handle.addEventListener('pointercancel', releaseHandle);
+  handle.addEventListener('pointerleave', releaseHandle);
 
   // Android's title also supports pressing, dragging into the panel and
   // releasing on a tile. A short tap still works as a normal button click.

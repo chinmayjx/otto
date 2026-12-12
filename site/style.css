@@ -141,9 +141,10 @@ footer .mark { font-size: 1.55rem; }
 .guide-handle svg { width: 3.4em; height: 3.6em; position: relative; top: 1.6em; }
 .guide-start { bottom: 1.35em; left: 50%; transform: translateX(-50%); color: #fffaf1; font: 600 .92em var(--display); }
 .guide-start svg { color: #ffca8f; }
-#handle { position: absolute; top: 31%; right: 0; height: 6em; width: max(24px, 1.4em); }
-#handle::after { content: ""; position: absolute; inset: .9em .18em .9em auto; width: .3em; border-radius: 3px; background: #ab9cf2; opacity: .93; transition: transform .2s; }
-#handle:is(:hover,:focus-visible)::after { transform: scale(1.45,1.09); }
+#handle { position: absolute; top: 31%; right: 0; height: 6em; width: max(24px, 1.4em); -webkit-tap-highlight-color: transparent; }
+#handle::after { content: ""; position: absolute; inset: .9em .18em .9em auto; width: .32em; border-radius: 3px; background: #ab9cf2; opacity: .9; transition: transform 140ms ease-out; }
+#handle:is(:active, .pressed)::after { transform: scale(1.5, 1.12); transition-duration: 90ms; }
+#handle:focus-visible::after { transform: scale(1.45, 1.09); }
 #inbox { padding: .36em .66em 0; }
 .lookup { display: flex; gap: .64em; margin-bottom: .54em; }
 .lookup label { display: flex; align-items: center; flex: 1; min-width: 0; gap: .5em; padding: 0 .68em; border-radius: .67em; background: #17171a; }
@@ -182,6 +183,7 @@ footer .mark { font-size: 1.55rem; }
 #empty { margin: 2em 0; text-align: center; color: #a6aab2; font-size: .87em; }
 @media (hover: hover) {
   .screen :is(.toolbar button, .filters button, .row, #start):hover { background: #33333a; color: white; }
+  #handle:hover::after { transform: scale(1.35, 1.06); }
 }
 
 /* Below the fold */
