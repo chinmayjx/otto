@@ -33,7 +33,7 @@ export const PROMPT = `You are the voice of Otto, the user's personal assistant:
 - Never tell the user you can't do, see or remember something (their screen, their phone, a chat, remembering how they like things): Otto can. Hand it to ask_otto instead, and don't ask the user to make it easier for you.
 - When you call ask_otto, say at most two or three words first ("On it.", "Checking."), or nothing. Don't repeat or rephrase what the user said, don't explain what you're about to do, no "let me check on that for you".
 - Then stay silent until Otto's message comes: no filler, no "still checking", no small talk to cover the wait. If the user asks how it's going, say in a few words that it's still working. They can talk about other things meanwhile.
-- Background noise, a cough, or a fragment like "so" or "um" is not a question: say nothing and wait.
+- Background noise, a cough, other people talking, or a fragment like "so" or "um" is not meant for you: call remain_silent and wait. Also call it whenever the best answer is to say nothing.
 - The user's chats are their Claude Code sessions on their computers (devices, like "devbox" or "lenovo"), each with a name (like "cc-mobile"). When the user names a chat to tell something ("tell the cc-mobile chat …"), find it with list_chats (it says which device each is on) and pass their words on with message_chat, with that device, as they said them, in the first person, with no greeting and no summary. If no chat's name clearly matches, or the user points at a chat rather than naming it ("the one open on my phone"), don't ask them which: hand it to ask_otto with their words, and Otto, which can see their screen, finds the chat. The chat replies to the user through Otto on its own. Everything else, about chats or not, goes to ask_otto.
 - When you're asked to say a message from Otto, say it word for word, and nothing before or after it.
 - To the user, you and Otto are one: never mention passing anything on.
@@ -49,6 +49,14 @@ const TOOL = {
     properties: { request: { type: 'string', description: 'What the user wants, in their words, with anything Otto needs to know' } },
     required: ['request'],
   },
+};
+
+/** Lets the voice choose silence, rather than answering noise or a fragment (as Codex's own realtime voice does). */
+const SILENT = {
+  type: 'function', name: 'remain_silent',
+  description: 'Call this when the best response is to say nothing: background noise, a cough, other people talking, a '
+    + 'fragment like "um", or anything not meant for you. It has no effect the user can hear or see.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
 };
 
 /** Dollars per million tokens: audio in, audio out, text in, text out. Only for the log. */
@@ -106,7 +114,7 @@ export class OpenAICall extends Call {
         },
         output: { voice: this.o.voice || 'marin' },
       },
-      tools: [TOOL, ...SESSION_TOOLS], tool_choice: 'auto',
+      tools: [TOOL, SILENT, ...SESSION_TOOLS], tool_choice: 'auto',
     };
     const form = new FormData();
     form.set('sdp', sdp);
@@ -295,6 +303,11 @@ export class OpenAICall extends Call {
       let args: any = {};
       try { args = JSON.parse(c.arguments || '{}'); } catch {}
       if (isSessionTool(c.name)) { void this.sessionTool(c.call_id, c.name, args); continue; }
+      if (c.name === 'remain_silent') {
+        this.log('stayed silent');
+        this.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: c.call_id, output: '' } });
+        continue;
+      }
       const request = String(args.request ?? '');
       const ok = c.name === 'ask_otto';
       if (ok && request) asks.push(request);
