@@ -10,21 +10,21 @@
   <meta property="og:url" content="https://getotto.sh/">
   <meta property="og:title" content="Otto — All your agents. All your machines. One phone.">
   <meta property="og:description" content="Pick up your coding agents’ work from Android. Open source and self-hosted.">
-  <meta property="og:image" content="https://getotto.sh/assets/preview.jpg?v=13">
+  <meta property="og:image" content="https://getotto.sh/assets/preview.jpg?v=18">
   <meta property="og:image:alt" content="Otto’s Android chats against an illustrated mountain sunrise. All your agents. All your machines. One phone.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://getotto.sh/">
   <link rel="alternate" type="text/plain" href="https://getotto.sh/llms-full.txt" title="All the documentation as text">
   <link rel="icon" href="assets/otto.svg">
   <link rel="preload" as="image" href="assets/valley.webp">
-  <link rel="stylesheet" href="style.css?v=13">
-  <script defer src="demo.js?v=12"></script>
+  <link rel="stylesheet" href="style.css?v=18">
+  <script type="module" src="demo.js?v=18"></script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Otto","description":"Self-hosted Android access to coding agents on Linux and macOS.","url":"https://getotto.sh/","codeRepository":"https://github.com/chinmayjx/otto","license":"https://opensource.org/licenses/MIT","programmingLanguage":["TypeScript","Kotlin"],"author":{"@type":"Person","name":"Chinmay Jain","url":"https://chinmayjain.me"}}</script>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
-    <symbol id="chat" viewBox="0 0 24 24"><path d="M4 20v-4a8.5 8.5 0 1 1 4 3zM9 11.5h.1m3 0h.1m3 0h.1"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M20.5 12A8.5 8.5 0 0 1 8.4 19.7L3.8 20.6 5 16.4A8.5 8.5 0 1 1 20.5 12Z"/></symbol>
     <symbol id="files" viewBox="0 0 24 24"><path d="M2 18V6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20"/></symbol>
     <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
     <symbol id="desktop" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
@@ -65,55 +65,72 @@
         <div class="phone">
           <div class="screen">
             <div class="system" aria-hidden="true">9:41<i></i><svg viewBox="0 0 46 13"><path d="M1 11h10V1zM15 4q7-6 14 0l-7 8zM33 2h10v9H33zM44 5h1v3h-1z" fill="currentColor" stroke="none"/></svg></div>
-            <section class="display" aria-label="Sample workspace">
-              <div id="inbox">
-                <div class="app-heading"><h2>Chats</h2>
-                  <button id="find" aria-expanded="false" aria-label="Search chats"><svg><use href="#search"/></svg></button>
+            <div class="workspace">
+              <div class="toolbar">
+                <button id="switch" aria-label="Switch the views, Chats" aria-expanded="false" aria-haspopup="dialog">
+                  <svg><use href="#chat"/></svg><svg class="chevron" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg>
+                </button>
+              </div>
+              <section id="inbox" aria-label="Chats">
+                <div class="lookup">
+                  <label><svg><use href="#search"/></svg><input id="query" type="search" aria-label="Search chats" placeholder="Search chats" autocomplete="off"></label>
                   <button id="start" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
                 </div>
-                <input type="search" id="query" aria-label="Filter sample chats" placeholder="Search chats" hidden>
                 <div class="filters" role="group" aria-label="Filter by machine">
-                  <button aria-pressed="true">All</button><button data-host="MacBook" aria-pressed="false">MacBook</button><button data-host="Cloud" aria-pressed="false">Cloud</button><button data-host="Linux" aria-pressed="false">Linux</button>
+                  <button aria-pressed="true" data-count="5">All</button>
+                  <button data-host="MacBook" aria-pressed="false" data-count="2">MacBook</button>
+                  <button data-host="Cloud" aria-pressed="false" data-count="2">Cloud</button>
+                  <button data-host="Linux" aria-pressed="false" data-count="1">Linux</button>
                 </div>
-                <div class="group">
-                  <h3>Live</h3>
-                  <button class="row" data-host="MacBook" data-folder="site" data-reply="I’ve rebuilt the navigation. I’m checking the layout on small screens now.">
-                    <strong>Redesign homepage</strong>
-                    <small>MacBook</small><b class="claude">Claude Code</b><span class="busy">Working</span>
-                  </button>
-                  <button class="row" data-host="Cloud" data-folder="api" data-reply="The new cache is in place. I’m running the API tests on Cloud.">
-                    <strong>Speed up the API</strong>
-                    <small>Cloud</small><b class="codex">Codex</b><span class="busy">Working</span>
-                  </button>
-                  <button class="row" data-host="Linux" data-folder="app" data-reply="The Android build passed. Open Files to review the build report.">
-                    <strong>Android build</strong>
-                    <small>Linux</small><b class="agy">Antigravity</b><span class="live">Live</span>
-                  </button>
+                <div class="threads">
+                  <div class="group">
+                    <h3 data-count="3">Live</h3>
+                    <button class="row" data-host="MacBook" data-chat="site">
+                      <strong>Redesign homepage</strong>
+                      <small>MacBook</small><b class="claude">Claude Code</b><span class="busy">Working</span>
+                    </button>
+                    <button class="row" data-host="Cloud" data-chat="api">
+                      <strong>Speed up the API</strong>
+                      <small>Cloud</small><b class="codex">Codex</b><span class="busy">Working</span>
+                    </button>
+                    <button class="row" data-host="Linux" data-chat="app">
+                      <strong>Android build</strong>
+                      <small>Linux</small><b class="agy">Antigravity</b><span class="live">Live</span>
+                    </button>
+                  </div>
+                  <div class="group">
+                    <h3>Today &amp; yesterday</h3>
+                    <button class="row" data-host="MacBook" data-chat="docs">
+                      <strong>Draft release notes</strong>
+                      <small>MacBook</small><b class="codex">Codex</b><span>2h</span>
+                    </button>
+                    <button class="row" data-host="Cloud" data-chat="tests">
+                      <strong>Fix flaky tests</strong>
+                      <small>Cloud</small><b class="claude">Claude Code</b><span>5h</span>
+                    </button>
+                  </div>
+                  <p id="empty" role="status" hidden>No chats match your search.</p>
                 </div>
-                <div class="group">
-                  <h3>Today &amp; yesterday</h3>
-                  <button class="row" data-host="MacBook" data-folder="docs" data-reply="The keyboard shortcuts and dark mode fixes are in the release notes.">
-                    <strong>Draft release notes</strong>
-                    <small>MacBook</small><b class="codex">Codex</b><span>2h</span>
-                  </button>
-                  <button class="row" data-host="Cloud" data-folder="api" data-reply="The flaky test is fixed. All 24 checks passed on the last run.">
-                    <strong>Fix flaky tests</strong>
-                    <small>Cloud</small><b class="claude">Claude Code</b><span>5h</span>
-                  </button>
-                </div>
-                <p id="empty" hidden>No matching chats.</p>
-              </div>
-              <div id="sample" tabindex="-1" hidden></div>
-            </section>
-            <div class="tabs" role="group" aria-label="Demo screens">
-              <button aria-pressed="true"><svg><use href="#chat"/></svg>Chats</button>
-              <button aria-pressed="false"><svg><use href="#files"/></svg>Files</button>
-              <button aria-pressed="false"><svg><use href="#terminal"/></svg>Terminal</button>
-              <button aria-pressed="false"><svg><use href="#desktop"/></svg>Desktop</button>
+              </section>
             </div>
+            <button id="handle" aria-label="Toggle Otto screen"></button>
+            <button class="demo-help" hidden>
+              <span class="guide-views">
+                <svg aria-hidden="true" viewBox="0 0 44 18"><path d="M42 11Q23 2 2 10m9-8L2 10l10 6"/></svg>
+                <em>Switch the views</em>
+              </span>
+              <span class="guide-handle">
+                <em>Tap the handle</em>
+                <svg aria-hidden="true" viewBox="0 0 54 57"><path d="M2 3Q44 2 51 54m-12-9 12 9 2-15"/></svg>
+              </span>
+              <span class="guide-start">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10a6 6 0 1 1 11-3M9 14V6a2 2 0 0 1 4 0v5l5 1.4a3 3 0 0 1 2 3.3L19 22h-9l-5-6c-1.5-2 .4-3.8 2.2-2.6L9 15Z"/></svg>
+                Tap anywhere to explore
+              </span>
+            </button>
           </div>
         </div>
-        <figcaption>Interactive demo <span>·</span> Try a chat or tab</figcaption>
+        <figcaption aria-live="polite">Interactive demo</figcaption>
         <noscript><style>#chats figcaption { display:none }</style>Sample chats in Otto</noscript>
       </figure>
     </div>
