@@ -211,6 +211,15 @@ export async function setup(config: Config, a: Args, out: Out) {
   if (!a['no-agents']) forAgents(out);
   const main = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../box/device/dist/main.js');
   if (a['no-service']) return out(`start the link with: node ${main}`);
+  // A Mac: Otto.app (Node under Otto's name, so macOS asks for "Otto") and a LaunchAgent (install/macos/otto-app.sh)
+  if (process.platform === 'darwin') {
+    const root = path.resolve(path.dirname(main), '../../..');
+    const r = spawnSync('/bin/sh', [path.join(root, 'install/macos/otto-app.sh'), root], {
+      encoding: 'utf8', env: { ...process.env, NODE: process.execPath },
+    });
+    if (r.status !== 0) throw new OttoError(`install/macos/otto-app.sh: ${(r.stderr || r.stdout).trim()}`);
+    return out(r.stdout.trim());
+  }
   const unit = [
     '[Unit]',
     'Description=Otto device: this machine on the Otto hub (its chats, and the otto CLI\'s way to the hub)',
