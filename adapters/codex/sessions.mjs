@@ -62,22 +62,51 @@ function said(title, first) {
 }
 
 /**
- * Codex's chats active since `since` (ms): { agent: 'codex', id, name, title, cwd, lastActive, state: idle | not
- * running, remote, chat, url }.
+ * Whether a chat is answering now: its transcript's last turn marker is task_started (a turn ends with task_complete
+ * or turn_aborted), and it was written in the last 15 min (a turn cut off by a crash ends nothing). at: when the
+ * transcript was last written. Only recent transcripts are read, back from the end to their last marker.
+ */
+function working(file) {
+  if (!file) return null;
+  let st;
+  try { st = fs.statSync(file); } catch { return null; }
+  if (Date.now() - st.mtimeMs > 15 * 60_000) return { busy: false, at: st.mtimeMs };
+  // The last turn marker, reading back from the end a chunk at a time (a long turn's tool output can be megabytes)
+  let last;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const CHUNK = 256 << 10, OVERLAP = 64;
+      for (let end = st.size; end > 0 && !last && st.size - end < (32 << 20); end -= CHUNK - OVERLAP) {
+        const start = Math.max(0, end - CHUNK);
+        const b = Buffer.alloc(end - start);
+        fs.readSync(fd, b, 0, b.length, start);
+        last = [...b.toString('utf8').matchAll(/"type":"(task_started|task_complete|turn_aborted)"/g)].pop()?.[1];
+        if (start === 0) break;
+      }
+    } finally { fs.closeSync(fd); }
+  } catch { return { busy: false, at: st.mtimeMs }; }
+  return { busy: last === 'task_started', at: st.mtimeMs };
+}
+
+/**
+ * Codex's chats active since `since` (ms): { agent: 'codex', id, name, title, cwd, lastActive, state: busy | idle |
+ * not running, remote, chat, url }.
  */
 export function list({ since = 0 } = {}) {
   const d = db();
   if (!d) return [];
   try {
     const host = hostOf(d);
-    const rows = d.prepare(`select id, cwd, name, title, first_user_message, updated_at_ms, originator, thread_source
+    const rows = d.prepare(`select id, cwd, name, title, first_user_message, updated_at_ms, originator, thread_source, rollout_path
       from threads where archived = 0 and updated_at_ms >= ? order by updated_at_ms desc limit 200`).all(since);
     const up = daemonUp();
     return rows.filter(r => (r.thread_source ?? 'user') === 'user' && KINDS.has(r.originator)).map(r => ({
       agent: 'codex', id: r.id, name: r.name || null,
       title: said(r.title, r.first_user_message),
-      cwd: r.cwd || null, lastActive: Number(r.updated_at_ms) || 0,
-      state: up && host ? 'idle' : 'not running', remote: !!host, chat: r.id, ...(host && !up ? { wake: true } : {}),
+      cwd: r.cwd || null, lastActive: Math.max(Number(r.updated_at_ms) || 0, working(r.rollout_path)?.at ?? 0),
+      state: up && host ? (working(r.rollout_path)?.busy ? 'busy' : 'idle') : 'not running', remote: !!host, chat: r.id,
+      ...(host && !up ? { wake: true } : {}),
       ...(host ? { url: link(r.id, host), urls: [link(r.id, host), link(r.id, `slingshot:${host}:8765`)] } : {}),
     }));
   } catch { return []; } finally { d.close(); }
