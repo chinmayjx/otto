@@ -1,0 +1,119 @@
+// Apps on the hub (apps.ts): the tailnet listener's gate, and a dictation stream joined to a fake engine, on the
+// tailnet and as a site behind the edge's login.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import WebSocket, { WebSocketServer } from 'ws';
+import { Apps } from '../apps.js';
+import { Exposures } from '../expose.js';
+
+// The engine (otto-bots' /transcribe): ready; a draft per audio frame; on stop, a final of all it heard, then done
+let engine: http.Server;
+let heard = 0;
+before(async () => {
+  const wss = new WebSocketServer({ noServer: true });
+  engine = http.createServer();
+  engine.on('upgrade', (req, sock, head) => wss.handleUpgrade(req, sock, head, ws => {
+    ws.send(JSON.stringify({ type: 'ready', engine: 'fake' }));
+    let bytes = 0;
+    ws.on('message', (d, binary) => {
+      if (binary) { bytes += (d as Buffer).length; heard = bytes; ws.send(JSON.stringify({ type: 'draft', text: `${bytes} bytes` })); return; }
+      if (JSON.parse(String(d)).type === 'stop') {
+        ws.send(JSON.stringify({ type: 'final', text: `heard ${bytes} bytes` }));
+        ws.send(JSON.stringify({ type: 'done' }));
+        ws.close();
+      }
+    });
+  }));
+  await new Promise<void>(r => engine.listen(0, '127.0.0.1', () => r()));
+});
+after(() => engine.close());
+
+const pipe = (): Promise<net.Socket> => new Promise((resolve, reject) => {
+  const s = net.connect((engine.address() as net.AddressInfo).port, '127.0.0.1', () => resolve(s.pause()));
+  s.on('error', reject);
+});
+
+async function listening(apps: Apps): Promise<{ server: http.Server; port: number }> {
+  const server = apps.listen()!;
+  await new Promise(r => server.once('listening', r));
+  return { server, port: (server.address() as net.AddressInfo).port };
+}
+
+/** A stream: audio frames, then stop; everything the app is told. Or the refusal's status. */
+function dictate(url: string, headers: Record<string, string>, frames = 3): Promise<{ got: any[] } | { status: number }> {
+  return new Promise(resolve => {
+    const ws = new WebSocket(url, { headers });
+    const got: any[] = [];
+    ws.on('unexpected-response', (_req, res) => resolve({ status: res.statusCode! }));
+    ws.on('open', () => {
+      for (let i = 0; i < frames; i++) ws.send(Buffer.alloc(9600));
+      ws.send(JSON.stringify({ type: 'stop' }));
+    });
+    ws.on('message', d => got.push(JSON.parse(String(d))));
+    ws.on('close', () => resolve({ got }));
+    ws.on('error', () => {});
+  });
+}
+
+const config = { port: 0 as number | null, host: '127.0.0.1', tailnetOwner: 'owner@example.com', from: [] as string[], dictationSite: 'dictation' };
+
+test('apps on the tailnet: only the owner, only from the host, only the apps\' paths', async () => {
+  const { server, port } = await listening(new Apps(config, { enginePipe: pipe, log: () => {} }));
+  const url = `ws://127.0.0.1:${port}/dictation/transcribe`;
+  try {
+    assert.deepEqual(await dictate(url, {}), { status: 403 });
+    assert.deepEqual(await dictate(url, { 'tailscale-user-login': 'someone@example.com' }), { status: 403 });
+    assert.deepEqual(await dictate(`ws://127.0.0.1:${port}/elsewhere`, { 'tailscale-user-login': 'owner@example.com' }), { status: 404 });
+  } finally { server.close(); }
+  const { server: s2, port: p2 } = await listening(new Apps({ ...config, from: ['10.0.0.1'] }, { enginePipe: pipe, log: () => {} }));
+  try {
+    assert.deepEqual(await dictate(`ws://127.0.0.1:${p2}/dictation/transcribe`, { 'tailscale-user-login': 'owner@example.com' }), { status: 403 });
+  } finally { s2.close(); }
+  const { server: s3, port: p3 } = await listening(new Apps({ ...config, tailnetOwner: null }, { enginePipe: pipe, log: () => {} }));
+  try {
+    assert.deepEqual(await dictate(`ws://127.0.0.1:${p3}/dictation/transcribe`, { 'tailscale-user-login': '' }), { status: 403 });
+  } finally { s3.close(); }
+});
+
+test('a dictation on the tailnet: audio through to the engine, ready, drafts, final, then done', async () => {
+  const { server, port } = await listening(new Apps({ ...config, from: ['127.0.0.1'] }, { enginePipe: pipe, log: () => {} }));
+  try {
+    const r = await dictate(`ws://127.0.0.1:${port}/dictation/transcribe`, { 'tailscale-user-login': 'owner@example.com' }) as { got: any[] };
+    assert.deepEqual(r.got.map(m => m.type), ['ready', 'draft', 'draft', 'draft', 'final', 'done']);
+    assert.equal(r.got.at(-2).text, 'heard 28800 bytes');
+    assert.equal(heard, 28800);
+  } finally { server.close(); }
+});
+
+test('no engine: the reason, then done', async () => {
+  const apps = new Apps(config, { enginePipe: () => Promise.reject(new Error("No machine does the hub's dictation")), log: () => {} });
+  const { server, port } = await listening(apps);
+  try {
+    const r = await dictate(`ws://127.0.0.1:${port}/dictation/transcribe`, { 'tailscale-user-login': 'owner@example.com' }) as { got: any[] };
+    assert.deepEqual(r.got, [{ type: 'error', message: "No machine does the hub's dictation" }, { type: 'done' }]);
+  } finally { server.close(); }
+});
+
+test('the dictation site off the tailnet: behind the edge\'s login, WebSocket /transcribe', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apps-'));
+  const free = await new Promise<number>(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => r(p)); }); });
+  const x = new Exposures({ file: path.join(dir, 'exposed.json'), domain: 'example.test', aliases: [], port: free, host: '127.0.0.1', reserved: [], requireUser: true }, () => {});
+  const apps = new Apps({ ...config, port: null }, { enginePipe: pipe, log: () => {} });
+  x.site('dictation', (_req, res) => res.end('ws only'), apps.site);
+  const server = x.listen()!;
+  await new Promise(r => server.once('listening', r));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    const url = `ws://127.0.0.1:${port}/transcribe`;
+    assert.deepEqual(await dictate(url, { host: 'dictation.example.test' }), { status: 403 });
+    assert.deepEqual(await dictate(`ws://127.0.0.1:${port}/other`, { host: 'dictation.example.test', 'x-otto-user': 'owner@example.com' }), { status: 404 });
+    const r = await dictate(url, { host: 'dictation.example.test', 'x-otto-user': 'owner@example.com' }, 1) as { got: any[] };
+    assert.deepEqual(r.got.map(m => m.type), ['ready', 'draft', 'final', 'done']);
+    assert.deepEqual(x.grant('devbox', 5173, 'dictation'), { error: '"dictation" is the hub\'s own: pick another name', code: 403 });
+  } finally { server.close(); }
+});

@@ -49,3 +49,12 @@ timezone = "Asia/Kolkata"
 # port = 9407
 # host = "127.0.0.1"
 # require_user = true   # false only on a dev hub with no login in front
+
+# Apps that aren't the Otto app (docs/hub-apps.md): dictation for them on the tailnet (`tailscale serve` on the host
+# sends https://<hub>.<tailnet>.ts.net:8447 here, with the caller's Tailscale login) and as a site off it.
+# [apps]
+# port = 9408
+# host = "127.0.0.1"
+# from = []                       # peer addresses taken (the host's, when the relay runs in a container)
+# tailnet_owner = "you@example.com"
+# dictation_site = "dictation"    # wss://dictation.<the [expose] domain>/transcribe, behind the hub's login
