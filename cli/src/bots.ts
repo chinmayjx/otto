@@ -8,7 +8,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { OttoError } from './lib.js';
+import { exportBot, homes, importBot } from './bot-move.js';
+import { loadConfig, OttoError } from './lib.js';
 
 const home = os.homedir();
 const expand = (p: string) => p.replace(/^~(?=\/|$)/, home);
@@ -250,6 +251,32 @@ export async function bot(cmd: string | undefined, a: { _: string[]; [k: string]
         : `OpenAI's realtime voice (${v.model ?? 'gpt-realtime-2.1'})`;
       return out(`${name} is your assistant, with ${how}. `
         + `On the phone: long-press the handle › Assistant.${running ? '' : `\n${NOT_RUNNING} try it.`}`);
+    }
+
+    case 'export': {
+      if (!name) throw new OttoError('missing a name: otto bot export <name> [--out FILE] [--logs] [--sign-ins] [--no-schedules] [--no-memory] [--live]');
+      const r = exportBot(name, {
+        out: a.out, logs: a.logs, signIns: a['sign-ins'], live: a.live, noSchedules: a['no-schedules'], noMemory: a['no-memory'],
+        force: a.force, machine: loadConfig().machine, version: process.env.OTTO_VERSION ?? null,
+      });
+      return out(r.lines.join('\n'));
+    }
+
+    case 'import': {
+      const file = a._[0];
+      if (!file) throw new OttoError('missing the archive: otto bot import <file> [--schedules-device D] [--no-schedules] [--as NAME] [--from D] [--start] [--force]');
+      const r = importBot(file, {
+        as: a.as, schedulesDevice: a['schedules-device'], noSchedules: a['no-schedules'], force: a.force,
+        replaceSignIns: a['replace-sign-ins'], from: a.from,
+      }, homes());
+      out(r.lines.join('\n'));
+      if (!a.start) return out(`Not started: otto bot start ${r.name} (or restart otto-bots) once no other machine runs it.`);
+      return out(reload() ? `Started: otto bot logs ${r.name}.` : `${NOT_RUNNING} it starts ${r.name}.`);
+    }
+
+    case 'start': case 'reload': {
+      if (name) config(name);
+      return out(reload() ? `otto-bots read the bots again${name ? `: otto bot logs ${name}` : ''}.` : `${NOT_RUNNING} it starts them.`);
     }
 
     case 'logs': case 'log': {
