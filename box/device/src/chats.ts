@@ -34,6 +34,7 @@
 //   POST /sessions                    {text, cwd?, name?, model?, agent?}: the same, for older CLIs (cwd: this
 //                                     machine's own folder when not given; agent: claude)
 //   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already);
+//                                     {reply, text, by}: the answer to a request a chat here was asked;
 //                                     {chat, agent, text, user: "Kindle"}: the user's own words, typed on that in the
 //                                     hub's pages, delivered as theirs (cli/src/sessions.ts deliverAsUser)
 //   POST /sessions/open               {chat, agent?}: a claude.ai chat brought back (its server started or asked), so it
@@ -56,7 +57,7 @@
 import http from 'node:http';
 import { listMemories, readLog, searchMemories, showMemory } from '@otto/cli/memory';
 import { loadConfig } from '@otto/cli';
-import { check as checkRequests, openRequests } from '@otto/cli/requests';
+import { answer as answerRequest, check as checkRequests, openRequests } from '@otto/cli/requests';
 import { chatMessages, deliver, deliverAsUser, deliverAsking, listServers, listSessions, openChat, readMessages, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
@@ -246,6 +247,14 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
         stale();
         log(`chats: opened ${r.chat} (${r.how})`);
         return send(200, r);
+      }
+      if (u.pathname === '/sessions/send' && body.reply !== undefined) {
+        // reply: the answer to a request a chat here was asked (cli/src/requests.ts), back to the chat that asked
+        if (typeof body.reply !== 'string' || !body.text || typeof body.by !== 'string') return send(400, 'reply, text and by, please');
+        const r = await answerRequest(loadConfig(), body.reply, String(body.text), body.by, (q, t) => deliver(q, t));
+        stale();
+        log(`chats: answered ${body.reply} (to ${r.from.label})`);
+        return send(200, { token: body.reply, to: r.from, state: 'answered' });
       }
       if (u.pathname === '/sessions/send') {
         if (!body.chat || !body.text) return send(400, 'chat and text, please');

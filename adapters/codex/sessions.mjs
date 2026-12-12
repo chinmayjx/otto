@@ -240,7 +240,9 @@ export async function start({ text, cwd, name, model }) {
   try {
     await c.call('initialize', { clientInfo: { name: 'otto', title: 'Otto', version: '1' } });
     c.notify('initialized');
-    const t = await c.call('thread/start', { cwd, threadSource: 'user', ...(model ? { model } : {}) });
+    // The sandbox the ChatGPT app gives a new chat: without one, Codex makes it read-only (no writes, no network, so
+    // not even otto reaches its daemon), and every command waits for someone to approve it.
+    const t = await c.call('thread/start', { cwd, threadSource: 'user', sandbox: 'workspace-write', approvalPolicy: 'on-request', ...(model ? { model } : {}) });
     const id = t?.thread?.id;
     if (!id) throw new Error(`Codex made no thread: ${JSON.stringify(t).slice(0, 200)}`);
     if (name) await c.call('thread/name/set', { threadId: id, name }).catch(() => {});

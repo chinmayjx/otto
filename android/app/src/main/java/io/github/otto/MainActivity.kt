@@ -188,8 +188,6 @@ class MainActivity : AppCompatActivity() {
         val how = when (a.optString("provider")) { "android" -> "this phone's own speech"; "openai-live" -> "OpenAI's live voice"; else -> "a realtime voice (OpenAI)" }
         item("Assistant: ${a.optString("bot")}", "${a.optString("agent")}, through $how. Long-press the handle (or swipe it in › Assistant) to talk; " +
             "what it says with no call on comes as a notification.", true, if (bots.size > 1) "Change" else null) { pickAssistant(bots, a.optString("bot")) }
-        item("Voice settings", "The voice engine, and how it hears you: noise rejection, the pause before it answers, noise " +
-            "reduction. Changes apply from the next call, and to a call that's on.", true, "Adjust") { VoiceSettings.show(this) }
     }
 
     private fun pickLongPress() {
@@ -267,6 +265,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
         assistantItem()
+        // Always shown once paired, so it can be found: the box is only reachable through the handle's tunnel.
+        if (pairing != null) item("Voice settings", "The voice engine, and how it hears you: noise rejection, the pause before " +
+            "it answers, noise reduction, waking. Changes apply from the next call, and to a call that's on.", true, "Adjust") {
+            if (!OverlayService.running) Toast.makeText(this, "Turn on the handle first: the voice settings are on the box, reached through it.", Toast.LENGTH_LONG).show()
+            else VoiceSettings.show(this)
+        }
         val press = HandleSettings.longPress(this)
         item("Long press on the handle", HandleSettings.label(press) +
             if (press == HandleSettings.ASSISTANT) ". During a call, a long press hangs up." else ".", true, "Change") { pickLongPress() }
