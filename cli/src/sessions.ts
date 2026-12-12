@@ -239,6 +239,24 @@ export async function deliverAsking(query: string, text: string, by: string, fro
   } catch (e) { dropRequest(r.token); throw e; }
 }
 
+/**
+ * A message, ask or answer on this machine, done by its otto-device (POST /devices/<this>/sessions/send) rather than
+ * here: the daemon runs outside any agent's sandbox, and delivering writes where a sandboxed chat can't (the request
+ * list, the asked agent's own files). Without a daemon (the hub's machine, or otto-device down or unlinked) it's done
+ * here instead.
+ */
+async function viaDaemon(config: Config, body: Record<string, unknown>, here: () => Promise<any>): Promise<any> {
+  if (!config.device) return here();
+  let r: Response;
+  try {
+    r = await fetch(`${config.relay}/devices/${encodeURIComponent(config.device)}/sessions/send`, { method: 'POST', body: JSON.stringify(body) });
+  } catch { return here(); }
+  if (r.ok) return r.json();
+  const why = (await r.text()).trim();
+  if (r.status === 502 && /^not linked to the hub|^the hub \(/.test(why)) return here();
+  throw new OttoError(why || `sessions/send: HTTP ${r.status}`);
+}
+
 /** Who's sending, with the machine: for headers another machine's chat reads. */
 const by = (config: Config) => `${sender(config)}${config.device ? ` on ${config.device}` : ''}`;
 
@@ -431,9 +449,10 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
         const token = String(a.reply);
         const text = a._.length ? a._.join(' ') : readStdin().trim();
         if (!text) throw new OttoError(`nothing to answer with: otto sessions send --reply ${token} "text"`);
-        const r = await answer(config, token, text, by(config), (q, t) => deliver(q, t));
-        if (a.json) return out(JSON.stringify({ token, to: r.from, state: 'answered' }));
-        return out(`answered ${token}: sent to ${r.from.label}`);
+        const r = await viaDaemon(config, { reply: token, text, by: by(config) },
+          async () => ({ to: (await answer(config, token, text, by(config), (q, t) => deliver(q, t))).from }));
+        if (a.json) return out(JSON.stringify({ token, to: r.to, state: 'answered' }));
+        return out(`answered ${token}: sent to ${r.to.label}`);
       }
       const [query, ...words] = a._;
       if (!query) throw new OttoError('missing a session: otto sessions send <id|name> "text" (text from stdin when not given)');
@@ -443,8 +462,9 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
         const from = asker(config);
         const r = device && device !== config.device
           ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/send`, { chat: query, text, by: by(config), require: from })).json()
-          : await deliverAsking(query, text, by(config), from, config.device).then(d => ({ id: d.session.id, name: d.session.name, title: d.session.title, cwd: d.session.cwd, how: d.how, detail: d.detail, token: d.token }))
-            .catch((e: any) => { throw e instanceof OttoError ? e : new OttoError(e.message); });
+          : await viaDaemon(config, { chat: query, text, by: by(config), require: from }, () =>
+            deliverAsking(query, text, by(config), from, config.device).then(d => ({ id: d.session.id, name: d.session.name, title: d.session.title, cwd: d.session.cwd, how: d.how, detail: d.detail, token: d.token }))
+              .catch((e: any) => { throw e instanceof OttoError ? e : new OttoError(e.message); }));
         if (a.json) return out(JSON.stringify(r));
         return out(`asked ${[r.name, r.title].filter(Boolean).join(': ') || '(untitled)'} (${String(r.id).startsWith('session_') ? r.id : String(r.id).slice(0, 8)}${device ? ` on ${device}` : ''}), request ${r.token}: its answer will arrive here as a message; it's reminded if it finishes a turn without one`);
       }
@@ -453,12 +473,14 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
         if (a.json) return out(JSON.stringify(r));
         return out(`sent to ${[r.name, r.title].filter(Boolean).join(': ') || '(untitled)'} (${String(r.id).slice(0, 8)}, ${folder(r.cwd)}) on ${device}, ${r.how}: ${r.detail}`);
       }
-      let r;
-      try { r = await sendToSession(config, query, text); } catch (e: any) {
-        throw e instanceof OttoError ? e : new OttoError(e.message);
-      }
-      const where = `${label(r.session)} (${r.session.id.slice(0, 8)}, ${folder(r.session.cwd)})`;
-      if (a.json) return out(JSON.stringify({ id: r.session.id, name: r.session.name, title: r.session.title, how: r.how, detail: r.detail }));
+      const r = await viaDaemon(config, { chat: query, text: `${header(sender(config))}\n\n${text}` }, async () => {
+        try {
+          const d = await sendToSession(config, query, text);
+          return { id: d.session.id, name: d.session.name, title: d.session.title, cwd: d.session.cwd, how: d.how, detail: d.detail };
+        } catch (e: any) { throw e instanceof OttoError ? e : new OttoError(e.message); }
+      });
+      if (a.json) return out(JSON.stringify({ id: r.id, name: r.name, title: r.title, how: r.how, detail: r.detail }));
+      const where = `${[r.name, r.title].filter(Boolean).join(': ') || '(untitled)'} (${String(r.id).slice(0, 8)}, ${folder(r.cwd)})`;
       return out(`sent to ${where}, ${r.how === 'live' ? 'live' : 'resumed'}: ${r.detail}`);
     }
     case 'open': {

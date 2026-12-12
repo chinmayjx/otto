@@ -27,7 +27,8 @@
 //                                     device's info, starts)
 //   POST /sessions                    {text, cwd?, name?, model?, agent?}: the same, for older CLIs (cwd: this
 //                                     machine's own folder when not given; agent: claude)
-//   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
+//   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already);
+//                                     {reply, text, by}: the answer to a request a chat here was asked
 //   POST /sessions/open               {chat, agent?}: a claude.ai chat brought back (its server started or asked), so it
 //                                     answers; with a provider's agent, that chat (id) made ready by its provider
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
@@ -48,7 +49,7 @@
 import http from 'node:http';
 import { listMemories, readLog, searchMemories, showMemory } from '@otto/cli/memory';
 import { loadConfig } from '@otto/cli';
-import { check as checkRequests, openRequests } from '@otto/cli/requests';
+import { answer as answerRequest, check as checkRequests, openRequests } from '@otto/cli/requests';
 import { deliver, deliverAsking, listServers, listSessions, openChat, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
@@ -228,6 +229,14 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
         stale();
         log(`chats: opened ${r.chat} (${r.how})`);
         return send(200, r);
+      }
+      if (u.pathname === '/sessions/send' && body.reply !== undefined) {
+        // reply: the answer to a request a chat here was asked (cli/src/requests.ts), back to the chat that asked
+        if (typeof body.reply !== 'string' || !body.text || typeof body.by !== 'string') return send(400, 'reply, text and by, please');
+        const r = await answerRequest(loadConfig(), body.reply, String(body.text), body.by, (q, t) => deliver(q, t));
+        stale();
+        log(`chats: answered ${body.reply} (to ${r.from.label})`);
+        return send(200, { token: body.reply, to: r.from, state: 'answered' });
       }
       if (u.pathname === '/sessions/send') {
         if (!body.chat || !body.text) return send(400, 'chat and text, please');
