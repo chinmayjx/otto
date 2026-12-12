@@ -387,13 +387,20 @@ test('voice settings: described with OpenAI defaults, changed and checked, kept,
   v.configure({ noise: 'off', provider: 'openai-live' });
   assert.equal(config.noiseReduction, null);
   assert.equal(config.provider, 'openai-live');
-  // Dictation's own: a low bar and no noise reduction by default, kept apart from the call's
-  assert.equal(get('dictationThreshold'), 0.2);
-  assert.equal(get('dictationNoise'), 'off');
-  assert.throws(() => v.configure({ dictationThreshold: 0.9 }), /0.05 to 0.6/);
-  v.configure({ dictationThreshold: 0.1, dictationNoise: 'far_field' });
-  assert.deepEqual(config.dictation, { threshold: 0.1, silenceMs: 500, noise: 'far_field' });
+  // Dictation's own, kept apart from the call's: the phone in hand (near) and the Kindle's, across the room (far)
+  assert.deepEqual([get('micThreshold'), get('micSilenceMs'), get('micNoise')], [0.5, 800, 'near_field']);
+  assert.deepEqual([get('kindleThreshold'), get('kindleSilenceMs'), get('kindleNoise')], [0.2, 500, 'off']);
+  assert.throws(() => v.configure({ kindleThreshold: 0.95 }), /0.05 to 0.9/);
+  v.configure({ kindleThreshold: 0.1, kindleNoise: 'far_field' });
+  assert.deepEqual(config.dictation, { near: { threshold: 0.5, silenceMs: 800, noise: 'near_field' }, far: { threshold: 0.1, silenceMs: 500, noise: 'far_field' } });
+  v.configure({ micSilenceMs: 1000 });
+  assert.equal(config.dictation.near.silenceMs, 1000);
+  assert.equal(config.dictation.far.threshold, 0.1);
   assert.equal(config.noiseReduction, null);
+  // The first version's one flat hearing was the Kindle's
+  const { dictation } = await import('../channels/voice/settings.js');
+  assert.deepEqual(dictation({ dictation: { threshold: 0.15, silenceMs: 600, noise: 'off' } }, 'far'), { threshold: 0.15, silenceMs: 600, noise: 'off' });
+  assert.deepEqual(dictation({ dictation: { threshold: 0.15, silenceMs: 600, noise: 'off' } }, 'near'), { threshold: 0.5, silenceMs: 800, noise: 'near_field' });
   const { OpenAICall } = await import('../channels/voice/openai.js');
   const call: any = new OpenAICall({ toAgent: () => {}, log: () => {} }, { apiKey: 'k' });
   const sent: any[] = [];

@@ -125,7 +125,8 @@ export class Dictations {
     this.deps.enginePipe().then(pipe => {
       if (r.state !== 'listening') return void pipe.destroy();
       // The tunnel hands a pipe over paused (tunnel.ts): it must be resumed, or nothing the engine says is read
-      const engine = new WebSocket('ws://dictation/transcribe', { createConnection: () => pipe.resume() });
+      // The phone listening for the Kindle is usually across the room: the engine's far-mic hearing
+      const engine = new WebSocket('ws://dictation/transcribe?mic=far', { createConnection: () => pipe.resume() });
       r.engine = engine;
       const opening = setTimeout(() => this.end(r, 'failed', "The hub's dictation didn't answer"), 15_000);
       r.timers.push(opening);

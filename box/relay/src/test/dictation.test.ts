@@ -17,7 +17,7 @@ before(async () => {
   engine = http.createServer();
   const wss = new WebSocketServer({ noServer: true });
   engine.on('upgrade', (req, sock, head) => {
-    if (req.url !== '/transcribe') return void sock.destroy();
+    if (req.url !== '/transcribe?mic=far') return void sock.destroy(); // the Kindle's phone is far away
     wss.handleUpgrade(req, sock, head, ws => {
       const say = (o: object) => ws.send(JSON.stringify(o));
       say({ type: 'ready', engine: 'fake' });

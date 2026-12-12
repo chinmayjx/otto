@@ -14,10 +14,12 @@ import { Exposures } from '../expose.js';
 // The engine (otto-bots' /transcribe): ready; a draft per audio frame; on stop, a final of all it heard, then done
 let engine: http.Server;
 let heard = 0;
+let mics: (string | null)[] = []; // the mic each engine stream was asked for
 before(async () => {
   const wss = new WebSocketServer({ noServer: true });
   engine = http.createServer();
   engine.on('upgrade', (req, sock, head) => wss.handleUpgrade(req, sock, head, ws => {
+    mics.push(new URL(req.url ?? '/', 'http://x').searchParams.get('mic'));
     ws.send(JSON.stringify({ type: 'ready', engine: 'fake' }));
     let bytes = 0;
     ws.on('message', (d, binary) => {
@@ -87,6 +89,9 @@ test('a dictation on the tailnet: audio through to the engine, ready, drafts, fi
     assert.deepEqual(r.got.map(m => m.type), ['ready', 'draft', 'draft', 'draft', 'final', 'done']);
     assert.equal(r.got.at(-2).text, 'heard 28800 bytes');
     assert.equal(heard, 28800);
+    // The phone in hand unless the app says otherwise
+    await dictate(`ws://127.0.0.1:${port}/dictation/transcribe?mic=far`, { 'tailscale-user-login': 'owner@example.com' }, 1);
+    assert.deepEqual(mics.slice(-2), ['near', 'far']);
   } finally { server.close(); }
 });
 
