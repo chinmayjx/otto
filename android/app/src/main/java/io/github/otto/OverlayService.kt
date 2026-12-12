@@ -10,6 +10,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -168,7 +169,8 @@ class OverlayService : Service(), Screen.Host {
     }
 
     /**
-     * The one handle, on the right edge, over the screen too: a tap fades the screen in, the next fades it out. A
+     * The one handle, on the right edge, over the screen too: a tap fades the screen in, the next fades it out; a
+     * second tap right after the first (DOUBLE_TAP_MS; the first has acted already, it isn't held back) goes to Chats. A
      * drag up or down moves it along the edge. A swipe in (leftwards) opens the tray (Tray) beside it, and the same
      * finger goes on onto Chats, the assistant (VoiceService), the lens (Lens) or Turn off and lifts there to pick one.
      * A long press does what the user set (HandleSettings): opens Chats, calls the assistant (or, during a call, hangs
@@ -190,6 +192,7 @@ class OverlayService : Service(), Screen.Host {
             var moving = false // a drag up or down, not a tap
             var pressed = false // the tray is open for this touch (a swipe in), or a long press acted: nothing else for it
             var closing = false // a touch while the lens or the tray is open: it closes it, and does nothing else
+            var lastTap = 0L // when the last tap lifted (uptime ms), for a double tap; 0: none to pair with
             val longPress = Runnable {
                 pressed = true
                 pill.animate().scaleX(1f).scaleY(1f).setDuration(90)
@@ -261,7 +264,16 @@ class OverlayService : Service(), Screen.Host {
                         pill.animate().scaleX(1f).scaleY(1f).setDuration(140)
                         holding = false
                         if (moving) prefs.edit().putInt("y", rightLp.y).apply()
-                        else if (e.actionMasked == MotionEvent.ACTION_UP) toggle()
+                        else if (e.actionMasked == MotionEvent.ACTION_UP) {
+                            val now = SystemClock.uptimeMillis()
+                            if (now - lastTap <= DOUBLE_TAP_MS) {
+                                lastTap = 0
+                                chats()
+                            } else {
+                                lastTap = now
+                                toggle()
+                            }
+                        }
                         if (screen.isClosed) ScreenActivity.current?.leave() // moved, not opened
                         return true
                     }
@@ -414,6 +426,7 @@ class OverlayService : Service(), Screen.Host {
         private const val HANDLE_H = 120
         private const val PILL_H = 76
         private const val LONG_PRESS_MS = 450L
+        private const val DOUBLE_TAP_MS = 300L // lift to lift
 
         @Volatile
         var running = false

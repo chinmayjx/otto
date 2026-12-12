@@ -1078,6 +1078,20 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         send(BrowserService.MSG_VISIBLE, "on", on.toString())
     }
 
+    /**
+     * The Desktop page counts as on screen only while its section is the one shown and the screen is in: a WebView
+     * that is merely faded out (the screen put away) still tells its page it's visible, and the page went on asking
+     * the machine about its windows and lock screen, and streaming. Paused, the page is told it's hidden
+     * (web/desktop.js stops asking, then drops its stream).
+     */
+    private var desktopLive = true
+    private fun syncDesktop() {
+        val on = position > 0f && tab == DESKTOP
+        if (on == desktopLive) return
+        desktopLive = on
+        if (on) desktop.onResume() else desktop.onPause()
+    }
+
     private fun select(which: Int) {
         if (which == ARTIFACTS && tab != ARTIFACTS) refreshArtifacts()
         if (which == FILES && tab != FILES) filesModel.refresh()
@@ -1092,6 +1106,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         artifacts.visibility = if (which == ARTIFACTS) View.VISIBLE else View.GONE
         desktop.visibility = if (which == DESKTOP) View.VISIBLE else View.GONE
         if (which == DESKTOP) loadMachine(desktop, DESKTOP, "desktop")
+        syncDesktop()
         terminal.visibility = if (which == TERMINAL) View.VISIBLE else View.GONE
         if (which == TERMINAL) loadMachine(terminal, TERMINAL, "terminal")
         devbox.visibility = if (which == DEVBOX) View.VISIBLE else View.GONE
@@ -1388,6 +1403,7 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         surface.alpha = position
         host.moved(position)
         syncShown()
+        syncDesktop()
         val open = position > 0.5f
         if (open != wasOpen) {
             wasOpen = open
