@@ -40,7 +40,8 @@ import kotlin.concurrent.thread
  *   to the relay:   hello <package> <token> 3 <key>, sig <signature>, info <json>, browser up|down, ping,
  *                   dial <req> box, and the browser's own lines
  *   from it first:  challenge <nonce>, then ok (or no <reason>)
- *   from it:        open <pipe> <service>, dialed <req> <pipe>, ping, and lines for the browser (show, newtab, ...)
+ *   from it:        open <pipe> <service>, dialed <req> <pipe>, ping, chats-on and chats <machine> <json> (Chats,
+ *                   live: DevicesModel), and lines for the browser (show, newtab, ...)
  * A pipe is a TCP connection to the pipe port that starts with "<pipe>\n".
  *
  * The tunnel lives in the main process, where the accessibility service and installer are. The browser's
@@ -58,6 +59,11 @@ object Tunnel {
     private const val MIN_PAUSE = 1_000L
     private const val MAX_PAUSE = 30_000L
     private const val PING_MS = 60_000L
+
+    /** The relay's chats lines (chats-on, chats <machine> <json>: box/relay/src/live.ts), for Chats while it watches. */
+    @Volatile var onChats: ((String) -> Unit)? = null
+    /** Each time the control connection comes up (a watch is said again on it). */
+    @Volatile var onConnected: (() -> Unit)? = null
     const val VERSION = 2
     /** The hello of an app with a key (PhoneKey): the hub challenges it. */
     const val KEY_VERSION = 3
@@ -169,6 +175,7 @@ object Tunnel {
                     state("connected")
                     Events.add(app, "tunnel connected to ${p.door.ifEmpty { p.box }}")
                     toBrowser(MSG_SYNC) // its "browser up" and tabs, on this connection
+                    onConnected?.invoke()
                     early?.let { handle(it, p) }
                     reader.forEachLine {
                         // A relay that pings (every 30 s) is silent for 90 s only on a dead path.
@@ -238,6 +245,7 @@ object Tunnel {
             "join?" -> Joins.ask(app, line)
             "join-" -> Joins.done(app, w.getOrNull(1))
             "dialed" -> if (w.size == 3) dials.remove(w[1])?.complete(w[2])
+            "chats", "chats-on" -> onChats?.invoke(line)
             "open" -> {
                 if (w.size < 2) return
                 when (w.getOrNull(2) ?: "devtools") {
