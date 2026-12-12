@@ -37,7 +37,7 @@ export interface Config {
   doorHost: string;
   /** [expose]: machines' ports at <name>.<domain> (expose.ts). */
   expose: ExposeConfig;
-  /** [ink]: the Kindle pages (ink.ts): port (none: not served), host (127.0.0.1), require_user (true). */
+  /** [ink]: the Kindle pages (ink.ts): name (their address among the exposed names) and/or port (a listener of their own), host (127.0.0.1), require_user (true). */
   ink: InkConfig;
 }
 
@@ -86,7 +86,7 @@ export function loadConfig(file = configPath()): Config {
       reserved: Array.isArray(expose.reserved) ? expose.reserved.map(String) : [],
       requireUser: expose.require_user !== false,
     },
-    ink: { port: ink.port ?? null, host: ink.host ?? '127.0.0.1', requireUser: ink.require_user !== false },
+    ink: { name: typeof ink.name === 'string' && ink.name ? ink.name.toLowerCase() : null, port: ink.port ?? null, host: ink.host ?? '127.0.0.1', requireUser: ink.require_user !== false },
   };
 }
 
