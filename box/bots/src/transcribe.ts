@@ -27,6 +27,9 @@ export interface TranscribeOptions {
   /** The language spoken, as an ISO 639-1 code ("en": English, any Hindi in it written in Latin letters); "auto" lets
    * the engine guess, which can write English in Devanagari. */
   language?: string;
+  /** The assistant's transcription settings, as its voice sends them to OpenAI (model, language or languages,
+   * keywords, prompt): dictation hears the user as the calls do. They win over model and language. */
+  transcription?: Record<string, unknown>;
   /** A file holding a Deepgram key (DEEPGRAM_API_KEY=…, or the key alone), for when OpenAI can't start. */
   deepgramKeyFile?: string;
   log(m: string): void;
@@ -49,16 +52,35 @@ export interface Transcriber {
   close(): void;
 }
 
-/** A live transcriber, started: OpenAI, else Deepgram. */
+/** A live transcriber, started: OpenAI, else Deepgram. When neither can, the error says why in plain words. */
 export async function transcriber(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
   try {
     return await openai(o, on);
   } catch (e: any) {
+    const why = plain(e.message);
     const key = deepgramKey(o.deepgramKeyFile);
-    if (!key) throw e;
-    o.log(`transcribe: OpenAI didn't start (${redact(e.message).replace(/\s+/g, ' ').slice(0, 200)}); using Deepgram`);
-    return deepgram(key, on, o.log);
+    if (!key) {
+      throw new Error(`${why}, and there's no Deepgram key to fall back on${o.deepgramKeyFile ? ` (${o.deepgramKeyFile} is missing or empty)` : ''}`);
+    }
+    o.log(`transcribe: OpenAI didn't start (${why}); using Deepgram`);
+    try {
+      return await deepgram(key, on, o.log);
+    } catch (d: any) {
+      throw new Error(`${why}, and Deepgram didn't start either (${/401|403/.test(d.message) ? 'it refused the key' : redact(d.message).slice(0, 100)})`);
+    }
   }
+}
+
+/** Why OpenAI didn't start, for the person dictating: what's wrong and what fixes it, with no keys in it. */
+export function plain(m: string): string {
+  m = redact(m).replace(/\s+/g, ' ');
+  if (/not signed in|no auth file|not a ChatGPT sign-in|no access token|no account id/i.test(m)) return `Codex isn't signed in on the assistant's machine (run codex login there)`;
+  if (/expired/i.test(m)) return `The Codex sign-in on the assistant's machine has expired (run codex login there)`;
+  if (/no OpenAI API key/i.test(m)) return 'The assistant has no OpenAI key or Codex sign-in for dictation';
+  if (/refused a realtime key \((401|403)\)/.test(m)) return 'OpenAI refused the sign-in (run codex login on the assistant\'s machine)';
+  if (/refused a realtime key/.test(m)) return `OpenAI wouldn't start dictation (${m.replace(/^.*refused a realtime key /, '').slice(0, 120)})`;
+  if (/timed out|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|fetch failed/i.test(m)) return `OpenAI can't be reached from the assistant's machine (${m.slice(0, 80)})`;
+  return `OpenAI didn't start dictation (${m.slice(0, 160)})`;
 }
 
 function deepgramKey(file?: string): string | null {
@@ -93,13 +115,20 @@ function language(o: TranscribeOptions): Record<string, string> {
   return l === 'en' ? { language: 'en', prompt: 'English, sometimes with Hindi words; write everything in Latin letters.' } : { language: l };
 }
 
+/** The session's transcription settings: the assistant's when it has them, else the model and language given. */
+export function settings(o: TranscribeOptions): Record<string, unknown> {
+  const t = o.transcription ?? {};
+  const lang = t.language !== undefined || t.languages !== undefined ? {} : language(o);
+  return { ...lang, ...t, model: (t.model as string) || o.model || 'gpt-4o-transcribe' };
+}
+
 async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
   const session = {
     type: 'transcription',
     audio: {
       input: {
         format: { type: 'audio/pcm', rate: RATE },
-        transcription: { model: o.model || 'gpt-4o-transcribe', ...language(o) },
+        transcription: settings(o),
         turn_detection: { type: 'server_vad', silence_duration_ms: 500 },
         noise_reduction: { type: 'near_field' },
       },

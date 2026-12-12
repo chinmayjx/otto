@@ -394,3 +394,40 @@ test('voice settings: described with OpenAI defaults, changed and checked, kept,
   call.retune({ type: 'server_vad', threshold: 0.9 }, null);
   assert.deepEqual(sent[0].session.audio.input, { turn_detection: { type: 'server_vad', threshold: 0.9 }, noise_reduction: null });
 });
+
+test("dictation at /transcribe (the hub's) and /voice/transcribe: with no engine, a plain reason, then done", async () => {
+  const prev = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'no-codex-'));
+  const server = serveVoice(0, { assistant: () => null, bots: () => [], assign: async () => {}, log: () => {} });
+  await new Promise(r => server.once('listening', r));
+  const port = (server.address() as any).port;
+  const { default: WebSocket } = await import('ws');
+  try {
+    for (const p of ['/transcribe', '/voice/transcribe']) {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}${p}`);
+      const got: any[] = [];
+      await new Promise<void>(resolve => {
+        ws.on('message', d => got.push(JSON.parse(String(d))));
+        ws.on('close', () => resolve());
+      });
+      assert.deepEqual(got.map(m => m.type), ['error', 'done'], p);
+      assert.match(got[0].message, /^Codex isn't signed in on the assistant's machine \(run codex login there\), and there's no Deepgram key/);
+    }
+    const other = new WebSocket(`ws://127.0.0.1:${port}/elsewhere`);
+    await new Promise<void>(resolve => { other.on('error', () => resolve()); other.on('close', () => resolve()); });
+  } finally {
+    server.close();
+    if (prev === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = prev;
+  }
+});
+
+test("dictation hears as the assistant's calls do: its transcription settings win over the defaults", async () => {
+  const { settings, plain } = await import('../transcribe.js');
+  assert.deepEqual(settings({ log: () => {} }), { language: 'en', prompt: 'English, sometimes with Hindi words; write everything in Latin letters.', model: 'gpt-4o-transcribe' });
+  assert.deepEqual(settings({ log: () => {}, transcription: { model: 'gpt-transcribe', languages: ['en', 'hi'], keywords: ['aiRA'] } }),
+    { model: 'gpt-transcribe', languages: ['en', 'hi'], keywords: ['aiRA'] });
+  assert.equal(settings({ log: () => {}, transcription: { languages: ['en'] } }).model, 'gpt-4o-transcribe');
+  assert.match(plain('The Codex sign-in has expired. Run any codex command'), /sign-in on the assistant's machine has expired/);
+  assert.match(plain('OpenAI refused a realtime key (401): bad sk-abcdefghijklmnop'), /OpenAI refused the sign-in/);
+  assert.doesNotMatch(plain('OpenAI refused a realtime key (500): sk-abcdefghijklmnop'), /sk-abc/);
+});
