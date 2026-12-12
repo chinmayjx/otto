@@ -98,23 +98,31 @@ footer .mark { font-size: 1.55rem; }
 .app-heading button { display: grid; place-content: center; width: 2em; height: 2em; border-radius: 50%; }
 #start { background: #323339; }
 .filters, .tabs { display: flex; gap: .32em; }
-.filters button { border-radius: 1.6em; background: #28292e; min-height: 26px; font-size: .765em; font-weight: 550; padding: .53em .8em; flex: auto; color: #d2d2da; }
-.filters [aria-pressed="true"] { color: #1a1920; background: #ccbefa; }
-.group h3 { margin: 1.35em .45em .65em; font-weight: 600; font-size: .78em; letter-spacing: 0; color: #babac4; }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; text-align: left; width: 100%; align-items: center; gap: .35em; background: #202125; padding: .72em .8em; }
+/* The sample machines use the dark hashTint hues from Android's Devices.kt. */
+[data-host="MacBook"] { --device: hsl(304 55% 70%); }
+[data-host="Cloud"] { --device: hsl(85 55% 70%); }
+[data-host="Linux"] { --device: hsl(140 55% 70%); }
+.filters { overflow-x: auto; scrollbar-width: none; }
+.filters button { border: 1px solid #35353a; border-radius: 1.6em; background: #17171a; min-height: 26px; font-size: .73em; font-weight: 550; padding: .48em .53em; flex: auto; color: #d2d2da; white-space: nowrap; }
+.filters [aria-pressed="true"] { color: #101014; background: #edeef0; }
+.filters [data-host][aria-pressed="false"]::before { content: ""; display: inline-block; width: .48em; height: .48em; margin-right: .35em; vertical-align: .1em; border-radius: 50%; background: var(--device); }
+#inbox [data-count]::after { content: attr(data-count); margin-left: .4em; font-size: .95em; opacity: .82; }
+.group h3 { margin: 1.35em .45em .65em; font-weight: 600; font-size: .76em; letter-spacing: .05em; text-transform: uppercase; color: #babac4; }
+.row { display: flex; flex-wrap: wrap; text-align: left; width: 100%; align-items: center; gap: .35em; background: #1a1b1f; padding: .72em .8em; }
 .row.first, .row:first-of-type { border-top-left-radius: .95em; border-top-right-radius: .95em; }
 .row + .row:not(.first) { border-top: 1px solid #34343b; }
 .row.last, .row:last-of-type { border-bottom-left-radius: .95em; border-bottom-right-radius: .95em; }
-.row strong { font-size: .91em; font-weight: 580; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row small { color: #b1b3be; font-size: .76em; }
-.row span, .row b { font-weight: 560; font-size: .72em; justify-self: end; color: #bbbbc4; }
-.row b, .row .busy, .row .live { padding: .16em .49em; border-radius: .5em; background: color-mix(in srgb, currentColor 13%, transparent); }
-.row .busy { color: #c7b9ff; }
-.row .live { color: #86e6b9; }
+.row strong { width: 100%; font-size: .91em; font-weight: 580; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row small, .row span, .row b { font-size: .72em; font-weight: 600; padding: .16em .49em; border-radius: .5em; background: color-mix(in srgb, currentColor 16%, transparent); }
+.row small { color: var(--device); }
+.row span { margin-left: auto; }
+.row span:not(.busy,.live) { color: #b4b4bf; font-weight: 450; background: none; box-shadow: inset 0 0 0 1px #404047; }
+.row .busy { color: #ab9cf2; }
+.row .live { color: #49c38e; }
 .busy::before, .live::before { content: ""; display: inline-block; width: .45em; height: .45em; border-radius: 50%; background: currentColor; margin-right: .42em; vertical-align: .14em; }
-.row .claude { color: #ffb186; }
-.row .codex { color: #91c1ff; }
-.row .agy { color: #e0acff; }
+.row .claude { color: #e08a6a; }
+.row .codex { color: #c9c9cf; }
+.row .agy { color: #8aa9ff; }
 .tabs { border-top: 1px solid #ffffff22; padding: .6em .6em 0; }
 .tabs button { flex: 1; font-size: .735em; padding: .3em 0; color: #b4b4bf; border-radius: 12px; }
 .tabs svg { font-size: 1.35em; display: block; margin: 0 auto .3em; }
@@ -213,6 +221,8 @@ blockquote { font: var(--serif); font-size: clamp(1.4rem, 2.3vw, 2rem); line-hei
 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
+  .busy::before { animation: pulse .6s ease-in-out infinite alternate; }
+  @keyframes pulse { to { opacity: .3; } }
   .flow { animation: flow 1.4s linear infinite; }
   @keyframes flow { to { stroke-dashoffset: -12; } }
 }

@@ -13,14 +13,26 @@ function select(buttons, active) {
   for (const button of buttons) button.setAttribute('aria-pressed', button === active);
 }
 
+function updateCounts() {
+  const rows = inbox.querySelectorAll('.row');
+  for (const filter of filters) {
+    const host = filter.dataset.host;
+    filter.dataset.count = [...rows].filter(row => !host || row.dataset.host === host).length;
+  }
+}
+updateCounts();
+
 function filterChats() {
   const term = query.value.trim().toLowerCase();
   for (const group of groups) {
     for (const row of group.querySelectorAll('.row')) {
-      const host = row.querySelector('small').textContent.split(' · ')[0];
-      row.hidden = (machine !== 'All' && machine !== host) || !row.textContent.toLowerCase().includes(term);
+      const {host, folder} = row.dataset;
+      row.querySelector('small').hidden = machine !== 'All';
+      const matches = [folder, row.textContent].some(text => text.toLowerCase().includes(term));
+      row.hidden = (machine !== 'All' && machine !== host) || !matches;
     }
     const visible = group.querySelectorAll('.row:not([hidden])');
+    if (group === groups[0]) group.querySelector('h3').dataset.count = visible.length;
     group.hidden = !visible.length;
     visible.forEach((row, i) => {
       row.classList.toggle('first', i === 0);
@@ -32,11 +44,12 @@ function filterChats() {
 
 for (const filter of filters) {
   filter.onclick = () => {
-    machine = filter.textContent;
-    select(filters, filter);
+    machine = machine === filter.dataset.host ? 'All' : filter.dataset.host || 'All';
+    select(filters, machine === 'All' ? filters[0] : filter);
     filterChats();
   };
 }
+filterChats();
 find.onclick = () => {
   query.hidden = !query.hidden;
   find.setAttribute('aria-expanded', !query.hidden);
@@ -72,9 +85,9 @@ function show(title, markup, back) {
 
 function openChat(row) {
   const name = row.querySelector('b').textContent;
-  const host = row.querySelector('small').textContent;
+  const {host, folder} = row.dataset;
   show(row.querySelector('strong').textContent, `
-    <p>${name} · ${host}</p>
+    <p>${host} · ${name}<br>~/${folder}</p>
     <p class="message"></p>
     <p>In Otto, this link opens the session in the agent’s own app.</p>
     <button class="sample-action">View sample files →</button>`, row);
@@ -102,13 +115,16 @@ start.onclick = () => {
     const {host, agent, folder, prompt} = form.elements;
     const row = inbox.querySelector('.row').cloneNode(true);
     row.querySelector('strong').textContent = prompt.value.trim();
-    row.querySelector('small').textContent = host.value + ' · ' + folder.value;
+    row.dataset.host = host.value;
+    row.dataset.folder = folder.value;
+    row.querySelector('small').textContent = host.value;
     const badge = row.querySelector('b');
     badge.textContent = agent.value;
     badge.className = ['claude', 'codex', 'agy'][agent.selectedIndex];
     row.dataset.reply = 'Your demo chat is ready. On a connected machine, the agent would start work in the folder you picked.';
     groups[0].querySelector('h3').after(row);
     query.value = '';
+    updateCounts();
     filters[0].click();
     openInbox(row);
     sample.parentElement.scrollTop = 0;
