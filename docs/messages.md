@@ -10,7 +10,7 @@ of line in a later version of an agent gives nothing rather than an error.
 | --- | --- |
 | Claude Code | `~/.claude/projects/<folder>/<session>.jsonl` |
 | Codex | its rollout file (`~/.codex/sessions/…`, by the thread's row in `state_5.sqlite`) |
-| Antigravity | none yet |
+| Antigravity | `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript_full.jsonl`, a line per step; a tool result is the step after its call; messages from other chats arrive as system messages. Model and tokens from the last model step (no effort, no window) |
 | a provider | its `messages` verb (`cli/src/providers.ts`); without one, none |
 
 ## A page

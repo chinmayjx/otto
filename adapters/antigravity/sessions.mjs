@@ -17,6 +17,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, unheaded } from '../lib.mjs';
+import { page, lastLine } from '../transcript.mjs';
+import { convert } from './messages.mjs';
 
 const DIR = process.env.OTTO_AGY_DIR || path.join(HOME, '.gemini/antigravity-cli');
 /**
@@ -162,6 +164,23 @@ export function list({ since = 0 } = {}) {
       };
     });
   } catch { return []; } finally { d.close(); }
+}
+
+/**
+ * A chat's history, from the transcript Antigravity keeps beside the conversation (adapters/transcript.mjs: page() and
+ * the items; messages.mjs: what a line becomes): { state: working | idle | not running, model?, context?: { used }
+ * (tokens), items, cursor, older, more?, reset? }. o: { before, after (cursors), limit, full }.
+ */
+export function messages(id, o = {}) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) id = list().find(s => s.id.startsWith(id))?.id ?? id;
+  const file = path.join(DIR, 'brain', path.basename(id), '.system_generated/logs/transcript_full.jsonl');
+  if (!fs.existsSync(file)) throw Object.assign(new Error(`no transcript on this machine for Antigravity chat ${id}`), { status: 404 });
+  const p = page(file, convert, o);
+  const row = list().find(s => s.id === id);
+  const state = row?.state === 'busy' ? 'working' : row?.state === 'idle' ? 'idle' : 'not running';
+  const turn = lastLine(file, ['"type":"PLANNER_RESPONSE"'], e => (e.type === 'PLANNER_RESPONSE' && e.model
+    ? { model: e.model, context: { used: (e.input_tokens ?? 0) + (e.cache_read_tokens ?? 0) } } : null));
+  return { state, ...turn, ...p };
 }
 
 // Messages into a chat go through Antigravity's own chat-to-chat messaging, `agy agentapi send-message`: an agent
