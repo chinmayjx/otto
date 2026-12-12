@@ -12,7 +12,8 @@
 // keeps the conversation, and its first line names it (init, conversation_id). That line is all start waits for: agy
 // goes on with the turn on its own (detached, its output to a file, so nothing breaks when Otto stops reading), and the
 // chat opens on the machine's instance like any other.
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, unheaded } from '../lib.mjs';
@@ -53,7 +54,16 @@ function tail(file, bytes = 4 << 20) {
   } finally { fs.closeSync(fd); }
 }
 
-/** The running agy processes: { serve (the instance), link (its remote control's), conversation (a CLI's) }. */
+/** The first bytes of a file, as text (where agy logs its language server's ports). */
+function head(file, bytes = 64 << 10) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, bytes, 0));
+  } finally { fs.closeSync(fd); }
+}
+
+/** The running agy processes: { pid, port (its language server's HTTP), serve (the instance), link (its remote control's), conversation (a CLI's) }. */
 function running() {
   const out = [];
   if (process.platform !== 'linux') return out;
@@ -75,7 +85,10 @@ function running() {
     try { text = tail(log); } catch { continue; }
     const links = [...text.matchAll(/\[remote-control-([0-9a-f-]+-v2)\] Starting V2 remote control/g)];
     const convs = [...text.matchAll(/(?:Created|Streaming) conversation ([0-9a-f-]{36})/g)];
+    let port = null;
+    try { port = Number(head(log).match(/listening on random port at (\d+) for HTTP$/m)?.[1]) || null; } catch {}
     out.push({
+      pid: Number(pid), port,
       serve: cmd.includes('serve') && cmd.includes('remote-control'),
       link: links.length ? links[links.length - 1][1] : null,
       conversation: convs.length ? convs[convs.length - 1][1] : null,
@@ -135,7 +148,72 @@ export function list({ since = 0 } = {}) {
   } catch { return []; } finally { d.close(); }
 }
 
-export async function send() { throw new Error('messages into Antigravity chats are not supported yet: open the chat'); }
+// Messages into a chat go through Antigravity's own chat-to-chat messaging, `agy agentapi send-message`: an agent
+// message to the conversation, which a busy chat takes mid-turn without cancelling anything (`agy -p --conversation`
+// would cancel the running step). It talks to the language server of the agy process that runs the conversation, and
+// needs that server's CSRF token. agy takes the token from ANTIGRAVITY_SERVER_CSRF_TOKEN, so Otto keeps one (TOKEN, a
+// 0600 file in systemd's EnvironmentFile form) and gives it to the agy processes it can: the chats it starts, and the
+// machine's instance through a drop-in on its systemd unit (setup). A chat running in an agy someone started in a
+// terminal has a token Otto doesn't know: open it instead.
+const STATE = path.join(process.env.XDG_STATE_HOME || path.join(HOME, '.local/state'), 'otto');
+const TOKEN = path.join(STATE, 'antigravity.env');
+const UNIT = 'antigravity-cli-daemon.service';
+const UNIT_DIR = path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'), 'systemd/user');
+
+/** Otto's token for agy's language servers, made the first time. */
+export function token() {
+  const read = () => fs.readFileSync(TOKEN, 'utf8').match(/^ANTIGRAVITY_SERVER_CSRF_TOKEN=(\S+)$/m)?.[1];
+  try { const t = read(); if (t) return t; } catch {}
+  fs.mkdirSync(STATE, { recursive: true });
+  try {
+    fs.writeFileSync(TOKEN, `ANTIGRAVITY_SERVER_CSRF_TOKEN=${crypto.randomUUID()}\n`, { mode: 0o600, flag: 'wx' });
+  } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  return read();
+}
+
+/**
+ * The drop-in that gives the machine's instance (agy's own systemd user unit) Otto's token. Written when the unit is
+ * there and the drop-in isn't; it takes effect when the instance restarts, which interrupts its chats briefly, so
+ * that's left to the user (returns true when it was just written).
+ */
+export function setup() {
+  if (!fs.existsSync(path.join(UNIT_DIR, UNIT))) return false;
+  const file = path.join(UNIT_DIR, `${UNIT}.d`, 'otto-token.conf');
+  token();
+  const want = `# Otto's token for this instance's language server, so otto sessions send can message its chats.\n[Service]\nEnvironmentFile=${TOKEN}\n`;
+  try { if (fs.readFileSync(file, 'utf8') === want) return false; } catch {}
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, want);
+  return true;
+}
+
+const SEND_MS = Number(process.env.OTTO_AGY_SEND_MS) || 30_000;
+
+/** Text into conversation `id`: into the agy process that has it open, else the machine's instance. */
+export async function send(id, text) {
+  const bin = agyBin();
+  if (!bin) throw new Error('Antigravity (agy) is not installed here');
+  const procs = running();
+  const own = procs.find(p => !p.serve && p.conversation === id);
+  const p = own ?? procs.find(p => p.serve);
+  if (!p) throw new Error("the chat isn't open in an agy here and the machine's instance (agy remote-control serve) isn't running");
+  if (!p.port) throw new Error(`can't tell agy ${p.pid}'s language server port from its log`);
+  const fresh = setup();
+  const env = { ...process.env, ANTIGRAVITY_LS_ADDRESS: `localhost:${p.port}`, ANTIGRAVITY_CSRF_TOKEN: token() };
+  const said = await new Promise(resolve => execFile(bin, ['agentapi', 'send-message', id, text],
+    { env, timeout: SEND_MS, maxBuffer: 1 << 20 }, (err, stdout, stderr) => resolve({ err, out: `${stdout}${stderr}`.trim() })));
+  if (said.err) {
+    const why = said.out.split('\n').pop()?.slice(0, 300) || said.err.message;
+    if (/401|unauthenticated|csrf/i.test(said.out)) {
+      throw new Error(own
+        ? `the chat runs in an agy Otto didn't start (pid ${p.pid}, likely a terminal's), whose token Otto doesn't know: open the chat`
+        : `the machine's instance doesn't have Otto's token yet${fresh ? ' (its drop-in was just written)' : ''}: ` +
+          `systemctl --user restart ${UNIT} gives it (that interrupts its chats for a few seconds)`);
+    }
+    throw new Error(`agy agentapi send-message failed: ${why}`);
+  }
+  return { how: 'live', detail: own ? `into its agy process (pid ${p.pid})` : "through the machine's Antigravity instance" };
+}
 /** The agy CLI: on PATH, else where its installer puts it (otto-device's PATH can be a service's). */
 function agyBin() {
   for (const d of [...(process.env.PATH ?? '').split(':'), path.join(HOME, '.local/bin'), '/usr/local/bin', '/opt/homebrew/bin']) {
@@ -165,7 +243,7 @@ export async function start({ text, cwd, model }) {
   let exited = null;
   try {
     const child = spawn(bin, ['-p', text, '--output-format', 'stream-json', ...(model ? ['--model', model] : [])],
-      { cwd, detached: true, stdio: ['ignore', fd, fd] });
+      { cwd, detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, ANTIGRAVITY_SERVER_CSRF_TOKEN: token() } });
     child.on('exit', code => { exited = code ?? 'a signal'; });
     child.on('error', e => { exited = e.message; });
     child.unref();
