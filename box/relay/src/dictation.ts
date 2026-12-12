@@ -122,9 +122,12 @@ export class Dictations {
     phone.on('error', () => {});
     this.deps.enginePipe().then(pipe => {
       if (r.state !== 'listening') return void pipe.destroy();
-      const engine = new WebSocket('ws://dictation/transcribe', { createConnection: () => pipe });
+      // The tunnel hands a pipe over paused (tunnel.ts): it must be resumed, or nothing the engine says is read
+      const engine = new WebSocket('ws://dictation/transcribe', { createConnection: () => pipe.resume() });
       r.engine = engine;
-      engine.on('open', () => { for (const b of early.splice(0)) engine.send(b); });
+      const opening = setTimeout(() => this.end(r, 'failed', "The hub's dictation didn't answer"), 15_000);
+      r.timers.push(opening);
+      engine.on('open', () => { clearTimeout(opening); for (const b of early.splice(0)) engine.send(b); });
       engine.on('message', d => {
         let e: any;
         try { e = JSON.parse(String(d)); } catch { return; }
