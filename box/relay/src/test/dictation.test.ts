@@ -37,7 +37,8 @@ before(async () => {
   await new Promise<void>(r => engine.listen(0, '127.0.0.1', r));
   dictations = new Dictations({
     askPhone: async id => { asked.push(id); if (!phoneAnswers) throw new Error('The phone is not connected: open the Otto app'); },
-    enginePipe: () => new Promise((resolve, reject) => { const s = net.connect((engine.address() as net.AddressInfo).port, '127.0.0.1', () => resolve(s)); s.on('error', reject); }),
+    // paused, as the tunnel hands its pipes over
+    enginePipe: () => new Promise((resolve, reject) => { const s = net.connect((engine.address() as net.AddressInfo).port, '127.0.0.1', () => resolve(s.pause())); s.on('error', reject); }),
     log: () => {}, pickupMs: 300, idleMs: 600, keepMs: 200,
   });
   box = http.createServer();
