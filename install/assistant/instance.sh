@@ -4,7 +4,9 @@
 # development are two instances of the same image, each built from its own checkout:
 #
 #   prod  container otto-assistant-prod, home ~/otto-assistant-prod/home, built from /srv/otto/src (main), on the
-#         prod relay (this machine's, port 9401), 1.5 GB
+#         prod relay: this machine's, in its sandbox (otto-relay.service), reached at its door ws://10.200.4.10:9404
+#         from the relay's own network, apps-otto-relay, which the container joins as Caddy does (at 10.200.4.20;
+#         Docker drops anything else from outside it). Its way out is otto-private, the default route. 1.5 GB
 #   dev   container otto-assistant, home ~/otto-assistant/home, built from ~/otto-assistant/src (dev), on the dev
 #         relay (the devbox's, port 9501), 1 GB
 #
@@ -22,8 +24,10 @@
 set -euo pipefail
 instance=${1:-}; cmd=${2:-}
 case "$instance" in
-  prod) C=otto-assistant-prod; H=~/otto-assistant-prod/home; SRC=${OTTO_SRC:-/srv/otto/src}; MEM=1536m; PORT=9401 ;;
-  dev)  C=otto-assistant;      H=~/otto-assistant/home;      SRC=${OTTO_SRC:-~/otto-assistant/src}; MEM=1g; PORT=9501 ;;
+  prod) C=otto-assistant-prod; H=~/otto-assistant-prod/home; SRC=${OTTO_SRC:-/srv/otto/src}; MEM=1536m; PORT=9401
+        RELAY_NET=apps-otto-relay; RELAY_IP=10.200.4.20; RELAY_TEMP_IP=10.200.4.21; RELAY=ws://10.200.4.10:9404 ;;
+  dev)  C=otto-assistant;      H=~/otto-assistant/home;      SRC=${OTTO_SRC:-~/otto-assistant/src}; MEM=1g; PORT=9501
+        RELAY_NET=; RELAY= ;;
   *) sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
 esac
 # For a rehearsal elsewhere (another machine, another name): OTTO_ASSISTANT_{CONTAINER,HOME,NAME,ARGS}, DOCKER.
@@ -33,8 +37,16 @@ read -r -a docker <<< "${DOCKER:-docker}"
 IMAGE=otto-assistant:$instance
 # The tailnet's DNS: the container finds the user's machines (and the relay) by their tailnet names.
 suffix() { tailscale status --self --json | jq -r .MagicDNSSuffix; }
-# Its relay over the tailnet (OTTO_RELAY=wss://door.<domain> for the door instead: it then needs the door-access file).
-relay() { if [ -n "${OTTO_RELAY:-}" ]; then echo "$OTTO_RELAY"; elif [ "$instance" = prod ]; then echo "$(hostname).$(suffix)"; else echo "claude-devbox.$(suffix)"; fi; }
+# Its relay: prod's sandboxed door on this machine, dev's tunnel on the devbox over the tailnet (OTTO_RELAY: another).
+relay() { if [ -n "${OTTO_RELAY:-}" ]; then echo "$OTTO_RELAY"; elif [ -n "$RELAY" ]; then echo "$RELAY"; else echo "claude-devbox.$(suffix)"; fi; }
+# The container's networks: otto-private (the way out, the default route), and the relay's own when it's on this
+# machine, at a fixed address (a free one could be the relay's own while it restarts). nets <ip>.
+nets() {
+  if [ -z "$RELAY_NET" ]; then echo "--network otto-private"; return; fi
+  echo "--network name=otto-private,gw-priority=1 --network name=$RELAY_NET,ip=$1"
+}
+# host:port to check for reach
+target() { local r; r=$(relay); r=${r#*://}; case "$r" in *:*) echo "${r%%/*}" ;; *) echo "$r:$PORT" ;; esac; }
 
 case "$cmd" in
   build)
@@ -73,12 +85,13 @@ EOF
     ;;
   join)
     # Through a container of its own (the instance's may not be running yet), into the instance's home.
-    "${docker[@]}" run --rm $([ -t 0 ] && echo -it || echo -i) --network otto-private --dns 100.100.100.100 --dns-search "$(suffix)" -v "$H:/home/node" \
+    # shellcheck disable=SC2046
+    "${docker[@]}" run --rm $([ -t 0 ] && echo -it || echo -i) $(nets "${RELAY_TEMP_IP:-}") --dns 100.100.100.100 --dns-search "$(suffix)" -v "$H:/home/node" \
       --entrypoint otto "$IMAGE" setup --hub "$(relay)" --name "$NAME" --port "$PORT" --pipe-port $((PORT + 1)) \
       --local-port 9434 --no-service --no-agents ${3:+--code "$3"} ;;
   run)
     "${docker[@]}" run -d --name "$C" --init --restart unless-stopped --memory "$MEM" \
-      --network otto-private --dns 100.100.100.100 --dns-search "$(suffix)" -v "$H:/home/node" ${ARGS[@]+"${ARGS[@]}"} "$IMAGE" ;;
+      $(nets "${RELAY_IP:-}") --dns 100.100.100.100 --dns-search "$(suffix)" -v "$H:/home/node" ${ARGS[@]+"${ARGS[@]}"} "$IMAGE" ;;
   update)
     "$0" "$instance" build
     "${docker[@]}" rm -f "$C" 2>/dev/null || true
@@ -96,10 +109,11 @@ EOF
     "${docker[@]}" exec -it "$C" bash ;;
   reach)
     # Whether the container's network reaches the relay's tunnel port (before join).
-    "${docker[@]}" run --rm --network otto-private --dns 100.100.100.100 --dns-search "$(suffix)" --entrypoint node "$IMAGE" -e "
-      const s = require('net').connect($PORT, '$(relay)');
-      s.on('connect', () => { console.log('reaches $(relay):$PORT'); process.exit(0); });
-      s.on('error', e => { console.log('can\'t reach $(relay):$PORT: ' + e.message); process.exit(1); });
-      setTimeout(() => { console.log('timed out reaching $(relay):$PORT'); process.exit(1); }, 5000);" ;;
+    t=$(target)
+    "${docker[@]}" run --rm $(nets "${RELAY_TEMP_IP:-}") --dns 100.100.100.100 --dns-search "$(suffix)" --entrypoint node "$IMAGE" -e "
+      const s = require('net').connect(${t##*:}, '${t%:*}');
+      s.on('connect', () => { console.log('reaches $t'); process.exit(0); });
+      s.on('error', e => { console.log('can\'t reach $t: ' + e.message); process.exit(1); });
+      setTimeout(() => { console.log('timed out reaching $t'); process.exit(1); }, 5000);" ;;
   *) echo "instance.sh $instance build|init|reach|join [CODE]|run|update|stop|status|sh" >&2; exit 2 ;;
 esac
