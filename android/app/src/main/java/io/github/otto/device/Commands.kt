@@ -89,9 +89,10 @@ class Commands(private val ctx: Context) {
         else -> throw Unknown(cmd)
     }
 
-    /** A notification from the assistant: {title?, text}. */
+    /** A notification: {title?, text, link?: opened on a tap, tag?: replaces the last one with that tag}. */
     private fun notify(a: JSONObject): String {
-        io.github.otto.Notifications.message(ctx, a.optString("title").ifEmpty { "Otto" }, a.getString("text"))
+        io.github.otto.Notifications.message(ctx, a.optString("title").ifEmpty { "Otto" }, a.getString("text"),
+            a.optString("link"), a.optString("tag"))
         return "shown"
     }
 

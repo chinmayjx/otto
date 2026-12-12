@@ -227,10 +227,14 @@ function dictate(ws: WebSocket, d: ServerDeps) {
   });
 }
 
+/** What a notification may carry besides its text: a title (else "Otto"), a link a tap opens, and a tag (a new one
+ * replaces the last with that tag). */
+export interface NotifyOptions { title?: string; link?: string; tag?: string }
+
 /** A phone notification, through the relay's local API (the app's device command "notify"). */
-export async function notify(relayPort: number, text: string): Promise<void> {
+export async function notify(relayPort: number, text: string, o: NotifyOptions = {}): Promise<void> {
   const r = await fetch(`http://127.0.0.1:${relayPort}/phone/notify`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Otto', text }),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: o.title || 'Otto', text, link: o.link || undefined, tag: o.tag || undefined }),
     signal: AbortSignal.timeout(15_000),
   }).catch(e => { throw new Error(`the relay isn't running (${e.cause?.code ?? e.message})`); });
   if (!r.ok) throw new Error((await r.text()).trim() || `relay: HTTP ${r.status}`);

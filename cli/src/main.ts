@@ -84,6 +84,8 @@ Clips (what the user collected on the phone for you: text, screenshots, notes on
 Messages to the user (through otto-bots, which holds the channels):
   otto send <channel> <text>               on telegram, otto_voice (spoken on a call, else a notification) or
                                            notify (a phone notification); text from stdin when not given
+  otto send notify <text> [--title T] [--link URL] [--tag G]   a notification with its own title; a tap opens the
+                                           link (in whichever app takes it); one with a tag replaces the last with it
   otto send telegram --file F [--caption C]   a file, as a photo when it's an image
   otto send <channel> --bot B ...          when several bots have that channel
   otto channel log <channel> [--since 2h] [--lines N]   what was sent and received there, and by whom (a bot,

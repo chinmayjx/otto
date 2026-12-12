@@ -30,8 +30,14 @@ const UPLOAD_MAX = 50 << 20;
 
 export interface LocalDeps {
   /** Sends on a channel; resolves to where it went, e.g. "telegram (otto)". */
-  send(m: { channel: string; text?: string; file?: string; caption?: string; bot?: string; by: string }): Promise<string>;
+  send(m: { channel: string; text?: string; file?: string; caption?: string; bot?: string; by: string;
+    title?: string; link?: string; tag?: string }): Promise<string>;
   scheduler: Scheduler;
+}
+
+/** The keys of a request's body that are non-empty strings (a notification's title, link and tag). */
+function str(b: any, ...keys: string[]): Record<string, string> {
+  return Object.fromEntries(keys.filter(k => typeof b[k] === 'string' && b[k]).map(k => [k, String(b[k]).slice(0, 2000)]));
 }
 
 export function reply(res: http.ServerResponse, code: number, body: unknown) {
@@ -133,7 +139,7 @@ export async function local(req: http.IncomingMessage, res: http.ServerResponse,
     const b = await readBody(req, 64 << 10);
     if (typeof b.channel !== 'string' || !b.channel) throw new Error('name a channel');
     if (!b.file && !(typeof b.text === 'string' && b.text.trim())) throw new Error('nothing to send');
-    return reply(res, 200, `sent on ${await d.send({ channel: b.channel, text: b.text, file: b.file, caption: b.caption, bot: b.bot, by: String(b.by || 'someone on the box') })}`), true;
+    return reply(res, 200, `sent on ${await d.send({ channel: b.channel, text: b.text, file: b.file, caption: b.caption, bot: b.bot, by: String(b.by || 'someone on the box'), ...str(b, 'title', 'link', 'tag') })}`), true;
   }
   const log = p.match(/^\/channels\/([\w-]+)\/log$/);
   if (log && req.method === 'GET') {

@@ -50,6 +50,8 @@ otto send telegram "The build is green."           # as the bot that has Telegra
 otto send telegram --file report.pdf --caption "Weekly review"
 otto send otto_voice "Your 6 o'clock is in ten minutes."   # spoken on a call, else a phone notification
 otto send notify "Done."                           # a phone notification
+otto send notify "Tests pass." --title "Build" --link https://ci.example/run/7 --tag build   # titled; a tap opens the
+                                                   # link; replaces the last "build" one
 otto send telegram --bot other "…"                 # when several bots have Telegram
 ```
 

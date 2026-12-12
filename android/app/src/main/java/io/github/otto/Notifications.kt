@@ -38,13 +38,16 @@ object Notifications {
     }
 
     private const val MESSAGES = "assistant"
+    private const val TAGGED = 99 // with a tag, the tag tells them apart
     private var next = 100
 
     /**
-     * Something the assistant said with no call on (the box's device command "notify"): a notification that pops
-     * up, its whole text when expanded. Throws when notifications are off, so the assistant knows it wasn't seen.
+     * Something the assistant said with no call on, or anything `otto send notify` sends (the box's device command
+     * "notify"): a notification that pops up, its whole text when expanded. With a link, a tap opens it in whichever
+     * app takes that link; with a tag, it replaces the last one sent with that tag. Throws when notifications are off,
+     * so the sender knows it wasn't seen.
      */
-    fun message(ctx: Context, title: String, text: String) {
+    fun message(ctx: Context, title: String, text: String, link: String = "", tag: String = "") {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (!nm.areNotificationsEnabled()) throw IllegalStateException("notifications are off for Otto on the phone")
         if (nm.getNotificationChannel(MESSAGES) == null) {
@@ -52,13 +55,17 @@ object Notifications {
                 description = "What your assistant says when no call is on"
             })
         }
-        nm.notify(next++, Notification.Builder(ctx, MESSAGES)
+        val n = Notification.Builder(ctx, MESSAGES)
             .setSmallIcon(R.drawable.ccm_mic)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .build())
+        if (link.isNotEmpty()) {
+            val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            n.setContentIntent(PendingIntent.getActivity(ctx, 0, view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
+        if (tag.isNotEmpty()) nm.notify(tag, TAGGED, n.build()) else nm.notify(next++, n.build())
     }
 
     /** Posts the notification again, its text up to date (the handle hidden or not). */

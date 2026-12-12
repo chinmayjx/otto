@@ -14,7 +14,7 @@ import type { Channel } from './channel.js';
 import { Telegram } from './channels/telegram.js';
 import { History } from './channels/voice/history.js';
 import { Voice } from './channels/voice/index.js';
-import { notify, serveVoice } from './channels/voice/server.js';
+import { notify, serveVoice, type NotifyOptions } from './channels/voice/server.js';
 import { logChannel } from './channel-log.js';
 import { type BotConfig, expand, load, loadAll, pidFile, save, stateDir, stateRoot, update, VOICE } from './config.js';
 import { Bot } from './core.js';
@@ -160,17 +160,17 @@ async function assign(name: string) {
 }
 
 /** A phone notification, in the notify channel's log too. */
-async function notifyPhone(text: string, by: string) {
-  await notify(RELAY_PORT, text);
-  logChannel('notify', { dir: 'out', by, text });
+async function notifyPhone(text: string, by: string, o: NotifyOptions = {}) {
+  await notify(RELAY_PORT, text, o);
+  logChannel('notify', { dir: 'out', by, text: [o.title, text, o.link].filter(Boolean).join('\n') });
 }
 
 /** `otto send`: a message on a channel from anyone on the box, through the bot that has it: the one named, else the
  * assistant (when it has that channel), else the only bot with it. "notify" is the phone's notifications, no bot's. */
-async function send(m: { channel: string; text?: string; file?: string; caption?: string; bot?: string; by: string }): Promise<string> {
+async function send(m: { channel: string; text?: string; file?: string; caption?: string; bot?: string; by: string } & NotifyOptions): Promise<string> {
   if (m.channel === 'notify') {
     if (m.file) throw new Error('a notification can\'t carry a file: send it on telegram, or publish an artifact and send its link');
-    await notifyPhone(m.text ?? '', m.by);
+    await notifyPhone(m.text ?? '', m.by, { title: m.title, link: m.link, tag: m.tag });
     return 'notify';
   }
   const have = [...bots].filter(([, r]) => r.bot?.kinds.includes(m.channel));
