@@ -387,6 +387,13 @@ test('voice settings: described with OpenAI defaults, changed and checked, kept,
   v.configure({ noise: 'off', provider: 'openai-live' });
   assert.equal(config.noiseReduction, null);
   assert.equal(config.provider, 'openai-live');
+  // Dictation's own: a low bar and no noise reduction by default, kept apart from the call's
+  assert.equal(get('dictationThreshold'), 0.2);
+  assert.equal(get('dictationNoise'), 'off');
+  assert.throws(() => v.configure({ dictationThreshold: 0.9 }), /0.05 to 0.6/);
+  v.configure({ dictationThreshold: 0.1, dictationNoise: 'far_field' });
+  assert.deepEqual(config.dictation, { threshold: 0.1, silenceMs: 500, noise: 'far_field' });
+  assert.equal(config.noiseReduction, null);
   const { OpenAICall } = await import('../channels/voice/openai.js');
   const call: any = new OpenAICall({ toAgent: () => {}, log: () => {} }, { apiKey: 'k' });
   const sent: any[] = [];

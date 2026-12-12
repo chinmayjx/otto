@@ -14,6 +14,7 @@ import { Exposures } from './expose.js';
 import { LiveChats } from './live.js';
 import { Dictations } from './dictation.js';
 import { Ink } from './ink.js';
+import { Apps } from './apps.js';
 
 const config = loadConfig();
 const sessions = new Sessions(config.stateFile);
@@ -35,15 +36,20 @@ const { handle } = serve(config.localPort, browser, device, sessions, clips, dev
 serveBox(tunnel, clips, bots, devices, handle, console.log, (req, sock, head) => dictations.attach(req, sock, head));
 if (config.voiceDevice) console.log(`otto-bots: on the device ${config.voiceDevice}`);
 // Dictation (dictation.ts): the phone listens, the assistant's otto-bots writes it down, the Kindle pages read it
-const dictations = new Dictations({
-  askPhone: id => device.run('dictate', { id }, { timeoutMs: 8000 }),
-  enginePipe: () => {
-    const d = [...tunnel.devices.values()].find(x => Array.isArray(x.info.serves) && x.info.serves.includes('dictation'));
-    return d ? tunnel.openPipe(d, 'dictation') : Promise.reject(new Error("No machine does the hub's dictation ([device.dictation] on the hub's host)"));
-  },
-});
+const enginePipe = () => {
+  const d = [...tunnel.devices.values()].find(x => Array.isArray(x.info.serves) && x.info.serves.includes('dictation'));
+  return d ? tunnel.openPipe(d, 'dictation') : Promise.reject(new Error("No machine does the hub's dictation (the assistant's otto-bots isn't linked)"));
+};
+const dictations = new Dictations({ askPhone: id => device.run('dictate', { id }, { timeoutMs: 8000 }), enginePipe });
+// Apps that aren't the Otto app (apps.ts): dictation on the tailnet listener, and as a site off it
+const apps = new Apps(config.apps, { enginePipe });
+if (config.apps.dictationSite) exposures.site(config.apps.dictationSite, (_req, res) => {
+  res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+  res.end('Dictation is WebSocket /transcribe (docs/hub-apps.md)\n');
+}, apps.site);
 const ink = new Ink(config.ink, devices, live, console.log, dictations);
 if (config.ink.name) exposures.site(config.ink.name, ink.handle);
 exposures.listen();
+apps.listen();
 ink.listen();
 clips.prune();

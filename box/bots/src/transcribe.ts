@@ -30,6 +30,9 @@ export interface TranscribeOptions {
   /** The assistant's transcription settings, as its voice sends them to OpenAI (model, language or languages,
    * keywords, prompt): dictation hears the user as the calls do. They win over model and language. */
   transcription?: Record<string, unknown>;
+  /** How OpenAI hears it (Settings › Voice, settings.ts dictation()): the speech bar (server VAD threshold, 0 to 1),
+   *  the pause that ends a phrase, and noise reduction ('off', 'near_field', 'far_field'). */
+  hearing?: { threshold: number; silenceMs: number; noise: string };
   /** A file holding a Deepgram key (DEEPGRAM_API_KEY=…, or the key alone), for when OpenAI can't start. */
   deepgramKeyFile?: string;
   log(m: string): void;
@@ -123,14 +126,18 @@ export function settings(o: TranscribeOptions): Record<string, unknown> {
 }
 
 async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
+  const h = o.hearing ?? { threshold: 0.2, silenceMs: 500, noise: 'off' };
   const session = {
     type: 'transcription',
     audio: {
       input: {
         format: { type: 'audio/pcm', rate: RATE },
         transcription: settings(o),
-        turn_detection: { type: 'server_vad', silence_duration_ms: 500 },
-        noise_reduction: { type: 'near_field' },
+        // Unlike a call (where a high bar keeps noise from interrupting the agent), dictation has nothing to
+        // interrupt, and the mic may be a phone lying across the room (the Kindle's): by default a low bar, and no
+        // noise reduction, which took a distant voice for noise and dropped whole phrases.
+        turn_detection: { type: 'server_vad', threshold: h.threshold, silence_duration_ms: h.silenceMs },
+        noise_reduction: h.noise === 'off' ? null : { type: h.noise },
       },
     },
   };

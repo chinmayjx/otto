@@ -6,6 +6,7 @@ import path from 'node:path';
 import { parse } from 'smol-toml';
 import type { ExposeConfig } from './expose.js';
 import type { InkConfig } from './ink.js';
+import type { AppsConfig } from './apps.js';
 
 export interface Config {
   /** The box's tailnet address: where the phone dials in. */
@@ -39,6 +40,9 @@ export interface Config {
   expose: ExposeConfig;
   /** [ink]: the Kindle pages (ink.ts): name (their address among the exposed names) and/or port (a listener of their own), host (127.0.0.1), require_user (true). */
   ink: InkConfig;
+  /** [apps]: apps that aren't the Otto app (apps.ts, docs/hub-apps.md): port (the tailnet listener), host (127.0.0.1),
+   *  tailnet_owner (the Tailscale login allowed), from (peer addresses it takes, the host's), dictation_site (a name). */
+  apps: AppsConfig;
 }
 
 const home = os.homedir();
@@ -54,6 +58,7 @@ export function loadConfig(file = configPath()): Config {
     if (e.code !== 'ENOENT') throw new Error(`${file}: ${e.message}`);
   }
   const ink = t.ink ?? {};
+  const apps = t.apps ?? {};
   const relay = t.relay ?? {}, phone = t.phone ?? {}, voice = t.voice ?? {}, devices = t.devices ?? {}, expose = t.expose ?? {};
   const token = (f: string) => {
     try { return fs.readFileSync(expand(f), 'utf8').trim(); } catch {
@@ -85,6 +90,13 @@ export function loadConfig(file = configPath()): Config {
       host: expose.host ?? '127.0.0.1',
       reserved: Array.isArray(expose.reserved) ? expose.reserved.map(String) : [],
       requireUser: expose.require_user !== false,
+    },
+    apps: {
+      port: apps.port ?? null,
+      host: apps.host ?? '127.0.0.1',
+      tailnetOwner: typeof apps.tailnet_owner === 'string' && apps.tailnet_owner ? apps.tailnet_owner : null,
+      from: Array.isArray(apps.from) ? apps.from.map(String) : [],
+      dictationSite: typeof apps.dictation_site === 'string' && apps.dictation_site ? apps.dictation_site.toLowerCase() : null,
     },
     ink: { name: typeof ink.name === 'string' && ink.name ? ink.name.toLowerCase() : null, port: ink.port ?? null, host: ink.host ?? '127.0.0.1', requireUser: ink.require_user !== false },
   };

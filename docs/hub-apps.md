@@ -1,6 +1,6 @@
 # Apps on the hub: a way in for apps that aren't the Otto app
 
-Status: design, not built (2026-12-12). First caller: Transcribe (an Android app: a pop-up on any text field, record,
+Status: built (2026-12-12): dictation on the tailnet and as a site. First caller: Transcribe (an Android app: a pop-up on any text field, record,
 transcribe on the hub, paste). The same entrance serves the next apps Otto hosts.
 
 ## The rule
@@ -23,7 +23,7 @@ Both end in the same handler. A request with neither (a dev hub: `require_user =
   it as the `cf-access-token` header. When it expires (401/redirect), the app signs in again. The token is the user's
   login, not a key in the app.
 - **On the tailnet**, no login at all: Tailscale says who the phone belongs to. One change on the host:
-  `tailscale serve --bg --https=8447 http://127.0.0.1:9407` (the relay's `[apps] port`).
+  `tailscale serve --bg --https=8447 http://<the relay's address>:9408` (the relay's `[apps] port`).
 
 ## The dictation site
 
@@ -48,10 +48,25 @@ minutes; an app may hold one stream at a time.
   17 s took 3.9 s on the real engine); phrases split on silence in the audio, so keep its pauses.
 - Transcribe (v1) uses the tailnet address only, and sends nothing to prove itself: Tailscale does.
 
-## Building it (relay, small)
+## How it's built (relay)
 
-- `expose.ts`: sites take WebSockets (today they don't), and answer on the tailnet listener by path prefix.
-- `apps.ts` (new): the tailnet listener (`[apps] port`, loopback, Tailscale-User-Login against `[apps] tailnet_owner`)
-  and the dictation site's handler: the app's socket joined to the engine's pipe, messages passed both ways.
-- Config: `[apps] port = 9407`, `tailnet_owner = "<login>"`; the host's `tailscale serve` line above.
-- Tests: a fake engine pipe; refused without a user; draft/final/done passed through; error then done.
+- `apps.ts`: the tailnet listener (`[apps] port`) and the dictation stream: the app's socket joined to the engine's pipe
+  (the device that serves `dictation`), messages passed both ways, one stream at a time, ten minutes at most. A
+  WebSocket is taken only from `[apps] from` (the host's address, where `tailscale serve` runs: nothing else that can
+  reach the port can claim a login), with `Tailscale-User-Login` equal to `[apps] tailnet_owner`, at
+  `/dictation/transcribe`.
+- `expose.ts`: a hub site may take WebSockets; `dictation` (`[apps] dictation_site`) takes `/transcribe`.
+- On the deploy box the relay runs in its container (10.200.4.10), so:
+
+  ```toml
+  [apps]
+  port = 9408
+  host = "0.0.0.0"                 # inside the container; reached only from the host:
+  from = ["10.200.4.1"]            # the host's address on apps-otto-relay
+  tailnet_owner = "<the owner's Tailscale login>"
+  dictation_site = "dictation"
+  ```
+
+  and on the host: `tailscale serve --bg --https=8447 http://10.200.4.10:9408`.
+- Tests: box/relay/src/test/apps.test.ts (a fake engine; refused without the owner, from elsewhere, off the path;
+  ready, drafts, final, done passed through; no engine: the reason, then done; the site behind the edge's login).

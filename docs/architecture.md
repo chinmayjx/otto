@@ -223,6 +223,8 @@ Files API, terminal (tmux over websocket) and desktop (Xvnc, XFCE, websockify, n
 
 A second way to talk to an agent: a chat bot (Telegram first) that is one long-running agent conversation on the box, for when a chat app is the handiest frontend. It's the one place Otto does sit between you and an agent, so it stays small: a channel (receive and send), a core (the owner, the commands, steering, the rule that every message gets a reply), and an agent provider (Claude Code today; the provider is where agent knowledge lives, like an adapter). The agent replies only through two tools, `send_message` and `send_file`, served to it by an MCP server that talks to the bot over a private socket. Setup is in [bots.md](bots.md); the design is in `box/bots/README.md`.
 
+The user's assistant (the bot with the voice, its Telegram, the schedules) runs on the hub, in a container of its own (`install/assistant/`: `instance.sh prod`, device `hub` on the relay; the relay's `[voice] device = "hub"` sends the voice, the schedules, `otto send` and dictation there). It only dispatches: real work goes to chats on the user's machines, named by device. Its otto-bots is also the hub's one dictation service (the collector, the Kindle pages, and later other apps: [hub-apps.md](hub-apps.md)).
+
 ### Artifact hub (`hub/artifacts/`)
 
 From artifact-hub, with tailnet-header auth as the default and Cloudflare Access as a later add-on (off). Two changes:

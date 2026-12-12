@@ -47,12 +47,18 @@ interface Entry { device: string; port: number; added: string }
 const DROP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'host',
   'cf-access-jwt-assertion', 'cf-access-client-id', 'cf-access-client-secret', 'x-otto-user', 'x-otto-from']);
 
+/** One of the hub's own sites: its pages, and its WebSockets if it takes any. */
+interface Site {
+  handle(req: http.IncomingMessage, res: http.ServerResponse): void;
+  upgrade?(req: http.IncomingMessage, sock: net.Socket, head: Buffer): void;
+}
+
 export class Exposures {
   private names: Record<string, Entry> = {};
   private agents = new Map<string, PipeAgent>();
   private tunnel: Tunnel | null = null;
   /** The hub's own sites: names it answers itself (the Kindle pages), behind the same login. */
-  private sites = new Map<string, (req: http.IncomingMessage, res: http.ServerResponse) => void>();
+  private sites = new Map<string, Site>();
 
   constructor(private config: ExposeConfig, private log = console.log) {
     try { this.names = JSON.parse(fs.readFileSync(config.file, 'utf8')).names ?? {}; } catch {}
@@ -65,9 +71,10 @@ export class Exposures {
     });
   }
 
-  /** A name the hub answers itself: <name>.<domain> goes to handle, for whoever is signed in; no machine can take it. */
-  site(name: string, handle: (req: http.IncomingMessage, res: http.ServerResponse) => void) {
-    this.sites.set(name, handle);
+  /** A name the hub answers itself: <name>.<domain> goes to handle (and its WebSockets to upgrade, if given), for
+   *  whoever is signed in; no machine can take it. */
+  site(name: string, handle: Site['handle'], upgrade?: Site['upgrade']) {
+    this.sites.set(name, { handle, upgrade });
     this.log(`expose: ${this.url(name) ?? name} is the hub's own`);
   }
 
@@ -143,7 +150,7 @@ export class Exposures {
   }
 
   /** The machine, port and who is asking for a web request; or the page saying why not. */
-  private route(req: http.IncomingMessage): { d: DevicePeer; e: Entry; name: string; user: string } | { code: number; page: string } | { site: (req: http.IncomingMessage, res: http.ServerResponse) => void } {
+  private route(req: http.IncomingMessage): { d: DevicePeer; e: Entry; name: string; user: string } | { code: number; page: string } | { site: Site } {
     const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     const domain = [this.config.domain, ...this.config.aliases].find(d => d && host.endsWith(`.${d}`));
     const name = domain ? host.slice(0, -domain.length - 1) : null;
@@ -189,7 +196,7 @@ export class Exposures {
 
   private web(req: http.IncomingMessage, res: http.ServerResponse) {
     const r = this.route(req);
-    if ('site' in r) return r.site(req, res);
+    if ('site' in r) return r.site.handle(req, res);
     if ('page' in r) {
       res.writeHead(r.code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return void res.end(r.page);
@@ -211,7 +218,7 @@ export class Exposures {
   private upgrade(req: http.IncomingMessage, sock: net.Socket, head: Buffer) {
     sock.on('error', () => {});
     const r = this.route(req);
-    if ('site' in r) return void sock.destroy(); // the hub's own pages have no WebSockets
+    if ('site' in r) return r.site.upgrade ? r.site.upgrade(req, sock, head) : void sock.destroy();
     if ('page' in r) {
       const body = Buffer.from(r.page);
       return void sock.end(`HTTP/1.1 ${r.code} ${http.STATUS_CODES[r.code]}\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`);
