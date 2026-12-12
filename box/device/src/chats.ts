@@ -221,11 +221,12 @@ export function chatsServer(config: DeviceConfig, log = console.log): http.Serve
       if (u.pathname === '/sessions/start' || u.pathname === '/sessions') {
         const old = u.pathname === '/sessions';
         if (!old && (typeof body.agent !== 'string' || !body.agent)) return send(400, 'agent, please: which agent starts the chat');
-        if (typeof body.text !== 'string' || !body.text.trim()) return send(400, 'text, please: what the new chat should do');
+        const empty = body.empty === true; // an empty chat, typed into later (otto sessions start --empty)
+        if (!empty && (typeof body.text !== 'string' || !body.text.trim())) return send(400, 'text, please: what the new chat should do');
         if (!old && (typeof body.cwd !== 'string' || !body.cwd)) return send(400, 'cwd, please: the folder the chat works in');
         const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
         const r = await startSession({
-          agent: str(body.agent) ?? 'claude', cwd: str(body.cwd) ?? config.cwd, text: body.text,
+          agent: str(body.agent) ?? 'claude', cwd: str(body.cwd) ?? config.cwd, text: empty ? '' : body.text, empty,
           name: str(body.name), model: str(body.model), permissionMode: str(body.permissionMode),
         });
         stale();

@@ -209,9 +209,11 @@ export async function sendToSession(config: Config, query: string, text: string)
  * A new chat on this machine: agent's (built in, or a provider's), in cwd (it must exist; ~ is home), with text as its
  * first message. name: what to call it, where the agent takes one (else the agent names it).
  */
-export async function startSession(o: { agent?: string; cwd: string; text: string; name?: string; model?: string; permissionMode?: string }): Promise<Started> {
+export async function startSession(o: { agent?: string; cwd: string; text: string; name?: string; model?: string; permissionMode?: string; empty?: boolean }): Promise<Started> {
   const text = String(o.text ?? '').trim();
-  if (!text) throw new BadStart('text, please: what the new chat should do');
+  // An empty chat (someone will type into it): Claude Code's only, where the app makes them too
+  if (o.empty && (o.agent ?? 'claude') !== 'claude') throw new BadStart('an empty chat is Claude Code\'s only');
+  if (!text && !o.empty) throw new BadStart('text, please: what the new chat should do');
   if (!o.cwd) throw new BadStart('cwd, please: the folder the chat works in');
   const agent = o.agent || 'claude';
   // A provider with folders of its own (a sandbox's) takes the folder as it gave it; else it's this machine's, and must exist
@@ -404,10 +406,11 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out(`${r.url} (${r.how}${r.cwd ? `, ${folder(r.cwd)}` : ''})`);
     }
     case 'start': case 'new': {
-      const text = a._.length ? a._.join(' ') : readStdin().trim();
-      if (!text) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] "text"');
+      const empty = Boolean(a.empty);
+      const text = empty ? '' : a._.length ? a._.join(' ') : readStdin().trim();
+      if (!text && !empty) throw new OttoError('what should the new chat do? otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] "text" (or --empty)');
       const body = {
-        agent: a.agent ? String(a.agent) : 'claude', text: `${header(sender(config))}\n\n${text}`, cwd: a.cwd ? String(a.cwd) : undefined,
+        agent: a.agent ? String(a.agent) : 'claude', text: empty ? '' : `${header(sender(config))}\n\n${text}`, empty, cwd: a.cwd ? String(a.cwd) : undefined,
         name: a.name ? String(a.name) : undefined, model: a.model ? String(a.model) : undefined,
         permissionMode: String(a['permission-mode'] ?? 'auto'),
       };

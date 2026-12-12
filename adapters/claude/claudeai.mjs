@@ -86,7 +86,7 @@ export async function nameFor(text) {
 }
 
 /**
- * A new chat on a Remote Control server (env: its device), text its first message: its id (session_…). The server
+ * A new chat on a Remote Control server (env: its device), text its first message (none: an empty chat): its id (session_…). The server
  * picks it up and starts its Claude. permissionMode: the mode it starts in (else the server's own); model: its model.
  */
 export async function createChat({ env, text, title, model, permissionMode }) {
@@ -94,7 +94,7 @@ export async function createChat({ env, text, title, model, permissionMode }) {
   if (permissionMode) {
     events.push({ type: 'event', data: { type: 'control_request', request_id: `set-mode-${crypto.randomUUID()}`, request: { subtype: 'set_permission_mode', mode: permissionMode } } });
   }
-  events.push({ type: 'event', data: { type: 'user', uuid: crypto.randomUUID(), session_id: '', parent_tool_use_id: null, message: { role: 'user', content: text } } });
+  if (text) events.push({ type: 'event', data: { type: 'user', uuid: crypto.randomUUID(), session_id: '', parent_tool_use_id: null, message: { role: 'user', content: text } } });
   const s = await api('POST', '/v1/sessions', {
     environment_id: env, ...(title ? { title } : {}), session_context: { sources: [], outcomes: [], ...(model ? { model } : {}) }, events,
   });
