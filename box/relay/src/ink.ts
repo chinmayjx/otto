@@ -42,7 +42,7 @@ const PER_PAGE = 10;
 const OPENING = 30; // items asked for when a chat opens, and per "Earlier messages"
 /** How long a list poll keeps the machines watching: a little over the Kindle's slowest poll. */
 const HOLD_MS = 75_000;
-const VERSION = '2';
+const VERSION = '3';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
