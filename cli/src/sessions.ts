@@ -488,6 +488,10 @@ const asJson = (list: (AgentSession & { device?: string })[]) => JSON.stringify(
 
 export async function sessions(config: Config, cmd: string | undefined, a: Args, out: Out) {
   const device: string | undefined = a.device;
+  // A machine with no chats of its own (the hub's assistant container): "here" would mean nothing, so a device is named.
+  if (!config.chats && (!device || device === config.device) && a.reply === undefined) {
+    throw new OttoError(`${config.device ?? 'this machine'} has no chats of its own: name a device (--device <name>, or --device all; otto devices lists them)`);
+  }
   switch (cmd) {
     case undefined: case 'list': case 'ls': {
       if (device === 'all') {

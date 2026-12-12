@@ -12,6 +12,7 @@ export interface Config {
   relay: string; // the relay's local API (on a device: its link to the hub, otto-device)
   device: string | null; // this machine's name on the hub, when it's a device ([device] local_port: not the hub)
   machine: string | null; // its name as a device on the hub, whenever this config has a [device] (the hub's host too)
+  chats: boolean; // whether this machine has chats of its own ([device] chats = false: the hub's assistant container)
   bots: string; // otto-bots' local API (the voice server's port): otto send, channel, schedule
   timezone: string; // the user's, for schedules' times ([schedules] timezone)
   display: string; // the box's desktop
@@ -36,6 +37,7 @@ export function loadConfig(): Config {
     relay: `http://127.0.0.1:${link ?? t.relay?.local_port ?? 9334}`,
     device: link ? String(t.device.name ?? os.hostname()) : null,
     machine: t.device ? String(t.device.name ?? os.hostname()) : null,
+    chats: t.device?.chats !== false,
     // otto-bots on another machine ([voice] device, on the hub): through the relay, which passes its routes on.
     bots: link ? `http://127.0.0.1:${link}` : t.voice?.device ? `http://127.0.0.1:${t.relay?.local_port ?? 9334}` : `http://127.0.0.1:${t.voice?.port ?? 9336}`,
     timezone: t.schedules?.timezone ?? 'Asia/Kolkata',

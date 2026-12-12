@@ -431,3 +431,10 @@ test("dictation hears as the assistant's calls do: its transcription settings wi
   assert.match(plain('OpenAI refused a realtime key (401): bad sk-abcdefghijklmnop'), /OpenAI refused the sign-in/);
   assert.doesNotMatch(plain('OpenAI refused a realtime key (500): sk-abcdefghijklmnop'), /sk-abc/);
 });
+
+test('message_chat names a device: the assistant may run on the hub, which has no chats', async () => {
+  const { sessionTool } = await import('../channels/voice/sessions.js');
+  for (const device of [undefined, '', ' ', 'all']) {
+    assert.equal(await sessionTool('message_chat', { chat: 'x', text: 'hi', device }), 'Failed: say which device the chat is on, as list_chats names it');
+  }
+});
