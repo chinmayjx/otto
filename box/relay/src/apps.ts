@@ -85,10 +85,12 @@ export class Apps {
 
   /** A dictation stream: the app's socket joined to the engine's, messages passed both ways. */
   dictation(req: http.IncomingMessage, sock: net.Socket, head: Buffer) {
-    this.wss.handleUpgrade(req, sock, head, app => this.join(app));
+    // ?mic=near|far says where the mic is (the engine's hearing for it); near by default, the phone in hand
+    const mic = new URL(req.url ?? '/', 'http://x').searchParams.get('mic') === 'far' ? 'far' : 'near';
+    this.wss.handleUpgrade(req, sock, head, app => this.join(app, mic));
   }
 
-  private join(app: WebSocket) {
+  private join(app: WebSocket, mic: 'near' | 'far') {
     this.current?.();
     const started = Date.now();
     let engine: WebSocket | null = null;
@@ -129,7 +131,7 @@ export class Apps {
     this.deps.enginePipe().then(pipe => {
       if (over) return void pipe.destroy();
       // The tunnel hands a pipe over paused (tunnel.ts): resumed, or nothing the engine says is read
-      const e = engine = new WebSocket('ws://dictation/transcribe', { createConnection: () => pipe.resume() });
+      const e = engine = new WebSocket(`ws://dictation/transcribe?mic=${mic}`, { createConnection: () => pipe.resume() });
       timers.push(setTimeout(() => { if (e.readyState !== WebSocket.OPEN) end("The hub's dictation didn't answer"); }, this.deps.openMs ?? 15_000));
       e.on('open', () => { for (const [d, binary] of early.splice(0)) e.send(d, { binary }); });
       e.on('message', (d, binary) => {

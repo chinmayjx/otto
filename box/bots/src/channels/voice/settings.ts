@@ -25,13 +25,28 @@ export interface Setting {
 const VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 const REALTIME = ['openai-realtime', 'openai-live']; // gpt-live falls back to gpt-realtime's settings
 
-/** Dictation's settings in this config, with the defaults where it sets none. */
-export function dictation(c: ChannelConfig): { threshold: number; silenceMs: number; noise: string } {
-  const d = (c.dictation ?? {}) as Record<string, unknown>;
+export interface Hearing { threshold: number; silenceMs: number; noise: string }
+/** Where the mic is: near (the phone in hand: Transcribe, the Otto app's own mic) or far (the phone across the room,
+ *  listening for the Kindle). Each has its own hearing. */
+export type Mic = 'near' | 'far';
+const HEARING: Record<Mic, Hearing> = {
+  // A normal speech bar, near-field noise reduction, and a pause long enough that a breath doesn't end a phrase (each
+  // phrase is written down alone: short ones lose their context and come out mangled)
+  near: { threshold: 0.5, silenceMs: 800, noise: 'near_field' },
+  // A low bar and no noise reduction, which took a distant voice for noise and dropped whole phrases
+  far: { threshold: 0.2, silenceMs: 500, noise: 'off' },
+};
+
+/** Dictation's hearing for a mic, from this config, with the defaults where it sets none. */
+export function dictation(c: ChannelConfig, mic: Mic = 'near'): Hearing {
+  const all = (c.dictation ?? {}) as Record<string, unknown>;
+  // The first version kept one hearing, the Kindle's, flat
+  const d = (all[mic] ?? (mic === 'far' && 'threshold' in all ? all : {})) as Record<string, unknown>;
+  const def = HEARING[mic];
   return {
-    threshold: typeof d.threshold === 'number' ? d.threshold : 0.2,
-    silenceMs: typeof d.silenceMs === 'number' ? d.silenceMs : 500,
-    noise: typeof d.noise === 'string' ? d.noise : 'off',
+    threshold: typeof d.threshold === 'number' ? d.threshold : def.threshold,
+    silenceMs: typeof d.silenceMs === 'number' ? d.silenceMs : def.silenceMs,
+    noise: typeof d.noise === 'string' ? d.noise : def.noise,
   };
 }
 
@@ -40,7 +55,7 @@ export function describe(c: ChannelConfig): Setting[] {
   const td = (c.turnDetection ?? {}) as Record<string, unknown>;
   const nr = c.noiseReduction === null ? 'off' : String((c.noiseReduction as any)?.type ?? 'far_field');
   const realtime = { provider: REALTIME };
-  const dict = dictation(c);
+  const near = dictation(c, 'near'), far = dictation(c, 'far');
   return [
     { key: 'provider', label: 'Voice engine', kind: 'choice', value: String(c.provider ?? 'openai-realtime'),
       help: 'Live listens and talks at once and takes turns by itself, but has no settings: in a noisy place it can keep '
@@ -83,15 +98,25 @@ export function describe(c: ChannelConfig): Setting[] {
         + 'questions isn\'t taken in. 0 keeps it listening the whole call.' },
     { key: 'ackFiller', label: 'Say a word as it hands off', kind: 'switch', value: c.ackFiller !== false, when: { provider: ['openai-live'] },
       help: 'Whether Live says something short ("On it") when it passes work on.' },
-    // Dictation (the collector's mic, the Kindle's) has its own: nothing to interrupt, and the mic may be far away.
-    { key: 'dictationThreshold', label: 'Dictation: speech bar', kind: 'slider', value: dict.threshold, min: 0.05, max: 0.6, step: 0.05,
-      help: 'How clearly something has to be speech for dictation to write it down. Lower hears a phone lying across '
-        + 'the room; too low and noise turns into words. Applies from the next dictation.' },
-    { key: 'dictationSilenceMs', label: 'Dictation: pause between phrases', kind: 'slider', value: dict.silenceMs, min: 200, max: 1500, step: 50,
-      unit: 'ms', help: 'How long a pause ends a phrase. Longer keeps a slow sentence in one piece.' },
-    { key: 'dictationNoise', label: 'Dictation: noise reduction', kind: 'choice', value: dict.noise,
-      help: 'Off hears a distant voice best; noise reduction can take it for noise and drop whole phrases.',
-      options: [{ value: 'off', label: 'Off' }, { value: 'near_field', label: 'Near (phone close)' }, { value: 'far_field', label: 'Far' }] },
+    // Dictation has its own, apart from calls (nothing to interrupt), one for each mic: the phone in hand, and the
+    // phone across the room listening for the Kindle. They apply from the next dictation.
+    ...hearing('mic', 'Dictation', near, 'Transcribe and the Otto app\'s mic: the phone in your hand.'),
+    ...hearing('kindle', 'Kindle dictation', far, 'The Kindle\'s mic: the phone, often across the room.'),
+  ];
+}
+
+/** One mic's dictation settings: keys <prefix>Threshold, <prefix>SilenceMs, <prefix>Noise. */
+function hearing(prefix: string, label: string, h: Hearing, where: string): Setting[] {
+  return [
+    { key: `${prefix}Threshold`, label: `${label}: speech bar`, kind: 'slider', value: h.threshold, min: 0.05, max: 0.9, step: 0.05,
+      help: `${where} How clearly something has to be speech to be written down. Lower hears a distant or quiet voice; `
+        + 'too low and noise turns into words.' },
+    { key: `${prefix}SilenceMs`, label: `${label}: pause that ends a phrase`, kind: 'slider', value: h.silenceMs, min: 200, max: 2000, step: 50,
+      unit: 'ms', help: `${where} Each phrase is written down on its own: longer keeps a sentence together (better words); `
+        + 'shorter shows text sooner.' },
+    { key: `${prefix}Noise`, label: `${label}: noise reduction`, kind: 'choice', value: h.noise,
+      help: `${where} Near suits a phone close to your mouth; off hears a distant voice best (noise reduction can take it for noise).`,
+      options: [{ value: 'near_field', label: 'Near (phone close)' }, { value: 'far_field', label: 'Far' }, { value: 'off', label: 'Off' }] },
   ];
 }
 
@@ -118,8 +143,12 @@ export function apply(c: ChannelConfig, patch: Record<string, unknown>): void {
     if (x.idleTimeout !== 0 && Number(x.idleTimeout) < 5) throw new Error('idleTimeout: 0 (off) or 5 to 60');
     c.idleTimeout = x.idleTimeout;
   }
-  if (['dictationThreshold', 'dictationSilenceMs', 'dictationNoise'].some(k => k in v)) {
-    c.dictation = { threshold: x.dictationThreshold, silenceMs: x.dictationSilenceMs, noise: x.dictationNoise };
+  for (const [prefix, mic] of [['mic', 'near'], ['kindle', 'far']] as const) {
+    if (![`${prefix}Threshold`, `${prefix}SilenceMs`, `${prefix}Noise`].some(k => k in v)) continue;
+    const old = (c.dictation ?? {}) as Record<string, unknown>;
+    const both = { near: dictation(c, 'near'), far: dictation(c, 'far'), ...('threshold' in old ? {} : old) };
+    both[mic] = { threshold: x[`${prefix}Threshold`] as number, silenceMs: x[`${prefix}SilenceMs`] as number, noise: x[`${prefix}Noise`] as string };
+    c.dictation = { near: both.near, far: both.far };
   }
   if ('noise' in v) c.noiseReduction = x.noise === 'off' ? null : { type: x.noise };
   if (['turnMode', 'threshold', 'silenceMs', 'eagerness', 'interrupt'].some(k => k in v)) {

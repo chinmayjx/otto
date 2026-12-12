@@ -27,7 +27,7 @@ import http from 'node:http';
 import { ownerOnly } from '@otto/cli/peer';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { transcriber, type Transcriber } from '../../transcribe.js';
-import { dictation } from './settings.js';
+import { dictation, type Mic } from './settings.js';
 import { AndroidCall } from './android.js';
 import type { Voice } from './index.js';
 import { serveWatch } from './watch.js';
@@ -156,9 +156,11 @@ export function serveVoice(port: number, d: ServerDeps): http.Server {
   server.on('upgrade', (req, sock, head) => {
     // /voice/transcribe: the collector's mic, through the bots pipe; /transcribe: the hub's dictation (the Kindle
     // pages), through the dictation pipe ([device.dictation] engine = "bots"). The same contract and engine.
-    const p = new URL(req.url ?? '/', 'http://x').pathname;
-    if (p !== '/voice/transcribe' && p !== '/transcribe') return void sock.destroy();
-    wss.handleUpgrade(req, sock, head, ws => dictate(ws, d));
+    // ?mic=far: the phone is across the room (the Kindle's dictation); else it's in hand (settings.ts dictation()).
+    const u = new URL(req.url ?? '/', 'http://x');
+    if (u.pathname !== '/voice/transcribe' && u.pathname !== '/transcribe') return void sock.destroy();
+    const mic: Mic = u.searchParams.get('mic') === 'far' ? 'far' : 'near';
+    wss.handleUpgrade(req, sock, head, ws => dictate(ws, d, mic));
   });
 
   ownerOnly(server, 'voice server', d.log);
@@ -169,7 +171,7 @@ export function serveVoice(port: number, d: ServerDeps): http.Server {
 
 /** One dictation: the phone's audio to a transcriber (the assistant's OpenAI sign-in, or the Codex one when there's no
  * assistant), its text back as it comes. Audio that arrives while the transcriber starts waits for it. */
-function dictate(ws: WebSocket, d: ServerDeps) {
+function dictate(ws: WebSocket, d: ServerDeps, mic: Mic) {
   const voice = d.assistant()?.voice.config;
   const started = Date.now();
   let t: Transcriber | null = null;
@@ -187,7 +189,7 @@ function dictate(ws: WebSocket, d: ServerDeps) {
     auth: voice ? String(voice.auth ?? 'api-key') : 'codex',
     apiKey: typeof voice?.apiKey === 'string' ? voice.apiKey : undefined,
     transcription: voice?.transcription && typeof voice.transcription === 'object' ? voice.transcription as Record<string, unknown> : undefined,
-    hearing: dictation(voice ?? {}),
+    hearing: dictation(voice ?? {}, mic),
     deepgramKeyFile: d.deepgramKeyFile,
     language: d.dictationLanguage,
     log: d.log,
@@ -223,7 +225,7 @@ function dictate(ws: WebSocket, d: ServerDeps) {
   });
   ws.on('close', () => {
     t?.close();
-    d.log(`transcribe: ${Math.round(bytes / 2 / 24_000)} s of audio, ${finals} phrases, ${Math.round((Date.now() - started) / 1000)} s`);
+    d.log(`transcribe (${mic} mic): ${Math.round(bytes / 2 / 24_000)} s of audio, ${finals} phrases, ${Math.round((Date.now() - started) / 1000)} s`);
   });
 }
 
