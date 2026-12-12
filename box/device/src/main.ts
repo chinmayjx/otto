@@ -15,6 +15,7 @@ import { exposedFile } from '@otto/cli/expose';
 import { servePort } from './ports.js';
 import { rtcLib } from './rtc.js';
 import { Link } from './link.js';
+import { dictationServer } from './dictation.js';
 import { LiveChats } from './live.js';
 import { proxy } from './proxy.js';
 import { startSampling } from './status.js';
@@ -57,7 +58,7 @@ const info = () => ({
   serves: [
     ...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.files ? ['files'] : []),
     ...(terminal ? ['terminal'] : []), ...(config.desktopVnc ? ['desktop'] : []), ...(config.status ? ['status'] : []),
-    ...(config.botsPort ? ['bots'] : []), ...(config.desktopVnc && rtc ? ['rtc'] : []),
+    ...(config.botsPort ? ['bots'] : []), ...(config.dictationKeyFile ? ['dictation'] : []), ...(config.desktopVnc && rtc ? ['rtc'] : []),
     ...Object.keys(config.forward), // services passed through to the app: artifacts, panel (forward.ts)
   ],
 });
@@ -73,8 +74,10 @@ link.on('chats', (w: string[]) => {
 });
 link.on('state', (s: string) => { if (s !== 'linked') live.unwatch(); });
 const chats = chatsServer(config, console.log, live);
+const dictation = config.dictationKeyFile ? dictationServer(config.dictationKeyFile) : null;
 link.on('pipe', (service: string, s: net.Socket) => {
   if (service === 'sessions') return void chats.emit('connection', s);
+  if (service === 'dictation' && dictation) return void dictation.emit('connection', s);
   if (service === 'bots' && config.botsPort) {
     // otto-bots here: the pipe's bytes both ways, HTTP and WebSockets alike.
     const up = net.connect(config.botsPort, '127.0.0.1', () => { up.pipe(s); s.pipe(up); });

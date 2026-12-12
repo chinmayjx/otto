@@ -21,6 +21,8 @@
 //                own login, into that user's session), the password being that user's
 //   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
 //                assistant: its voice, schedules, otto send)
+//   [device.dictation] deepgram_key_file   this machine does the hub's dictation (dictation.ts): the file with the
+//                Deepgram key, which never leaves this machine. On the hub's host only.
 //   [device.forward.<name>] url   a service on this machine the app reaches through the hub (forward.ts): its
 //                requests at /fwd/<name>/… go to url as they are. headers: added to each ({ "x-hub-via" = "…" }).
 //                On the hub's host: the artifact hub's owner listener (artifacts) and the devbox panel (panel).
@@ -60,12 +62,14 @@ export interface DeviceConfig {
   desktopDisplay: { w: number; h: number } | null;
   /** otto-bots' port on this machine, when the relay reaches it through this link. */
   botsPort: number | null;
+  /** The file with the Deepgram key, on the machine that does the hub's dictation ([device.dictation] deepgram_key_file; dictation.ts). */
+  dictationKeyFile?: string | null;
   /** Services on this machine the app reaches at /fwd/<name>/… ([device.forward.<name>]). */
   forward: Record<string, Forward>;
 }
 
 // What a machine serves already: a forward can't take one of these names.
-const TAKEN = new Set(['sessions', 'exec', 'files', 'terminal', 'desktop', 'status', 'bots', 'rtc']);
+const TAKEN = new Set(['sessions', 'exec', 'files', 'terminal', 'desktop', 'status', 'bots', 'rtc', 'dictation']);
 
 const home = os.homedir();
 export const expand = (p: string) => p.replace(/^~(?=\/|$)/, home);
@@ -105,6 +109,7 @@ export function loadConfig(file = configPath()): DeviceConfig {
     desktopUser: d.desktop?.user ?? null,
     desktopDisplay: size(d.desktop?.display),
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
+    dictationKeyFile: typeof d.dictation?.deepgram_key_file === 'string' ? expand(d.dictation.deepgram_key_file) : null,
     forward: forwards(d.forward ?? {}),
   };
 }

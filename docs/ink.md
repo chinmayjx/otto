@@ -50,4 +50,34 @@ served), and the hub answers the name itself, so no machine can take it with `ot
 For an edge that sends a hostname to a port instead: `port = 9407` (on 127.0.0.1; `host` for another address).
 `require_user = false` only on a dev hub with no login in front.
 
-Not there yet: the mic (the phone's, through the hub), stopping a turn, starting a chat, artifacts.
+## The mic
+
+The Kindle has no microphone, so the phone lends its own. All of it is one piece: `box/relay/src/dictation.ts` (the
+requests), `box/device/src/dictation.ts` (the engine), `HubDictation` in the app's `Dictation.kt`, and the mic part
+of `ink/chat.js`.
+
+1. **Mic** on a chat page makes a dictation request on the hub (`POST /api/mic`), which asks the phone to listen
+   (the `dictate` command, with the request's id).
+2. The phone streams its microphone to the hub against that id (WebSocket `/dictate/<id>` on its box API). It
+   transcribes nothing and holds no key.
+3. The hub passes the audio to the machine that does its dictation: a device with `[device.dictation]`, on the hub's
+   host, where the Deepgram key is in a file. Deepgram listens as the audio comes (streaming), and the words go back
+   to the request. The relay itself (sandboxed, no way out to the internet) never has the key; nor do the phone, the
+   Kindle or the other machines.
+4. The page polls the request (`GET /api/mic/<id>?v=<version>`, `{ "same": 1 }` when nothing is new) and writes what
+   was heard into the reply box, after what's already there. **Stop** (`POST /api/mic/<id>/stop`) ends it; the text
+   stays in the box to fix and send.
+
+A request is `waiting` (for the phone), `listening`, `done` or `failed` (with why). The phone not dialling in within
+six seconds fails it ("the phone didn't pick up"); a page that stops polling for a minute, or a dictation ten minutes
+long, is closed, so the microphone is never left on. Android only gives Otto the microphone while the phone is
+unlocked with Otto's handle showing; otherwise the request fails saying so.
+
+On the hub's host, in the config of its own device (`otto-hubhost`):
+
+```toml
+[device.dictation]
+deepgram_key_file = "/srv/otto/hubhost/deepgram.key"   # the key alone, or DEEPGRAM_API_KEY=…; mode 600
+```
+
+Not there yet: stopping a turn, starting a chat, artifacts.

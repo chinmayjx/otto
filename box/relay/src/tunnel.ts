@@ -69,7 +69,7 @@ import { PhoneKeys, signedHello } from './phone-keys.js';
 const PING_MS = 30_000;
 const SILENCE_MS = Number(process.env.OTTO_DEVICE_SILENCE_MS) || 90_000;
 
-export type Service = 'devtools' | 'device' | 'sessions' | 'bots' | `port:${number}`;
+export type Service = 'devtools' | 'device' | 'sessions' | 'bots' | 'dictation' | `port:${number}`;
 
 /** What the relay serves the app on a pipe the app dials. */
 export const DIALS = new Set(['box']);
