@@ -64,5 +64,8 @@ export interface Channel {
   sendFile(chat: Id, file: string, caption?: string): Promise<void>;
   /** Shows that the bot is working, for a few seconds. */
   typing(chat: Id): Promise<void>;
+  /** The agent's turn has ended (it's idle until the next message). For a channel that waits on the agent's whole
+   * turn, like a voice call keeping its hand-off open. */
+  idle?(): void;
   setCommands(commands: Command[]): Promise<void>;
 }

@@ -62,6 +62,8 @@ export abstract class Call {
   waiting(): string[] { return []; }
   /** Lets go of the call; `undelivered` is whatever Otto said that was never spoken. */
   protected abstract end(): Promise<string[]>;
+  /** The agent's turn has ended. */
+  idle(): void {}
   /** The user wants the voice to stop talking (a tap on the pill). */
   interrupt(): void {}
   /** The phone muted or unmuted its microphone. */

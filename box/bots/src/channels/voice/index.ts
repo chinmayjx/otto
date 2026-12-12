@@ -21,8 +21,11 @@ export const AUTHS = ['api-key', 'codex'];
 
 const FORMATTING = [
   'A voice call with you from the Otto app on their phone; when no call is on, what you send shows as a phone',
-  'notification instead. What you send here is read aloud, so write for the ear: short plain sentences, no Markdown,',
-  'lists, tables, links, code, file paths or long numbers; say numbers, dates and times the way a person would. On a',
+  'notification instead. On a realtime call the voice tells the user what you send in its own words, once your turn',
+  'ends (a message sent while you keep working is a progress note, said in a few words); start a message with',
+  '[verbatim] when it has to be read out exactly as written (a draft, a quote). Write for the ear: short plain',
+  'sentences, no Markdown, lists, tables, links, code, file paths or long numbers; say numbers, dates and times the',
+  'way a person would. On a',
   'call with a realtime voice, the voice handles small talk itself and passes the rest to you, with what was said on',
   'the call since your last message from it. While you work, what\'s said on the call meanwhile comes in as "On the',
   'call just now": context, not a request, so reply to it only if it changes what you\'re doing or saying. A reply here',
@@ -192,4 +195,6 @@ export class Voice implements Channel {
   }
 
   async typing() { this.live()?.working(); }
+
+  idle() { this.live()?.idle(); }
 }

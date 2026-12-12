@@ -319,6 +319,7 @@ export class Bot {
     this.busy = false;
     if (this.typing) clearInterval(this.typing);
     this.typing = null;
+    for (const l of this.links.values()) l.channel.idle?.();
   }
 
   /** The end of a turn. One that left a channel unanswered is reminded once, then the user gets a notice there. */
