@@ -85,6 +85,7 @@ class Commands(private val ctx: Context) {
         "logcat" -> logcat(a)
         "events" -> Reply(Events.text(ctx))
         "notify" -> Reply(notify(a))
+        "dictate" -> Reply(io.github.otto.HubDictation.start(ctx, a.getString("id")))
         else -> throw Unknown(cmd)
     }
 

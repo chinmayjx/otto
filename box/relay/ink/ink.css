@@ -33,6 +33,8 @@ code { font-family: "Courier New", monospace; font-size: 19px; }
 .reply td { padding: 0; vertical-align: bottom; }
 .reply textarea { display: block; width: 100%; height: 61px; min-height: 61px; border: 0; padding: 15px 16px; font-size: 20px; line-height: 30px; resize: none; overflow: hidden; font-family: Georgia, serif; }
 .reply .send { width: 100px; border-left: 2px solid #000; }
+.reply .mic { width: 76px; }
+.reply .mic button.on { background: #000; color: #fff; }
 .reply button { width: 100%; height: 61px; border: 0; font-family: Helvetica, Arial, sans-serif; font-weight: bold; font-size: 18px; }
 
 /* Tool steps: one small line each */

@@ -140,7 +140,9 @@ export function serve(port: number, browser: Browser, device: Device, sessions: 
 const BOTS = /^\/(voice\/|schedules(\/|\?|$)|send(\?|$)|channels\/)/;
 
 /** The box API, for the app and the devices: HTTP on each pipe they dial (kept alive, as many requests as they like). */
-export function serveBox(tunnel: Tunnel, clips: Clips, bots: BotsAt, devices: Devices, local: Handler, log = console.log) {
+export function serveBox(tunnel: Tunnel, clips: Clips, bots: BotsAt, devices: Devices, local: Handler, log = console.log,
+  /** The phone's WebSockets of the hub's own (a dictation's audio: dictation.ts attach); true when it took one. */
+  phoneSocket: (req: http.IncomingMessage, sock: net.Socket, head: Buffer) => boolean = () => false) {
   const server = http.createServer(async (req, res) => {
     try {
       const peer: Peer | undefined = (req.socket as any).ottoPeer;
@@ -166,6 +168,7 @@ export function serveBox(tunnel: Tunnel, clips: Clips, bots: BotsAt, devices: De
     if (req.url?.startsWith('/voice/')) return voiceSocket(req, sock as net.Socket, head, bots);
     // A machine's terminal or desktop: the app's only, never another machine's.
     const peer: Peer | undefined = (req.socket as any).ottoPeer;
+    if (peer?.kind !== 'device' && phoneSocket(req, sock as net.Socket, head)) return;
     if (peer?.kind !== 'device' && devices.upgradeComponent(req, sock as net.Socket, head)) return;
     sock.destroy();
   });

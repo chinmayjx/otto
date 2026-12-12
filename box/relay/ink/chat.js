@@ -259,6 +259,59 @@
     });
   };
 
+  // The mic: the phone listens and the hub writes it down (a dictation, polled); what's heard goes into the reply
+  // box after what's there, to be read, fixed and sent like anything typed. Mic starts one, Stop ends it.
+  var micb = document.getElementById('micb');
+  var mic = null; // the dictation under way: {id, v, base (the box before it), stopping}
+  function micLabel(t, on) {
+    if (micb.innerHTML !== t) micb.innerHTML = t;
+    if (micb.className !== (on ? 'on' : '')) micb.className = on ? 'on' : '';
+  }
+  function micEnd(msg) {
+    mic = null;
+    micLabel('Mic', false);
+    draft(text.value);
+    if (msg) toast(msg);
+  }
+  function micShow(d) {
+    var said = d.text + (d.draft ? (d.text ? ' ' : '') + d.draft : '');
+    var t = mic.base + (mic.base && said ? ' ' : '') + said;
+    if (text.value !== t) { text.value = t; grow(); }
+    if (d.state === 'listening' && !mic.stopping) micLabel('Stop', true);
+    if (d.state === 'failed') return micEnd(d.why || 'Dictation failed');
+    if (d.state === 'done') return micEnd(said ? '' : 'Nothing was heard');
+    mic.v = d.version;
+  }
+  function micPoll() {
+    if (!mic) return;
+    var m = mic;
+    request('GET', '/api/mic/' + m.id + '?v=' + m.v, null, function (code, body) {
+      if (mic !== m) return;
+      if (code === 404) return micEnd('');
+      if (code === 200) { var d = JSON.parse(body); if (!d.same) micShow(d); }
+      if (mic === m) setTimeout(micPoll, 1000);
+    });
+  }
+  if (micb) micb.onclick = function () {
+    touched = new Date().getTime();
+    if (mic) {
+      if (mic.stopping || !mic.id) return;
+      mic.stopping = true;
+      micLabel('&hellip;', false);
+      return request('POST', '/api/mic/' + mic.id + '/stop', {}, function () {});
+    }
+    var m = mic = {id: '', v: 0, base: text.value.replace(/\s+$/, ''), stopping: false};
+    micLabel('&hellip;', false);
+    request('POST', '/api/mic', {}, function (code, body) {
+      if (mic !== m) return;
+      if (code !== 200) return micEnd('No mic: ' + why(code, body));
+      var d = JSON.parse(body);
+      m.id = d.id;
+      micShow(d);
+      if (mic === m) setTimeout(micPoll, 700);
+    });
+  };
+
   // Earlier messages: a chat opens with its last few; this button above them fetches the page before.
   function showOlder(c) {
     if (olderEl && olderEl.parentNode) olderEl.parentNode.removeChild(olderEl);
