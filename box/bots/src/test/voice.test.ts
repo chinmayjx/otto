@@ -342,3 +342,29 @@ test("a call's new lines go into the agent's turn as one block; a reply sent aft
   assert.equal(c.got.length, 1, 'noise alone steers nothing');
   await c.voice.hangUp('test');
 });
+
+test('gpt-live: a delegation goes to Otto; its messages go back into that delegation, then into the session', async () => {
+  const { LiveCall } = await import('../channels/voice/live.js');
+  const handed: string[] = [];
+  let deliver = () => {};
+  const call: any = new LiveCall({ toAgent: (t, _r, d) => { handed.push(t); deliver = d ?? (() => {}); }, log: () => {} });
+  const sent: any[] = [];
+  call.ws = { readyState: 1, send: (s: string) => sent.push(JSON.parse(s)) };
+  call.up = true;
+  call.event({ type: 'turn.done', turn: { role: 'user', transcript: 'what is on my calendar' } });
+  call.event({ type: 'delegation.created', item: { id: 'd1', type: 'delegation', target: 'client', content: [{ type: 'input_text', text: 'calendar today' }] } });
+  await new Promise(r => setTimeout(r, 1600));
+  assert.match(handed[0], /User: what is on my calendar[\s\S]*The voice passes on: calendar today/);
+  call.say('Two meetings, at ten and at four.', { reply: true });
+  assert.deepEqual(sent[0], { type: 'delegation.context.append', delegation_item_id: 'd1', channel: 'speakable',
+    content: [{ type: 'input_text', text: 'Two meetings, at ten and at four.' }] });
+  call.idle();
+  assert.ok(call.delegation, "a turn that ends before the hand-off reached Otto doesn't close the delegation");
+  deliver();
+  call.idle();
+  call.say('[verbatim] ' + 'word '.repeat(150), { reply: true });
+  assert.equal(sent[1].type, 'session.context.append', 'with no delegation open, into the session');
+  assert.match(sent[1].content[0].text, /^Say this to the user word for word/);
+  assert.ok(sent.slice(1).every((e: any) => Buffer.byteLength(e.content[0].text) <= 500), 'in pieces of at most 500 bytes');
+  assert.equal(sent.slice(1).map((e: any) => e.content[0].text).join(''), `Say this to the user word for word, and nothing else: ${'word '.repeat(150).trim()}`);
+});
