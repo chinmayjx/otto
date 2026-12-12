@@ -1,0 +1,55 @@
+<svg class="neon arch" viewBox="0 0 360 670" role="img" aria-label="ALT">
+<defs>
+<linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="132" x2="0" y2="236"><stop offset="0" stop-color="var(--dev)" /><stop offset="1" stop-color="var(--hub)" /></linearGradient>
+<linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="408" x2="0" y2="458"><stop offset="0" stop-color="var(--hub)" /><stop offset="1" stop-color="var(--phone)" /></linearGradient>
+</defs>
+<!-- wires: devices → hub → phone -->
+<g stroke="url(#g1)">
+<path class="wire" d="M62 132C62 190 140 180 140 236" /><path class="flow" d="M62 132C62 190 140 180 140 236" />
+<path class="wire" d="M180 132V236" /><path class="flow" d="M180.01 132V236" />
+<path class="wire" d="M298 132C298 190 220 180 220 236" /><path class="flow" d="M298 132C298 190 220 180 220 236" />
+</g>
+<g stroke="url(#g2)"><path class="wire" d="M180 408V458" /><path class="flow" d="M180.01 408V458" /></g>
+<!-- Laptop -->
+<g class="ic dev"><rect x="40" y="22" width="44" height="29" rx="3.5" /><path d="M32 58H92M54 58v-1.5h16V58" /></g>
+<text class="t mid" x="62" y="84">Laptop</text>
+<!-- Cloud box: a server -->
+<g class="ic dev"><rect x="158" y="18" width="44" height="17" rx="3.5" /><rect x="158" y="41" width="44" height="17" rx="3.5" /><path d="M166 26.5h.01M166 49.500h.01M176 26.500h14M176 49.500h14" /></g>
+<text class="t mid" x="180" y="84">Cloud box</text>
+<!-- Container: a cube -->
+<g class="ic dev"><path d="M298 16l20 10.500v23L298 60l-20-10.500v-23zM278 26.500L298 37l20-10.500M298 37v23" /></g>
+<text class="t mid" x="298" y="84">Mac</text>
+<g>
+<rect class="tag" x="12" y="94" width="100" height="24" rx="12" /><text class="c mid" x="62" y="110">otto CLI · agents</text>
+<rect class="tag" x="130" y="94" width="100" height="24" rx="12" /><text class="c mid" x="180" y="110">otto CLI · agents</text>
+<rect class="tag" x="248" y="94" width="100" height="24" rx="12" /><text class="c mid" x="298" y="110">otto CLI · agents</text>
+</g>
+<!-- Hub -->
+<rect class="panel" x="30" y="238" width="300" height="170" rx="18" />
+<rect class="ic hubc" x="30" y="238" width="300" height="170" rx="18" />
+<text class="t" x="48" y="264" style="font-size:15px">Otto Hub</text>
+<text class="d" x="118" y="264">always on</text>
+<g class="ic hubc" style="stroke-width:1.5">
+<path d="M50 280h9l4 4v12H50zM54 288h5M54 292h5" />
+<path d="M192 284h14m-4-4l4 4-4 4M206 293h-14m4-4l-4 4 4 4" />
+<path d="M50 314h.01M50 320h.01M50 326h.01M55 314h9M55 320h9M55 326h9" />
+<circle cx="199" cy="320" r="7.500" /><path d="M199 316v4.500l3 2" />
+</g>
+<text class="c" x="74" y="292">Keys</text><text class="c" x="216" y="292">Relay</text>
+<text class="c" x="74" y="324">Machines</text><text class="c" x="216" y="324">Pipes</text>
+<rect x="46" y="346" width="268" height="46" rx="12" fill="none" stroke="var(--quiet)" stroke-dasharray="4 3" />
+<g class="ic hubc" style="stroke-width:1.5"><rect x="58" y="361" width="16" height="13" rx="3.500" /><path d="M63 367h.01M69 367h.01M66 361v-3.500" /></g>
+<text class="c" x="84" y="366">Optional services</text>
+<text class="d" x="84" y="381">Bots, schedules, artifacts</text>
+<!-- Phone -->
+<rect class="panel" x="114" y="460" width="132" height="202" rx="26" />
+<rect class="ic ph" x="114" y="460" width="132" height="202" rx="26" />
+<path class="ic ph" d="M168 474h24" />
+<rect class="fill-hub" x="241" y="520" width="5" height="36" rx="2.500" style="filter:var(--glow)" />
+<text class="t mid" x="180" y="510">Phone</text>
+<text class="d mid" x="180" y="525">Otto app</text>
+<text class="c mid" x="180" y="556">Second screen</text>
+<text class="c mid" x="180" y="578">Browser for agents</text>
+<text class="c mid" x="180" y="600">Device control</text>
+<text class="c mid" x="180" y="622">Voice</text>
+</svg>

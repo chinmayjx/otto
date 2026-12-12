@@ -1,40 +1,36 @@
 # Otto documentation
 
-Otto is the control centre for the AI coding agents running on your machines, on your phone. It is open source (MIT), has no agent of its own, and runs entirely on machines you own.
+Otto connects an Android phone to coding agents running on your Linux machines and Macs. You host the hub and sign in to each agent on the computer where it runs.
 
-## Otto in one minute
+## Start here
 
-- **The problem.** Coding agents are good enough to hand real work to, but they assume you are at a desk. At a desk an agent has your browser, your screen, your files and a second monitor. On a phone it has a text box, and the work stops at the edge of the chat.
-- **The bet.** The agents that matter are the ones people already use and pay for (Claude Code, Codex, Antigravity, OpenCode), and they improve faster than any wrapper around them. So Otto is not another agent. It is the place you steer all of yours from, and it gives them the hands and eyes they lack on a phone.
-- **The shape.** Your machines (a laptop, a Mac, a cloud box) and your phone each open one connection out to a small hub you run. Nothing on any of them listens on the internet, and nobody needs a VPN.
-- **The interface.** Agents, people and scripts all use one command, `otto`. Any agent with a shell can use it, so Otto works with agents it has never heard of.
-- **The trust model.** Each machine has its own Ed25519 key. A new machine joins only when you approve it on your phone, after matching six digits. Otto never holds, proxies or reads a provider's credentials.
+- **First installation?** [Run the hub, pair Android and add a machine](https://getotto.sh/docs/setup/). You’ll need a host that stays on, an HTTPS endpoint and an Android 12+ phone.
+- **Already connected?** Open Chats, tap **+**, choose a machine, an agent and a folder, then write the first message. Tap a linked chat to continue in the agent’s app.
+- **Giving an agent access?** Read the [security model](https://getotto.sh/docs/security/) first. A connected machine can use your phone’s signed-in browser and, by default, run commands on other machines.
 
-## What it gives you
+## What you can do
 
-| | |
+| Task | Where to start |
 |---|---|
-| **Every chat, from every agent** | One list of the chats on all your machines: Claude Code, Codex and Antigravity built in, and any other agent through a small command it ships (OpenCode works this way). Opening a sleeping chat wakes it. |
-| **A second screen** | What an agent makes (a report, a deck, a page, a PDF) opens over your chat with one tap, the way it would on a second monitor. Agents publish it to your hub, which keeps every version. |
-| **Your machines, in your pocket** | Each machine's files, terminal, desktop and status. Linux and macOS, even with the Mac's lid shut. The desktop connects directly when it can. |
-| **Links into the app** | An agent hands you a link that opens the app at a file, a terminal window, a desktop or a chat. For a command that needs your password, it types it into a terminal and leaves the Enter to you. |
-| **Machines that work together** | An agent on one machine can run a command on another, or start a chat there. |
-| **Your own apps, on your hub** | `otto expose` gives a port on any machine its own https address on your domain, behind your hub's login. |
-| **A browser the agent drives** | It runs on your phone, signed in as you. You watch, and take over for a login or a payment. |
-| **The phone itself** | An agent can see the screen, tap and type. It can install the app it just built, tap through it, and read its logs. |
-| **A voice** | You call Otto and talk a task through. It sends the task to the right chat on the right machine, and answers by voice. |
-| **Bots and schedules** | A long-running agent you text on Telegram, and prompts that run at a set time on a machine you choose. |
+| Find the chat where you debugged a build | Search Chats or run [`otto sessions search`](https://getotto.sh/docs/cli/#your-machines). Pin a chat to keep it at the top. |
+| Open a file without leaving a conversation | Ask for an [Otto link](https://getotto.sh/docs/cli/#links-into-the-app). Tap it to open the viewer. The handle toggles the second screen. |
+| Check a running process | Open Terminal on the machine. Its tmux session survives a dropped connection. For a graphical app, [configure a desktop](https://github.com/chinmayjx/otto/blob/main/docs/device-components.md). |
+| Show an agent a problem | Swipe in from the handle, open the lens and select part of the screen. Add a note and send the [clip ID](https://getotto.sh/docs/cli/#the-second-screen-and-artifacts) to the agent. |
+| Share a browser | Sign in inside [Otto’s browser](https://getotto.sh/docs/cli/#the-phones-browser). Watch the agent work or take over its tab. |
+| Find a preference saved by another agent | Use the experimental [memory commands](https://getotto.sh/docs/cli/#agent-memory) to search and read the original entry. |
 
-## Read next
+## Which agents work?
 
-- [Design decisions](design/): the eight choices that shape Otto, each made against an easier alternative, with the reasoning.
-- [Architecture](architecture/): the hub, the machines, the phone, the tunnel between them, and what happens when an agent runs a command.
-- [Security model](security/): what it protects against, how machines and the phone prove who they are, who may do what, and what isn't solved yet.
-- [Set it up](setup/): the hub, each machine, the phone.
-- [The `otto` command](cli/): every command an agent or a person can run.
+Claude Code, Codex and Antigravity have built-in chat adapters. Android’s current Chats list checks machines where the device service detects the `claude` executable. Use [the CLI](https://getotto.sh/docs/cli/#your-machines) to inspect sessions directly on other machines. Only sessions with links open from the app.
 
-## Status
+For another agent, such as OpenCode, [configure a chat provider](https://getotto.sh/docs/cli/#chat-providers). Any agent with shell access can use the `otto` command even without a chat provider.
 
-Early, and used every day: it runs the author's own phone, laptops and cloud boxes. Some setup is still done by hand, and the app is Android only, because letting agents use the phone relies on Android's accessibility service. The source is at [github.com/chinmayjx/otto](https://github.com/chinmayjx/otto).
+## What needs extra setup?
 
-Otto is built by [Chinmay Jain](https://chinmayjain.me), to do real work from a phone.
+- [Voice, Telegram and schedules](https://getotto.sh/docs/cli/#messages-and-schedules) use the separate bots service.
+- [Web previews](https://getotto.sh/docs/cli/#exposed-ports) need a domain and an authenticated proxy.
+- The public repository includes clients for versioned artifacts and machine wake-up. The [artifact server](https://github.com/chinmayjx/otto/tree/main/hub/artifacts) and [box control service](https://github.com/chinmayjx/otto/tree/main/hub/box-control) are separate. File links work without an artifact server while the machine is online.
+
+## Under the hood
+
+Read the [design decisions](https://getotto.sh/docs/design/) or follow [a command through the relay](https://getotto.sh/docs/architecture/). Otto is an early-stage project by [Chinmay Jain](https://chinmayjain.me), available under the [MIT licence](https://github.com/chinmayjx/otto/blob/main/LICENSE).

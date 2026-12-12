@@ -4,35 +4,33 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>The otto command · Otto docs</title>
-    <meta name="description" content="Every command an agent or a person can run." />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="description" content="Work with chats, files, terminals, agent memory, the Android browser and scheduled jobs." />
+    <link rel="icon" href="../../assets/otto.svg" />
     <meta property="og:title" content="The otto command · Otto docs" />
-    <meta property="og:description" content="Every command an agent or a person can run." />
+    <meta property="og:description" content="Work with chats, files, terminals, agent memory, the Android browser and scheduled jobs." />
     <link rel="canonical" href="https://getotto.sh/docs/cli/" />
     <link rel="alternate" type="text/markdown" href="https://getotto.sh/docs/cli.md" title="This page as Markdown" />
     <link rel="alternate" type="text/plain" href="https://getotto.sh/llms-full.txt" title="All of Otto's documentation as one text file" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="../../style.css?v=10" />
+    <link rel="stylesheet" href="../../style.css?v=11" />
   </head>
-  <body>
-    <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
-    <header class="bar">
-      <a class="mark" href="../../"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
-      <nav>
+  <body class="reading">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="bar wrap">
+      <a class="mark" href="../../"><img src="../../assets/otto.svg" width="37" height="37" alt="">Otto</a>
+      <nav aria-label="Main">
         <a href="../../docs/">Docs</a>
-        <a href="../../#install">Set it up</a>
-        <a href="https://github.com/chinmayjx/otto">GitHub</a>
+        <a href="../../docs/setup/">Set it up</a>
+        <a class="wide" href="https://github.com/chinmayjx/otto">GitHub ↗</a>
       </nav>
     </header>
     <div class="docs">
-      <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/">Security model</a><a href="../../docs/setup/">Set it up</a><a href="../../docs/cli/" aria-current="page">The otto command</a></nav>
-      <main class="doc">
+      <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/setup/">Set it up</a><a href="../../docs/cli/" aria-current="page">The otto command</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/">Security model</a></nav>
+      <main class="doc" id="main">
 <h1 id="the-otto-command">The <code>otto</code> command</h1>
-<p>One command is Otto's whole interface for agents, people and scripts. An agent learns it from <code>otto help</code>. This page groups the commands by what they reach.</p>
+<p>Run <code>otto help</code> for the full syntax on your installed version. These examples use an enrolled machine. Replace names, paths and text in angle brackets with your own.</p>
+<details class="contents"><summary>On this page</summary><a href="#the-phones-browser">The phone's browser</a><a href="#the-phone-itself">The phone itself</a><a href="#the-second-screen-and-artifacts">The second screen and artifacts</a><a href="#links-into-the-app">Links into the app</a><a href="#your-machines">Your machines</a><a href="#agent-memory">Agent memory</a><a href="#exposed-ports">Exposed ports</a><a href="#chat-providers">Chat providers</a><a href="#messages-and-schedules">Messages and schedules</a><a href="#why-a-cli">Why a CLI</a></details>
 <h2 id="the-phones-browser">The phone's browser</h2>
-<p>A real browser on your phone, signed in as you. Each agent session works in its own named tab group.</p>
+<p>Sign in to sites inside Otto’s browser. Each session has its own tab group, but groups are for organization. Agents can switch to other tabs.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -71,6 +69,7 @@
 </tr>
 </tbody>
 </table></div>
+<p><code>otto close</code> closes the current session’s tabs. <code>otto status</code> shows the phone connection, tabs and sessions.</p>
 <h2 id="the-phone-itself">The phone itself</h2>
 <div class="table"><table>
 <thead>
@@ -106,12 +105,13 @@
 </tr>
 <tr>
 <td><code>otto phone termux &lt;command&gt;</code></td>
-<td>Run a command in Termux on the phone, and get its output and exit code.</td>
+<td>Requires Termux external app access and the corresponding Android permission.</td>
 </tr>
 </tbody>
 </table></div>
 <p><code>otto phone key back</code> is refused on a web page unless asked for explicitly, because it would leave the page and can end a session such as a checkout.</p>
 <h2 id="the-second-screen-and-artifacts">The second screen and artifacts</h2>
+<p>Publishing and fetching versions require a separate artifact server. For a file on an online machine, use <a href="#links-into-the-app">a file link</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -135,6 +135,10 @@
 <tr>
 <td><code>otto artifact list [query]</code> · <code>rm &lt;id&gt;</code></td>
 <td>Find or remove artifacts.</td>
+</tr>
+<tr>
+<td><code>otto clip list</code> · <code>rm &lt;id&gt;</code></td>
+<td>List or delete saved clips.</td>
 </tr>
 <tr>
 <td><code>otto clip &lt;id&gt;</code></td>
@@ -198,7 +202,11 @@
 </tr>
 <tr>
 <td><code>otto sessions list --device &lt;name|all&gt;</code></td>
-<td>That machine's chats, from every agent.</td>
+<td>Running chats and those active in the past three days. Add <code>--all</code> for older sessions.</td>
+</tr>
+<tr>
+<td><code>otto sessions search --device all "build"</code></td>
+<td>Search names, folders and, for Claude Code and Codex, conversations.</td>
 </tr>
 <tr>
 <td><code>otto sessions send --device &lt;name&gt; &lt;chat&gt; "…"</code></td>
@@ -221,8 +229,16 @@
 <td>Run a command on another machine. Its output comes back, and its exit code becomes <code>otto</code>'s. Any machine on your hub may do this; <code>[device] exec = false</code> turns it off on one.</td>
 </tr>
 <tr>
+<td><code>otto pair [--qr]</code></td>
+<td>On the hub, print a private Android pairing link. The QR option requires qrencode.</td>
+</tr>
+<tr>
 <td><code>otto setup --hub &lt;hub&gt; [--code C]</code></td>
-<td>Make this machine a device on the hub.</td>
+<td><a href="../setup/">Join a machine</a>. Use <code>--name</code> to choose its name, <code>--no-agents</code> to skip agent configuration or <code>--no-service</code> to manage the daemon yourself.</td>
+</tr>
+<tr>
+<td><code>otto daemon</code> · <code>eyes</code> · <code>session-id &lt;agent&gt;</code></td>
+<td>Installed package entry points for the device service, screenshot MCP server and adapter session lookup.</td>
 </tr>
 <tr>
 <td><code>otto devices invite</code> · <code>joins</code> · <code>approve</code> · <code>deny</code> · <code>rm</code></td>
@@ -230,8 +246,44 @@
 </tr>
 </tbody>
 </table></div>
+<h2 id="agent-memory">Agent memory</h2>
+<p>Experimental. Otto reads Claude Code, Codex and Antigravity memories and instruction files where each agent keeps them. A memory list can include instructions even when an agent has saved no personal memories. <code>--device all</code> queries online machines and can skip unreachable ones.</p>
+<pre><code class="language-sh">otto memory list --device all
+otto memory search --device all &quot;release process&quot;
+otto memory show --device laptop codex:AGENTS.md
+</code></pre>
+<p>Use the exact reference from the list for <code>show</code>. Add <code>--agent claude</code>, <code>--agent codex</code> or <code>--agent antigravity</code> to list or search. Filter the list with <code>--scope project</code> or <code>--project &lt;name&gt;</code>.</p>
+<h3 id="sharing-changes">Sharing changes</h3>
+<p>The change log is separate from the memory files. Searching them does <strong>not</strong> synchronize them.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otto memory log --as &lt;agent&gt; --ref &lt;ref&gt; "what changed"</code></td>
+<td>Record a change to that agent’s own memory. Add <code>--op removed</code> for a deletion.</td>
+</tr>
+<tr>
+<td><code>otto memory status --device all</code></td>
+<td>Check when each local agent last synced and how many changes are waiting.</td>
+</tr>
+<tr>
+<td><code>otto memory changes --as &lt;agent&gt; --device all</code></td>
+<td>Read changes logged by other agents. Use <code>show</code> to inspect the original entries.</td>
+</tr>
+<tr>
+<td><code>otto memory synced --as &lt;agent&gt; --device all</code></td>
+<td>Mark the logs as read after updating the agent’s own memory. This command only advances the reading position.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only log facts learned directly. Logging another agent’s imported change would send it back around. See <a href="https://github.com/chinmayjx/otto/blob/main/docs/memory.md">the experiment and current limits</a>.</p>
 <h2 id="exposed-ports">Exposed ports</h2>
-<p>A port on a machine, at a web address of its own, through the hub and behind its login.</p>
+<p>Configure the hub’s <code>[expose]</code> domain and port first. Route the subdomains through an authenticated proxy that sets <code>X-Otto-User</code> itself after login. Keep the upstream port private. See <a href="https://github.com/chinmayjx/otto/blob/main/box/relay/src/expose.ts">the relay configuration</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -256,7 +308,7 @@
 </table></div>
 <p>Only ports that a machine exposed itself are reachable. HTTP, event streams and WebSockets all pass through.</p>
 <h2 id="chat-providers">Chat providers</h2>
-<p>Claude Code, Codex and Antigravity are built in. Any other agent's chats come in through a command named in a machine's config:</p>
+<p>Claude Code, Codex and Antigravity are built in. For another agent, supply a provider executable and name it in <code>~/.config/otto/config.toml</code>. Replace the example path with your provider’s actual path.</p>
 <pre><code class="language-toml">[providers.opencode]
 label = &quot;OpenCode&quot;
 command = &quot;node /path/to/otto-provider.mjs&quot;
@@ -280,16 +332,21 @@ command = &quot;node /path/to/otto-provider.mjs&quot;
 </tr>
 <tr>
 <td><code>start --cwd DIR [--name N]</code></td>
-<td><code>{id, name?, cwd?, detail?}</code></td>
+<td><code>{id, url?, name?, cwd?, detail?}</code></td>
 </tr>
 <tr>
 <td><code>open &lt;id&gt;</code></td>
 <td><code>{url}</code>: whatever it takes for the chat to answer, then its link.</td>
 </tr>
+<tr>
+<td><code>folders [DIR]</code></td>
+<td>Optional. Return <code>{dir, folders: [name]}</code> for an agent with its own filesystem. Otherwise the app uses the machine’s folders.</td>
+</tr>
 </tbody>
 </table></div>
-<p>The provider keeps its own server running. Otto never starts or stops anything but the command.</p>
+<p>Set <code>start = false</code> in the provider section if it cannot start a chat. The provider manages its own server.</p>
 <h2 id="messages-and-schedules">Messages and schedules</h2>
+<p>These commands require <a href="https://github.com/chinmayjx/otto/blob/main/docs/bots.md">otto-bots</a>. Schedule times use the timezone in <code>[schedules]</code>. Include the reply channel in the prompt if you want the agent to report back.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -330,15 +387,27 @@ command = &quot;node /path/to/otto-provider.mjs&quot;
 <td><code>otto bot add &lt;name&gt; --channel telegram</code></td>
 <td>A long-running agent you text on Telegram.</td>
 </tr>
+<tr>
+<td><code>otto bot pair &lt;name&gt;</code></td>
+<td>Print the Telegram pairing link.</td>
+</tr>
+<tr>
+<td><code>otto bot voice &lt;name&gt; --provider android</code></td>
+<td>Use Android speech recognition and speech synthesis for calls. OpenAI realtime voice is another option.</td>
+</tr>
+<tr>
+<td><code>otto schedule run &lt;name&gt;</code> · <code>resume &lt;name&gt;</code></td>
+<td>Run immediately or resume a paused schedule.</td>
+</tr>
 </tbody>
 </table></div>
 <h2 id="why-a-cli">Why a CLI</h2>
 <p>Any agent with a shell can run a command, the help text is the documentation, and a person can run exactly what the agent ran. See <a href="../design/">design decisions</a>.</p>
-        
+<p class="next">Next → <a href="../../docs/design/">Design decisions</a></p>
         <p class="fine">This page as <a href="../../docs/cli.md">Markdown</a> · all the docs as <a href="../../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>
       </main>
     </div>
-    <footer>
+    <footer class="wrap">
       <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
     </footer>
   </body>

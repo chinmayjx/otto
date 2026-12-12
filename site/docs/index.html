@@ -4,108 +4,88 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Otto documentation</title>
-    <meta name="description" content="What Otto is, in one minute: the control centre for the AI coding agents on your machines, on your phone." />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="description" content="Use your coding agents from Android and find out which features require extra services." />
+    <link rel="icon" href="../assets/otto.svg" />
     <meta property="og:title" content="Otto documentation" />
-    <meta property="og:description" content="What Otto is, in one minute: the control centre for the AI coding agents on your machines, on your phone." />
+    <meta property="og:description" content="Use your coding agents from Android and find out which features require extra services." />
     <link rel="canonical" href="https://getotto.sh/docs/" />
     <link rel="alternate" type="text/markdown" href="https://getotto.sh/docs/index.md" title="This page as Markdown" />
     <link rel="alternate" type="text/plain" href="https://getotto.sh/llms-full.txt" title="All of Otto's documentation as one text file" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="../style.css?v=10" />
+    <link rel="stylesheet" href="../style.css?v=11" />
   </head>
-  <body>
-    <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
-    <header class="bar">
-      <a class="mark" href="../"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
-      <nav>
+  <body class="reading">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="bar wrap">
+      <a class="mark" href="../"><img src="../assets/otto.svg" width="37" height="37" alt="">Otto</a>
+      <nav aria-label="Main">
         <a href="../docs/">Docs</a>
-        <a href="../#install">Set it up</a>
-        <a href="https://github.com/chinmayjx/otto">GitHub</a>
+        <a href="../docs/setup/">Set it up</a>
+        <a class="wide" href="https://github.com/chinmayjx/otto">GitHub ↗</a>
       </nav>
     </header>
     <div class="docs">
-      <nav class="docs-nav" aria-label="Documentation"><a href="../docs/" aria-current="page">Overview</a><a href="../docs/design/">Design decisions</a><a href="../docs/architecture/">Architecture</a><a href="../docs/security/">Security model</a><a href="../docs/setup/">Set it up</a><a href="../docs/cli/">The otto command</a></nav>
-      <main class="doc">
+      <nav class="docs-nav" aria-label="Documentation"><a href="../docs/" aria-current="page">Overview</a><a href="../docs/setup/">Set it up</a><a href="../docs/cli/">The otto command</a><a href="../docs/design/">Design decisions</a><a href="../docs/architecture/">Architecture</a><a href="../docs/security/">Security model</a></nav>
+      <main class="doc" id="main">
 <h1 id="otto-documentation">Otto documentation</h1>
-<p>Otto is the control centre for the AI coding agents running on your machines, on your phone. It is open source (MIT), has no agent of its own, and runs entirely on machines you own.</p>
-<h2 id="otto-in-one-minute">Otto in one minute</h2>
+<p>Otto connects an Android phone to coding agents running on your Linux machines and Macs. You host the hub and sign in to each agent on the computer where it runs.</p>
+<details class="contents"><summary>On this page</summary><a href="#start-here">Start here</a><a href="#what-you-can-do">What you can do</a><a href="#which-agents-work">Which agents work?</a><a href="#what-needs-extra-setup">What needs extra setup?</a><a href="#under-the-hood">Under the hood</a></details>
+<h2 id="start-here">Start here</h2>
 <ul>
-<li><strong>The problem.</strong> Coding agents are good enough to hand real work to, but they assume you are at a desk. At a desk an agent has your browser, your screen, your files and a second monitor. On a phone it has a text box, and the work stops at the edge of the chat.</li>
-<li><strong>The bet.</strong> The agents that matter are the ones people already use and pay for (Claude Code, Codex, Antigravity, OpenCode), and they improve faster than any wrapper around them. So Otto is not another agent. It is the place you steer all of yours from, and it gives them the hands and eyes they lack on a phone.</li>
-<li><strong>The shape.</strong> Your machines (a laptop, a Mac, a cloud box) and your phone each open one connection out to a small hub you run. Nothing on any of them listens on the internet, and nobody needs a VPN.</li>
-<li><strong>The interface.</strong> Agents, people and scripts all use one command, <code>otto</code>. Any agent with a shell can use it, so Otto works with agents it has never heard of.</li>
-<li><strong>The trust model.</strong> Each machine has its own Ed25519 key. A new machine joins only when you approve it on your phone, after matching six digits. Otto never holds, proxies or reads a provider's credentials.</li>
+<li><strong>First installation?</strong> <a href="setup/">Run the hub, pair Android and add a machine</a>. You’ll need a host that stays on, an HTTPS endpoint and an Android 12+ phone.</li>
+<li><strong>Already connected?</strong> Open Chats, tap <strong>+</strong>, choose a machine, an agent and a folder, then write the first message. Tap a linked chat to continue in the agent’s app.</li>
+<li><strong>Giving an agent access?</strong> Read the <a href="security/">security model</a> first. A connected machine can use your phone’s signed-in browser and, by default, run commands on other machines.</li>
 </ul>
-<h2 id="what-it-gives-you">What it gives you</h2>
+<h2 id="what-you-can-do">What you can do</h2>
 <div class="table"><table>
 <thead>
 <tr>
-<th></th>
-<th></th>
+<th>Task</th>
+<th>Where to start</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Every chat, from every agent</strong></td>
-<td>One list of the chats on all your machines: Claude Code, Codex and Antigravity built in, and any other agent through a small command it ships (OpenCode works this way). Opening a sleeping chat wakes it.</td>
+<td>Find the chat where you debugged a build</td>
+<td>Search Chats or run <a href="cli/#your-machines"><code>otto sessions search</code></a>. Pin a chat to keep it at the top.</td>
 </tr>
 <tr>
-<td><strong>A second screen</strong></td>
-<td>What an agent makes (a report, a deck, a page, a PDF) opens over your chat with one tap, the way it would on a second monitor. Agents publish it to your hub, which keeps every version.</td>
+<td>Open a file without leaving a conversation</td>
+<td>Ask for an <a href="cli/#links-into-the-app">Otto link</a>. Tap it to open the viewer. The handle toggles the second screen.</td>
 </tr>
 <tr>
-<td><strong>Your machines, in your pocket</strong></td>
-<td>Each machine's files, terminal, desktop and status. Linux and macOS, even with the Mac's lid shut. The desktop connects directly when it can.</td>
+<td>Check a running process</td>
+<td>Open Terminal on the machine. Its tmux session survives a dropped connection. For a graphical app, <a href="https://github.com/chinmayjx/otto/blob/main/docs/device-components.md">configure a desktop</a>.</td>
 </tr>
 <tr>
-<td><strong>Links into the app</strong></td>
-<td>An agent hands you a link that opens the app at a file, a terminal window, a desktop or a chat. For a command that needs your password, it types it into a terminal and leaves the Enter to you.</td>
+<td>Show an agent a problem</td>
+<td>Swipe in from the handle, open the lens and select part of the screen. Add a note and send the <a href="cli/#the-second-screen-and-artifacts">clip ID</a> to the agent.</td>
 </tr>
 <tr>
-<td><strong>Machines that work together</strong></td>
-<td>An agent on one machine can run a command on another, or start a chat there.</td>
+<td>Share a browser</td>
+<td>Sign in inside <a href="cli/#the-phones-browser">Otto’s browser</a>. Watch the agent work or take over its tab.</td>
 </tr>
 <tr>
-<td><strong>Your own apps, on your hub</strong></td>
-<td><code>otto expose</code> gives a port on any machine its own https address on your domain, behind your hub's login.</td>
-</tr>
-<tr>
-<td><strong>A browser the agent drives</strong></td>
-<td>It runs on your phone, signed in as you. You watch, and take over for a login or a payment.</td>
-</tr>
-<tr>
-<td><strong>The phone itself</strong></td>
-<td>An agent can see the screen, tap and type. It can install the app it just built, tap through it, and read its logs.</td>
-</tr>
-<tr>
-<td><strong>A voice</strong></td>
-<td>You call Otto and talk a task through. It sends the task to the right chat on the right machine, and answers by voice.</td>
-</tr>
-<tr>
-<td><strong>Bots and schedules</strong></td>
-<td>A long-running agent you text on Telegram, and prompts that run at a set time on a machine you choose.</td>
+<td>Find a preference saved by another agent</td>
+<td>Use the experimental <a href="cli/#agent-memory">memory commands</a> to search and read the original entry.</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="read-next">Read next</h2>
+<h2 id="which-agents-work">Which agents work?</h2>
+<p>Claude Code, Codex and Antigravity have built-in chat adapters. Android’s current Chats list checks machines where the device service detects the <code>claude</code> executable. Use <a href="cli/#your-machines">the CLI</a> to inspect sessions directly on other machines. Only sessions with links open from the app.</p>
+<p>For another agent, such as OpenCode, <a href="cli/#chat-providers">configure a chat provider</a>. Any agent with shell access can use the <code>otto</code> command even without a chat provider.</p>
+<h2 id="what-needs-extra-setup">What needs extra setup?</h2>
 <ul>
-<li><a href="design/">Design decisions</a>: the eight choices that shape Otto, each made against an easier alternative, with the reasoning.</li>
-<li><a href="architecture/">Architecture</a>: the hub, the machines, the phone, the tunnel between them, and what happens when an agent runs a command.</li>
-<li><a href="security/">Security model</a>: what it protects against, how machines and the phone prove who they are, who may do what, and what isn't solved yet.</li>
-<li><a href="setup/">Set it up</a>: the hub, each machine, the phone.</li>
-<li><a href="cli/">The <code>otto</code> command</a>: every command an agent or a person can run.</li>
+<li><a href="cli/#messages-and-schedules">Voice, Telegram and schedules</a> use the separate bots service.</li>
+<li><a href="cli/#exposed-ports">Web previews</a> need a domain and an authenticated proxy.</li>
+<li>The public repository includes clients for versioned artifacts and machine wake-up. The <a href="https://github.com/chinmayjx/otto/tree/main/hub/artifacts">artifact server</a> and <a href="https://github.com/chinmayjx/otto/tree/main/hub/box-control">box control service</a> are separate. File links work without an artifact server while the machine is online.</li>
 </ul>
-<h2 id="status">Status</h2>
-<p>Early, and used every day: it runs the author's own phone, laptops and cloud boxes. Some setup is still done by hand, and the app is Android only, because letting agents use the phone relies on Android's accessibility service. The source is at <a href="https://github.com/chinmayjx/otto">github.com/chinmayjx/otto</a>.</p>
-<p>Otto is built by <a href="https://chinmayjain.me">Chinmay Jain</a>, to do real work from a phone.</p>
-        <p class="next">Next: <a href="../docs/design/">Design decisions</a></p>
+<h2 id="under-the-hood">Under the hood</h2>
+<p>Read the <a href="design/">design decisions</a> or follow <a href="architecture/">a command through the relay</a>. Otto is an early-stage project by <a href="https://chinmayjain.me">Chinmay Jain</a>, available under the <a href="https://github.com/chinmayjx/otto/blob/main/LICENSE">MIT licence</a>.</p>
+<p class="next">Next → <a href="../docs/setup/">Set it up</a></p>
         <p class="fine">This page as <a href="../docs/index.md">Markdown</a> · all the docs as <a href="../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>
       </main>
     </div>
-    <footer>
+    <footer class="wrap">
       <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
     </footer>
   </body>

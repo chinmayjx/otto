@@ -1,156 +1,395 @@
-# Otto: the full documentation
+# Otto documentation
 
-> Otto is the control centre for the AI coding agents on your machines, on your phone. Open source (MIT), no agent of its own, running on machines you own. Site: https://getotto.sh/ · Source: https://github.com/chinmayjx/otto
+> Otto connects Android 12+ to coding agents on Linux and macOS through a hub you host. The app and machines connect out to the relay. The hub can read relayed data. Otto is open source under MIT, built by Chinmay Jain.
+
+[Website](https://getotto.sh/) · [Source](https://github.com/chinmayjx/otto)
 
 
 ---
 
 # Otto documentation
 
-Otto is the control centre for the AI coding agents running on your machines, on your phone. It is open source (MIT), has no agent of its own, and runs entirely on machines you own.
+Otto connects an Android phone to coding agents running on your Linux machines and Macs. You host the hub and sign in to each agent on the computer where it runs.
 
-## Otto in one minute
+## Start here
 
-- **The problem.** Coding agents are good enough to hand real work to, but they assume you are at a desk. At a desk an agent has your browser, your screen, your files and a second monitor. On a phone it has a text box, and the work stops at the edge of the chat.
-- **The bet.** The agents that matter are the ones people already use and pay for (Claude Code, Codex, Antigravity, OpenCode), and they improve faster than any wrapper around them. So Otto is not another agent. It is the place you steer all of yours from, and it gives them the hands and eyes they lack on a phone.
-- **The shape.** Your machines (a laptop, a Mac, a cloud box) and your phone each open one connection out to a small hub you run. Nothing on any of them listens on the internet, and nobody needs a VPN.
-- **The interface.** Agents, people and scripts all use one command, `otto`. Any agent with a shell can use it, so Otto works with agents it has never heard of.
-- **The trust model.** Each machine has its own Ed25519 key. A new machine joins only when you approve it on your phone, after matching six digits. Otto never holds, proxies or reads a provider's credentials.
+- **First installation?** [Run the hub, pair Android and add a machine](https://getotto.sh/docs/setup/). You’ll need a host that stays on, an HTTPS endpoint and an Android 12+ phone.
+- **Already connected?** Open Chats, tap **+**, choose a machine, an agent and a folder, then write the first message. Tap a linked chat to continue in the agent’s app.
+- **Giving an agent access?** Read the [security model](https://getotto.sh/docs/security/) first. A connected machine can use your phone’s signed-in browser and, by default, run commands on other machines.
 
-## What it gives you
+## What you can do
 
-| | |
+| Task | Where to start |
 |---|---|
-| **Every chat, from every agent** | One list of the chats on all your machines: Claude Code, Codex and Antigravity built in, and any other agent through a small command it ships (OpenCode works this way). Opening a sleeping chat wakes it. |
-| **A second screen** | What an agent makes (a report, a deck, a page, a PDF) opens over your chat with one tap, the way it would on a second monitor. Agents publish it to your hub, which keeps every version. |
-| **Your machines, in your pocket** | Each machine's files, terminal, desktop and status. Linux and macOS, even with the Mac's lid shut. The desktop connects directly when it can. |
-| **Links into the app** | An agent hands you a link that opens the app at a file, a terminal window, a desktop or a chat. For a command that needs your password, it types it into a terminal and leaves the Enter to you. |
-| **Machines that work together** | An agent on one machine can run a command on another, or start a chat there. |
-| **Your own apps, on your hub** | `otto expose` gives a port on any machine its own https address on your domain, behind your hub's login. |
-| **A browser the agent drives** | It runs on your phone, signed in as you. You watch, and take over for a login or a payment. |
-| **The phone itself** | An agent can see the screen, tap and type. It can install the app it just built, tap through it, and read its logs. |
-| **A voice** | You call Otto and talk a task through. It sends the task to the right chat on the right machine, and answers by voice. |
-| **Bots and schedules** | A long-running agent you text on Telegram, and prompts that run at a set time on a machine you choose. |
+| Find the chat where you debugged a build | Search Chats or run [`otto sessions search`](https://getotto.sh/docs/cli/#your-machines). Pin a chat to keep it at the top. |
+| Open a file without leaving a conversation | Ask for an [Otto link](https://getotto.sh/docs/cli/#links-into-the-app). Tap it to open the viewer. The handle toggles the second screen. |
+| Check a running process | Open Terminal on the machine. Its tmux session survives a dropped connection. For a graphical app, [configure a desktop](https://github.com/chinmayjx/otto/blob/main/docs/device-components.md). |
+| Show an agent a problem | Swipe in from the handle, open the lens and select part of the screen. Add a note and send the [clip ID](https://getotto.sh/docs/cli/#the-second-screen-and-artifacts) to the agent. |
+| Share a browser | Sign in inside [Otto’s browser](https://getotto.sh/docs/cli/#the-phones-browser). Watch the agent work or take over its tab. |
+| Find a preference saved by another agent | Use the experimental [memory commands](https://getotto.sh/docs/cli/#agent-memory) to search and read the original entry. |
 
-## Read next
+## Which agents work?
 
-- [Design decisions](https://getotto.sh/docs/design/): the eight choices that shape Otto, each made against an easier alternative, with the reasoning.
-- [Architecture](https://getotto.sh/docs/architecture/): the hub, the machines, the phone, the tunnel between them, and what happens when an agent runs a command.
-- [Security model](https://getotto.sh/docs/security/): what it protects against, how machines and the phone prove who they are, who may do what, and what isn't solved yet.
-- [Set it up](https://getotto.sh/docs/setup/): the hub, each machine, the phone.
-- [The `otto` command](https://getotto.sh/docs/cli/): every command an agent or a person can run.
+Claude Code, Codex and Antigravity have built-in chat adapters. Android’s current Chats list checks machines where the device service detects the `claude` executable. Use [the CLI](https://getotto.sh/docs/cli/#your-machines) to inspect sessions directly on other machines. Only sessions with links open from the app.
 
-## Status
+For another agent, such as OpenCode, [configure a chat provider](https://getotto.sh/docs/cli/#chat-providers). Any agent with shell access can use the `otto` command even without a chat provider.
 
-Early, and used every day: it runs the author's own phone, laptops and cloud boxes. Some setup is still done by hand, and the app is Android only, because letting agents use the phone relies on Android's accessibility service. The source is at [github.com/chinmayjx/otto](https://github.com/chinmayjx/otto).
+## What needs extra setup?
 
-Otto is built by [Chinmay Jain](https://chinmayjain.me), to do real work from a phone.
+- [Voice, Telegram and schedules](https://getotto.sh/docs/cli/#messages-and-schedules) use the separate bots service.
+- [Web previews](https://getotto.sh/docs/cli/#exposed-ports) need a domain and an authenticated proxy.
+- The public repository includes clients for versioned artifacts and machine wake-up. The [artifact server](https://github.com/chinmayjx/otto/tree/main/hub/artifacts) and [box control service](https://github.com/chinmayjx/otto/tree/main/hub/box-control) are separate. File links work without an artifact server while the machine is online.
+
+## Under the hood
+
+Read the [design decisions](https://getotto.sh/docs/design/) or follow [a command through the relay](https://getotto.sh/docs/architecture/). Otto is an early-stage project by [Chinmay Jain](https://chinmayjain.me), available under the [MIT licence](https://github.com/chinmayjx/otto/blob/main/LICENSE).
+
+
+---
+
+# Set it up
+
+Start with one always-on hub, one Android phone and one computer that runs your agent. This guide uses a separate Linux hub with an HTTPS reverse proxy. Replace `door.example.com` with your own hostname throughout.
+
+## 1. Run the hub
+
+On the hub, use Git, Node.js 22 or newer and npm. Run the relay and its local CLI as the same user. The machine package only contains the client side, so build the relay from source.
+
+```sh
+git clone https://github.com/chinmayjx/otto
+cd otto
+npm ci
+npm run build
+```
+
+For a fresh install, create a private pairing token. Keep an existing token if you already have one.
+
+```sh
+mkdir -p ~/.config/otto
+(umask 077 && set -C && openssl rand -hex 32 > ~/.config/otto/token)
+```
+
+Add these settings to `~/.config/otto/config.toml`. If the file exists, merge the keys into their respective sections.
+
+```toml
+[relay]
+tailnet_host = "127.0.0.1"
+door_host = "127.0.0.1"
+door_port = 9403
+
+[phone]
+box = "door.example.com"
+door_url = "wss://door.example.com"
+require_key = true
+```
+
+Start the relay from the repository root.
+
+```sh
+node box/relay/dist/main.js
+```
+
+Keep it running. For a persistent Linux service, adapt [otto-relay.service](https://github.com/chinmayjx/otto/blob/main/install/otto-relay.service) to your user, Node binary and checkout path.
+
+Point your DNS record at the HTTPS proxy. Forward the door hostname to `127.0.0.1:9403` on the same host, including WebSocket upgrades for `/link` and `/pipe` and ordinary requests for `/go/`. For example, in a Caddyfile on the hub with a publicly resolvable domain:
+
+```text
+door.example.com {
+    reverse_proxy 127.0.0.1:9403
+}
+```
+
+Keep the local API and plain TCP ports private. The relay checks device keys. An interactive login page in front of the WebSockets will block the app. If you also use Cloudflare Access, configure service tokens before pairing. See the [config example](https://github.com/chinmayjx/otto/blob/main/install/config.example.toml) and [security model](https://getotto.sh/docs/security/).
+
+## 2. Pair Android
+
+Build the app on a development computer from the same checkout revision. You’ll need JDK 17 or newer, Android SDK 35 and an Android 12+ phone. Set `sdk.dir` in `android/local.properties` if needed. From the repository root:
+
+```sh
+cd android
+./gradlew assembleRelease -Potto.extraLinkHosts=door.example.com
+```
+
+Install `app/build/outputs/apk/release/app-release.apk` on the phone. The release variant handles `otto://` pairing links. It uses the debug signing key unless you [configure release signing](https://github.com/chinmayjx/otto/tree/main/android). Keep the same signing key for updates.
+
+From another terminal in the **hub checkout**, generate the pairing link. Install `qrencode` for the QR option or omit `--qr` to print just the link.
+
+```sh
+node cli/dist/main.js pair --qr
+```
+
+1. Scan the code or open the private link on the phone. Check the host and confirm pairing. Keep the link secret. Its token can enroll a new phone.
+2. Open Otto and follow the prompts for the overlay and accessibility service. Review what each permission allows. APK installs and log access are separate options.
+3. In Android settings, open **Apps → Otto → Open by default** and enable the door hostname. Turn on the Otto handle and check the connection in the app.
+
+The app creates a signing key in the Android Keystore. With `require_key = true` the relay requires a signed connection. The token still authorizes enrollment of new keys. See [phone authentication](https://getotto.sh/docs/security/#the-phone).
+
+## 3. Install on a Linux machine or Mac
+
+Build a package on a computer with the **same OS and CPU architecture** as the target. In a fresh checkout, install dependencies with `npm ci` first. Run this from the repository root with Node.js 22+:
+
+```sh
+node tools/package.mjs
+```
+
+Copy the matching archive from `dist-packages/` to the target computer and unpack it. Inside the extracted directory, run:
+
+```sh
+./install.sh
+export PATH="$HOME/.local/bin:$PATH"
+otto help
+```
+
+The package includes Node, the CLI, the device service, adapters and desktop helpers. The target needs neither Node nor a checkout. Add `~/.local/bin` to your shell’s PATH permanently if needed. For a local build and install on the same computer, `node tools/package.mjs --install` combines these steps.
+
+### Join the hub
+
+Read [what a connected machine can access](https://getotto.sh/docs/security/) before enrolling it. The default setup also configures Claude Code for this user. Add `--no-agents` to leave agent settings alone.
+
+```sh
+otto setup --hub wss://door.example.com --name laptop
+```
+
+Match the six digits on your phone and the computer before approving. Setup writes the device configuration and starts `otto daemon` through systemd on Linux or launchd on macOS. On Linux, follow any printed service installation instructions if sudo needs a password.
+
+Without the phone, run `node cli/dist/main.js devices joins` and then `node cli/dist/main.js devices approve <id>` on the hub after checking the digits. Alternatively, create a single-use code with `node cli/dist/main.js devices invite` on the hub and append `--code <code>` to the setup command. Codes expire after 30 minutes.
+
+### Check the connection
+
+On the enrolled machine, sign in to the agents you use and run:
+
+```sh
+otto devices
+otto sessions list --device all
+otto link file ~
+```
+
+Look for your machine marked online. Open the last command’s link on your phone. It should open your home folder in Files. In Chats, tap **+** and choose a machine, agent and project folder to start a session.
+
+## If something is missing
+
+- **No chats?** Make sure the device service can find the installed agents on its PATH. The Android Chats list currently polls machines advertising Claude Code. If only Codex or Antigravity is installed, try `otto sessions list --device laptop --all` directly. See [chat providers](https://getotto.sh/docs/cli/#chat-providers) to add another agent.
+- **No terminal?** Install tmux and Python 3 on the machine and restart the device service. Desktop sharing needs [platform-specific setup](https://github.com/chinmayjx/otto/blob/main/docs/device-components.md).
+- **Link opens in the browser?** Check the build’s extra link hosts and Android’s supported web addresses. The hostname must match the paired door.
+- **Updating a machine?** Build and install a new matching archive. The installer switches the current version and restarts the service. An enrolled machine keeps its configuration.
+
+For a first task, try [searching sessions](https://getotto.sh/docs/cli/#your-machines) or [opening a browser tab](https://getotto.sh/docs/cli/#the-phones-browser).
+
+
+---
+
+# The `otto` command
+
+Run `otto help` for the full syntax on your installed version. These examples use an enrolled machine. Replace names, paths and text in angle brackets with your own.
+
+## The phone's browser
+
+Sign in to sites inside Otto’s browser. Each session has its own tab group, but groups are for organization. Agents can switch to other tabs.
+
+| Command | What it does |
+|---|---|
+| `otto browser open <url> [--new] [--name N]` | Open a page, and print the tab's link. `--name` names the session's tab group, so you can find it. |
+| `otto browser name <2-3 words>` | Rename the group as the task moves on. |
+| `otto browser snapshot` | The page as an accessibility tree, with a reference such as `e12` for each element. |
+| `otto browser click <ref>` · `type <ref> <text>` · `press <key>` | Act on an element. |
+| `otto browser wait` · `back` · `eval <js>` | Wait for text, go back, run JavaScript. |
+| `otto browser screenshot [--full]` | Save a PNG and print its path. |
+| `otto browser tabs [select N \| close N \| new]` | Every tab, by group. An agent can work in any tab, including one of yours. |
+
+`otto close` closes the current session’s tabs. `otto status` shows the phone connection, tabs and sessions.
+
+## The phone itself
+
+| Command | What it does |
+|---|---|
+| `otto phone screenshot` · `ui` | The screen as an image, or as one line per element with its bounds. |
+| `otto phone tap` · `longpress` · `swipe` · `type` · `paste` · `key` | Touch and type. Targets can be coordinates, text, an id or a description. |
+| `otto phone launch <package>` · `current` · `packages` · `appinfo` · `info` | Open and inspect apps, and the phone. |
+| `otto phone install <file.apk>` · `uninstall` · `forcestop` | Install the app the agent just built. |
+| `otto phone logcat [--package P]` | Read its logs. |
+| `otto phone wait --text T` | Wait for something to appear or go. |
+| `otto phone termux <command>` | Requires Termux external app access and the corresponding Android permission. |
+
+`otto phone key back` is refused on a web page unless asked for explicitly, because it would leave the page and can end a session such as a checkout.
+
+## The second screen and artifacts
+
+Publishing and fetching versions require a separate artifact server. For a file on an online machine, use [a file link](https://getotto.sh/docs/cli/#links-into-the-app).
+
+| Command | What it does |
+|---|---|
+| `otto show <url>` | Open a page in the second screen, over whatever app you're in. |
+| `otto artifact publish <file> --title "…"` | Publish a report, a deck, a PDF or a page to your hub, and print its link. `--artifact <id>` adds the next version; every version is kept. |
+| `otto artifact get <id\|link> [--version N] [--out PATH]` | Fetch an artifact's file back, saved under its own name. |
+| `otto artifact list [query]` · `rm <id>` | Find or remove artifacts. |
+| `otto clip list` · `rm <id>` | List or delete saved clips. |
+| `otto clip <id>` | Read a clip: parts of the screen or of an artifact that you collected on the phone, with your notes. |
+
+## Links into the app
+
+Each prints an https link on your hub that opens the Otto app at that place. A link only takes you somewhere; it never runs anything.
+
+| Command | What it does |
+|---|---|
+| `otto link file <path>` | A folder opens in Files, a file in the viewer. |
+| `otto link terminal [session:@id]` | The Terminal, at that tmux window. |
+| `otto link desktop` | The Desktop. |
+| `otto link chat <id> [--agent A]` | A chat, woken first if it's asleep. |
+| `otto link tab <tab id>` | A tab of the phone's browser. |
+| `otto link … --device <name>` | The same, on another machine. |
+| `otto terminal fill "<command>"` | Type a command at a prompt in this machine's terminal, without pressing Enter, and print that window's link. You check it and press Enter: good for `sudo` and passwords. |
+
+The links look like `https://door.example.com/go/files?machine=laptop&path=%2Fhome%2Fme%2Fnotes.md`. Every value is URL-encoded whole, so they are easy to write by hand too.
+
+## Your machines
+
+| Command | What it does |
+|---|---|
+| `otto devices` | Each machine: online or offline, since when, its agents. |
+| `otto sessions list --device <name\|all>` | Running chats and those active in the past three days. Add `--all` for older sessions. |
+| `otto sessions search --device all "build"` | Search names, folders and, for Claude Code and Codex, conversations. |
+| `otto sessions send --device <name> <chat> "…"` | A message into a chat: live if it's running, otherwise the chat is continued or woken first. |
+| `otto sessions start --device <name> [--agent A] --cwd <dir> "…"` | A new chat there, in the background. |
+| `otto sessions open --device <name> [--agent A] <chat>` | Make a chat ready to answer (its server started), and print its link. |
+| `otto servers [--device <name>]` · `start <folder>` · `stop <folder>` | Claude's Remote Control servers on a machine: list, start or stop one. |
+| `otto exec --device <name> -- '<command>'` | Run a command on another machine. Its output comes back, and its exit code becomes `otto`'s. Any machine on your hub may do this; `[device] exec = false` turns it off on one. |
+| `otto pair [--qr]` | On the hub, print a private Android pairing link. The QR option requires qrencode. |
+| `otto setup --hub <hub> [--code C]` | [Join a machine](https://getotto.sh/docs/setup/). Use `--name` to choose its name, `--no-agents` to skip agent configuration or `--no-service` to manage the daemon yourself. |
+| `otto daemon` · `eyes` · `session-id <agent>` | Installed package entry points for the device service, screenshot MCP server and adapter session lookup. |
+| `otto devices invite` · `joins` · `approve` · `deny` · `rm` | On the hub: let machines in, or remove them. |
+
+## Agent memory
+
+Experimental. Otto reads Claude Code, Codex and Antigravity memories and instruction files where each agent keeps them. A memory list can include instructions even when an agent has saved no personal memories. `--device all` queries online machines and can skip unreachable ones.
+
+```sh
+otto memory list --device all
+otto memory search --device all "release process"
+otto memory show --device laptop codex:AGENTS.md
+```
+
+Use the exact reference from the list for `show`. Add `--agent claude`, `--agent codex` or `--agent antigravity` to list or search. Filter the list with `--scope project` or `--project <name>`.
+
+### Sharing changes
+
+The change log is separate from the memory files. Searching them does **not** synchronize them.
+
+| Command | What it does |
+|---|---|
+| `otto memory log --as <agent> --ref <ref> "what changed"` | Record a change to that agent’s own memory. Add `--op removed` for a deletion. |
+| `otto memory status --device all` | Check when each local agent last synced and how many changes are waiting. |
+| `otto memory changes --as <agent> --device all` | Read changes logged by other agents. Use `show` to inspect the original entries. |
+| `otto memory synced --as <agent> --device all` | Mark the logs as read after updating the agent’s own memory. This command only advances the reading position. |
+
+Only log facts learned directly. Logging another agent’s imported change would send it back around. See [the experiment and current limits](https://github.com/chinmayjx/otto/blob/main/docs/memory.md).
+
+## Exposed ports
+
+Configure the hub’s `[expose]` domain and port first. Route the subdomains through an authenticated proxy that sets `X-Otto-User` itself after login. Keep the upstream port private. See [the relay configuration](https://github.com/chinmayjx/otto/blob/main/box/relay/src/expose.ts).
+
+| Command | What it does |
+|---|---|
+| `otto expose <port> [--name N]` | `https://N.<your domain>` serves that port on this machine. Without `--name`, the name is `<machine>-<port>`. Asking again moves the name to the new port. |
+| `otto expose --list` | Every exposed name: its address, machine and port. |
+| `otto unexpose <name>` | Take the name back. |
+
+Only ports that a machine exposed itself are reachable. HTTP, event streams and WebSockets all pass through.
+
+## Chat providers
+
+Claude Code, Codex and Antigravity are built in. For another agent, supply a provider executable and name it in `~/.config/otto/config.toml`. Replace the example path with your provider’s actual path.
+
+```toml
+[providers.opencode]
+label = "OpenCode"
+command = "node /path/to/otto-provider.mjs"
+```
+
+Otto runs `<command> <verb> …`, gives a message's text on stdin, and reads one JSON object from stdout. A failure is a non-zero exit, with the reason on stderr.
+
+| Verb | Answers |
+|---|---|
+| `list [--since MS]` | `{sessions: [{id, title?, name?, cwd?, lastActive, state, url?, wake?}]}`. `state` is `busy`, `idle` or `not running`; `wake` means opening it first needs `open`. |
+| `send <id>` | `{how?, detail?}` |
+| `start --cwd DIR [--name N]` | `{id, url?, name?, cwd?, detail?}` |
+| `open <id>` | `{url}`: whatever it takes for the chat to answer, then its link. |
+| `folders [DIR]` | Optional. Return `{dir, folders: [name]}` for an agent with its own filesystem. Otherwise the app uses the machine’s folders. |
+
+Set `start = false` in the provider section if it cannot start a chat. The provider manages its own server.
+
+## Messages and schedules
+
+These commands require [otto-bots](https://github.com/chinmayjx/otto/blob/main/docs/bots.md). Schedule times use the timezone in `[schedules]`. Include the reply channel in the prompt if you want the agent to report back.
+
+| Command | What it does |
+|---|---|
+| `otto send telegram "…"` | Message you on Telegram. `--file` sends a file. |
+| `otto send otto_voice "…"` | Spoken if you're on a call, otherwise a notification. |
+| `otto send notify "…"` | A notification on the phone. |
+| `otto channel log <channel>` | What was sent and received there, and by whom. |
+| `otto schedule add <name> --at HH:MM --prompt "…"` | Run a prompt at a time, as a fresh chat. Also `--cron` and `--once`. |
+| `otto schedule add … --device <name>` | Run it on that machine. A machine that's asleep is woken if it can be. |
+| `otto schedule list` · `runs` · `pause` · `rm` | Manage schedules and read what each run did. |
+| `otto bot add <name> --channel telegram` | A long-running agent you text on Telegram. |
+| `otto bot pair <name>` | Print the Telegram pairing link. |
+| `otto bot voice <name> --provider android` | Use Android speech recognition and speech synthesis for calls. OpenAI realtime voice is another option. |
+| `otto schedule run <name>` · `resume <name>` | Run immediately or resume a paused schedule. |
+
+## Why a CLI
+
+Any agent with a shell can run a command, the help text is the documentation, and a person can run exactly what the agent ran. See [design decisions](https://getotto.sh/docs/design/).
 
 
 ---
 
 # Design decisions
 
-Each choice below was made against an easier alternative. The reasoning matters more than the choice, so it is written down here.
+Otto grew out of a practical question. What would it take to keep working with a coding agent after walking away from the desk?
 
-## 1. Not another agent
+## 1. Keep the agent you already use
 
-**The easier alternative:** ship your own agent, with your own model, your own subscription and your own idea of what the user meant. Most phone-AI products do this.
+An agent already knows the repository, has a working environment and belongs to an account. Keeping that session alive means you can start in a terminal, follow a link on Android and return to the same work. Otto supplies the list, the links and the phone controls.
 
-**What Otto does:** it has no agent. It never holds a provider's credentials, never calls a provider's API, and never sits between you and the agent. You talk to Claude in Claude's own app.
+## 2. Give people and agents the same command
 
-**Why:**
+A person can repeat exactly what an agent ran. Any shell-capable agent can use `otto help` to discover commands like `otto browser open` or `otto link file`. A small MCP server handles one special case, returning screenshots directly to a model.
 
-- The agents that matter are the coding agents people already use and pay for.
-- They get better faster than any wrapper around them could. A wrapper is always one release behind.
-- What those agents lack on a phone is not intelligence. It is hands, eyes and a second screen. That is the part worth building.
+## 3. Isolate provider differences
 
-## 2. One command as the interface
+Session IDs, storage formats and startup commands vary by agent. The adapters in [adapters/](https://github.com/chinmayjx/otto/tree/main/adapters) handle those details for Claude Code, Codex and Antigravity.
 
-**The easier alternative:** a tool protocol, or an SDK per agent.
+Other agents can supply a [chat provider](https://getotto.sh/docs/cli/#chat-providers). Otto calls that command for the operations it supports and reads JSON from stdout. The same principle applies to [memory](https://getotto.sh/docs/cli/#agent-memory). Each agent keeps its own files and decides what to remember.
 
-**What Otto does:** agents, people and scripts all use the same CLI: `otto browser open`, `otto phone screenshot`, `otto exec --device mac`.
+## 4. Connect out from each device
 
-**Why:**
+A laptop on hotel Wi-Fi and a phone on mobile data can both open outbound connections. A hub with a reachable endpoint gives them a meeting point without opening public ports on the laptop or phone. The tradeoff is that you have to run and protect that hub.
 
-- Any agent with a shell can run a command, so Otto works with agents that don't exist yet.
-- The command's help text is its documentation. There is nothing else to keep in sync.
-- A person can run exactly what the agent ran, which makes every failure reproducible.
+## 5. Separate the relay from the work
 
-Otto has one small MCP server, for the one thing a CLI does badly: handing a screenshot back to the model inline.
+The hub keeps the machine registry and routes traffic. Builds run where the toolchains and source files already live. If a laptop goes offline, the rest of the setup still works. Reaching the laptop again requires it to reconnect or a separate service that can wake it.
 
-## 3. An agent-neutral core, with adapters at the edge
+## 6. Carry existing protocols
 
-**The easier alternative:** build for one agent and read its files directly.
+The [tunnel](https://getotto.sh/docs/architecture/#the-tunnel) sets up byte streams. Chrome DevTools drives the browser, HTTP serves files and VNC carries desktops. Switching the tunnel from private TCP to WebSockets behind HTTPS left those protocols intact.
 
-**What Otto does:** nothing in the core reads `~/.claude` or an agent's session variables. Everything specific to Claude Code or Codex lives in `adapters/`: where the instructions go, how a session is named, what is allowed without asking.
+## 7. Build native overlays
 
-**Why:** if a provider changes its format, only its adapter changes. Adding an agent means writing an adapter, not touching the core.
+The handle, Chats list, file browser and second screen are native Android UI. The terminal and desktop use web views. That lets the app reuse existing clients while Android handles the part that has to work over another app.
 
-The Chats screen follows the same rule. Claude Code, Codex and Antigravity are built in. Any other agent brings its chats with a *chat provider*: a small command named in a machine's config, which answers `list`, `open`, `send` and `start` with JSON. OpenCode's chats show up this way. Otto runs the command and nothing else, so adding an agent needs no change to Otto.
+## 8. Link to a place
 
-## 4. Machines dial out; nothing listens
+An HTTPS link can identify a file, terminal window, desktop, browser tab or chat. On the paired phone, Android hands it to Otto. A browser without the app can show instructions to open it on the phone if the door is reachable.
 
-**The easier alternative:** open a port on each machine, or put everything on a VPN and trust the network.
-
-**What Otto does:** every machine, and the phone, opens a connection to the hub. The hub never dials them.
-
-**Why:** these all work the same way, with nothing exposed on any of them:
-
-- a laptop on hotel Wi-Fi;
-- a cloud box with no public port;
-- a phone on mobile data.
-
-This holds even for `otto expose`, which gives a port on a machine its own web address. The hub passes that traffic down the machine's own link, and the machine connects it only to a port it chose to expose.
-
-**The cost:** one hub that is always on.
-
-## 5. A small hub that's always on; the machines may sleep
-
-**The easier alternative:** make one big machine do everything, and keep it running.
-
-**What Otto does:** artifacts, schedules, the list of machines and the voice assistant's dispatch live on the hub, which never sleeps. The real work (builds, agents, code) stays on the machines, which may sleep and are woken when work arrives.
-
-**Why:** the part that must be always on is tiny (the author's relay uses about 77 MB of memory), so it is cheap to run. The expensive machines only cost money while they work.
-
-## 6. Standard protocols through dumb pipes
-
-**The easier alternative:** design one custom protocol that carries everything.
-
-**What Otto does:** setting up the tunnel between the phone, the machines and the hub takes a few lines of text. After that it carries raw byte pipes, and inside them travel protocols that already exist:
-
-- Chrome DevTools for the phone's browser;
-- plain HTTP for the device API;
-- VNC for desktops.
-
-**Why:** existing clients and servers work unchanged, and the tunnel can change without touching them. This was tested for real: when the tunnel moved from a private network to the internet, it became WebSockets, one WebSocket per connection, and not one line of the protocols inside had to change.
-
-## 7. Native where the phone matters, the web where it doesn't
-
-**The easier alternative:** one web view for everything, or everything native.
-
-**What Otto does:** the second screen, the artifact viewer, the file browser and the Chats list are native Android. The terminal and the desktop are web views.
-
-**Why:** the native parts must open instantly, over any app. Good web versions of a terminal and a VNC client already exist, so rewriting them would add nothing.
-
-## 8. Links work without the app
-
-**The easier alternative:** a custom link scheme that only the app understands.
-
-**What Otto does:** anything an agent writes into a chat is an https URL that opens in any browser. The app only opens it better, in the second screen over your chat.
-
-Links into the app itself follow the same rule. A file on one of your machines, a terminal window, a desktop or a chat each has an https link on your hub, such as `https://door.example.com/go/files?machine=laptop&path=…`. The app claims these on the phone. A link only takes you somewhere: it never runs anything.
-
-**Why:** a chat transcript stays useful on a laptop, in an email, or to someone who doesn't have Otto.
+A [terminal link](https://getotto.sh/docs/cli/#links-into-the-app) identifies the window. The separate `otto terminal fill` command puts text at the prompt before the user opens the link. The user still presses Enter.
 
 
 ---
 
 # Architecture
 
-Otto has three kinds of thing: one **hub**, your **machines**, and your **phone**. The machines and the phone each open one connection out to the hub. Everything else travels inside those connections.
+The phone and each machine open a control connection to a hub you run. They open additional connections on demand. For example, a file transfer gets its own stream so it can run alongside a terminal session.
 
-*Diagram: A laptop, a cloud box and a Mac, each running the otto CLI and its agents, connect to the Otto Hub in the centre. The hub holds artifacts, the relay, the list of sessions and schedules, and is always on. The hub connects to the phone, where the Otto app provides the second screen, a browser for agents and device control.*
+*Diagram: A laptop, a cloud box and a Mac, each running the otto CLI and its agents, connect to the Otto Hub in the centre. The always-on hub runs the relay, keeps keys and routes traffic. Bots, schedules and artifacts require additional services. The hub connects to the phone, where the Otto app provides the second screen, a browser for agents and device control.*
 
 ## The parts
 
@@ -158,23 +397,29 @@ Otto has three kinds of thing: one **hub**, your **machines**, and your **phone*
 |---|---|---|
 | **The relay** | the hub | Holds one connection from each machine and one from the phone. Keeps the machines' and the phone's public keys. Answers the hub's API: the machines and their chats, the phone's browser and device API, clips, schedules, and the names of exposed ports. |
 | **The door** | the hub | The tunnel carried over WebSockets, so the hub can sit behind an ordinary HTTPS edge such as a Cloudflare Tunnel, optionally with Cloudflare Access in front. The same tunnel also runs as plain TCP on a private network. It also answers the app's `/go/` links. |
-| **`otto-device`** | each machine | The one service a machine keeps running: a systemd unit on Linux, a launchd agent on macOS. It holds the machine's link to the hub, and serves the machine's chats, files, terminal, status, desktop, `otto exec` and exposed ports over it. |
+| **`otto-device`** | each machine | The installed service runs `otto daemon` under systemd on Linux or launchd on macOS. It holds the machine's link to the hub, and serves the machine's chats, files, terminal, status, desktop, `otto exec` and exposed ports over it. |
 | **The `otto` CLI** | each machine | What agents, people and scripts run. It reaches the hub through the machine's own link. |
 | **Adapters** | each machine | Per-agent setup for Claude Code and Codex: where the instructions go, how a session is named, what is allowed without asking. |
-| **Chat providers** | each machine | A command another agent ships, named in the machine's config, that lists, opens, starts and messages that agent's chats, answering in JSON. OpenCode's chats come in this way. |
-| **The Otto app** | the phone | Holds the phone's link. Lists every machine's chats, shows the second screen over any app, runs the browser that agents drive, opens Otto links, and serves the device API (screen, taps, typing, installs, logs). |
-| **The artifact hub** | the hub | Keeps every version of what agents publish, and renders previews. Machines publish to it and fetch from it through their own link. |
+| **Chat providers** | each machine | A command another agent ships, named in the machine's config, that lists, opens, starts and messages that agent's chats, answering in JSON. OpenCode is one example. |
+| **The Otto app** | the phone | Holds the phone's link. Shows chats from supported machines, shows the second screen over any app, runs the browser that agents drive, opens Otto links, and serves the device API (screen, taps, typing, installs, logs). |
+| **The artifact hub** | the hub | A separate service, outside this checkout, stores versions and renders previews. Machines publish to it and fetch from it through their own link. |
 | **Bots and schedules** | a machine you choose | A long-running agent on Telegram, the voice assistant, and prompts that run at a set time. The relay reaches them over that machine's link. |
+
+## Sessions and memory
+
+The phone asks the relay for a machine’s sessions. The device queries the installed agents and any configured providers. For a new chat it advertises which agents can start one. The app can also request the project folders for that agent.
+
+A [memory search](https://getotto.sh/docs/cli/#agent-memory) uses the same machine connection. The agent-specific readers inspect local files. Each machine maintains its own change log and the last position each local agent read from each log.
 
 ## The tunnel
 
 *Diagram: A machine and the hub. The machine keeps one control link open to the hub, and opens separate pipes for files over HTTP, the terminal over a WebSocket and the desktop over VNC. The machine dials out; the hub never dials.*
 
-- **Every connection is outbound.** A machine or the phone dials the hub; the hub never dials back. Nothing listens on a machine or on the phone.
+- **Every connection is outbound.** A machine or the phone dials the hub; the hub never dials back. The phone and machines need no public listening ports.
 - **One control link, many pipes.** Each peer keeps one control link open. When the hub needs to reach something on a peer, it asks over the control link, and the peer opens a fresh pipe back to the hub. The pipe is a raw byte stream.
 - **Standard protocols ride inside.** Chrome DevTools for the phone's browser, plain HTTP for the device API and files, WebSockets for the terminal, VNC for desktops. The tunnel doesn't parse any of them.
 - **Two carriers, one tunnel.** Over the internet each connection is one WebSocket (`/link` for a control link, `/pipe` for a pipe) with TLS from the HTTPS edge. On a private network the same connections are plain TCP. Moving from one to the other changed nothing inside the pipes.
-- **Every link is authenticated before it carries anything.** A machine signs a fresh challenge with its key, and the phone signs one with its own key, kept in the Android Keystore. See the [security model](https://getotto.sh/docs/security/).
+- **Every link is authenticated before it carries anything.** A machine signs a fresh challenge with its key, and current Android clients sign with a key in the Android Keystore. Enable `require_key` to refuse older token-only connections. See the [security model](https://getotto.sh/docs/security/).
 - **The desktop goes direct when it can.** The app and the machine set up a WebRTC connection through the hub, then stream the desktop straight between them, encrypted end to end. When no direct path exists (both behind strict NATs, or UDP blocked), the desktop goes through the hub's pipe as before.
 
 ## What happens when…
@@ -231,12 +476,12 @@ Links to a folder, a terminal window, a desktop, a chat or a tab of the phone's 
 2. The hub keeps which machine and port that name stands for. The first machine to ask gets a name.
 3. You open `https://preview.example.com` in any browser. The login in front of your hub checks you first.
 4. The relay asks the machine, over its link, for a pipe to port 3000, and passes HTTP and WebSockets through it.
-5. `otto-device` connects the pipe only if that machine exposed that port itself. The hub can reach nothing else on the machine.
+5. `otto-device` connects the pipe only if that machine exposed that port itself. Other ports remain unavailable through this route.
 
 ### …a schedule fires at 02:00
 
-1. The hub is awake, so it holds the schedule.
-2. If the schedule names a machine that is asleep, the hub wakes it if it can.
+1. The bots service checks the schedule in its configured timezone.
+2. If the target machine is asleep, waking it requires a separate wake service.
 3. The prompt runs there as a fresh chat, or as a message into an existing one.
 4. The run reports back with `otto send`, for example on Telegram.
 
@@ -265,8 +510,8 @@ Every machine offers the same components, one interface each, with a per-platfor
 | `mcp` | the eyes MCP server (screenshots, inline) |
 | `android` | the Otto app: Chats, second screen, browser, device API, files, voice |
 | `web` | the web pages the app shows (terminal, desktop), and the UI for desktop browsers |
-| `adapters` | per-agent setup: Claude Code, Codex |
-| `install` | service units, desktop providers (Linux and macOS), an example config |
+| `adapters` | session and memory adapters for Claude Code, Codex and Antigravity |
+| `install` | package installer, service units, desktop providers and example configuration |
 
 The relay, the device service and the CLI are TypeScript on Node 22. The app is Kotlin with Jetpack Compose.
 
@@ -275,310 +520,76 @@ The relay, the device service and the CLI are TypeScript on Node 22. The app is 
 
 # Security model
 
-Otto lets software on your machines tap your phone's screen, use your logged-in browser and run commands on your other machines. That is as dangerous as it sounds, so security is the core of the design, not a layer on top.
+Treat the hub, paired phone, connected machines and software running under your Otto user as one trusted environment. A connected machine can use signed-in browser sessions, interact with the phone and run commands on other machines.
 
 ## In short
 
-- **Nothing listens.** Machines and the phone dial out to the hub. The hub itself opens no connections.
-- **Keys, not passwords.** Each machine has its own Ed25519 key, and the phone has its own key in the Android Keystore. No private half ever leaves its device.
-- **You approve every machine**, on your phone, after matching six digits.
-- **The phone can look, but not run.** The app can open a machine's files, terminal and desktop. It can't run commands on a machine, remove machines or mint invites.
-- **No provider credentials, ever.** Otto never holds, proxies or reads them.
-- **The gaps are listed**, at the end of this page.
+- Enroll only machines you control. **Remote execution is on by default.** Set `exec = false` under `[device]` on a target machine to disable the direct execution endpoint. Restart the device service after changing its configuration.
+- Protect the hub and its HTTPS proxy. The hub can read traffic it relays, including file contents and terminal sessions.
+- Keep pairing links, QR codes and invites private. Check the machine name and six digits before approving a request.
+- Limit Android permissions to the features you use. Turn off the handle to disconnect the phone when you’re done.
 
 ## What it protects against
 
-| Threat | What stops it |
+| Situation | Protection and limits |
 |---|---|
-| **Someone on the internet who reaches the hub** | Without a machine's private key or the phone's key they can't link or use anything. All they can do is ask to join, which puts a prompt on your phone that you deny. With Cloudflare Access in front of the door, they don't reach the hub at all. |
-| **Another user on the same machine, or a compromised web app running there** | Otto's local ports refuse every user but Otto's own. |
-| **A machine you didn't add** | Being on the same network doesn't get a machine onto your hub. You approve every new machine. |
-| **The app turned against your machines** | From the phone you can open a machine's files, terminal or desktop, where you see what's happening. The app can't run commands on a machine, remove machines or let new ones in silently. |
-
-**What it doesn't try to stop:** someone who already controls your hub or your phone. Those are the keys; whoever holds them holds everything.
+| A stranger reaches the door | The relay authenticates connections. A new machine can request enrollment. The owner can reject it or let it expire. Rate limiting belongs at the edge. |
+| Another user on a computer connects to the local API | Otto checks the connecting process’s user on supported systems. The service user and root are trusted. |
+| An approved machine is lost | Run `otto devices rm <name>` on the hub to remove its key and drop its link. Review any other credentials that machine could access. |
+| Someone controls an enrolled machine or the phone | Device authentication cannot distinguish them from you. An interactive terminal, a desktop, or an agent that can run commands can change a machine. |
 
 ## Machines: keys, not passwords
 
-*Diagram: A new machine runs otto setup and shows six digits, 482 913. It sends only its public key to the hub. The hub asks the owner's phone, which shows "laptop wants to join your hub" with the same six digits and Approve and Deny buttons.*
+*Diagram: A new machine displays six digits during setup. The hub receives its public key and asks the owner to check the same digits on the phone before approving.*
 
-- **Each machine makes its own Ed25519 key** at `otto setup`. The private half sits in a file only the machine's user can read. The hub keeps only the public half.
-- **Every link starts with a challenge.** The hub sends a fresh random nonce, the machine signs it, and the hub checks the signature against the key it kept. No secret crosses the wire, so a recorded session is useless to anyone who replays it.
-- **Joining needs you.**
-    - A new machine sends its public key and asks to join.
-    - Your phone shows "*laptop* wants to join your hub", with six digits derived from that key.
-    - The machine prints the same six digits, so you can tell it's the machine in front of you and not someone else who asked at the same moment.
-    - You approve or deny on the phone, or with `otto devices approve` on the hub.
-    - An unanswered ask lapses after 10 minutes, and at most five can wait at once, so nobody can flood your phone.
-- **Without your phone at hand,** a machine can join with an invite code. `otto devices invite` on the hub gives a one-use code that expires in 30 minutes. The hub keeps only the code's hash.
-- **Taking over a name needs approval too.** The phone's prompt says the machine replaces an existing one. Once you approve, the old key stops working and its link is dropped at once.
-- **Removing a machine** (`otto devices rm`, on the hub only) forgets its key and drops its link.
+Each machine makes an Ed25519 key at `otto setup`. The private key stays on the machine. The hub checks the signature on a fresh challenge each time the machine links.
+
+- **Approval.** Compare the six digits derived from the public key on both screens. Approve on the phone or use `otto devices joins` and `otto devices approve <id>` on the hub. Requests expire after ten minutes.
+- **Invitation.** A single-use code from `otto devices invite` allows a machine to join without the phone prompt. It expires after 30 minutes.
+- **Replacement.** Approving a replacement for an existing machine name invalidates the previous key and disconnects the old machine.
 
 ## The phone
 
-- The phone pairs with a link the hub prints (`otto pair`, or a QR code). The link carries a random token.
-- On its first link, the app makes a P-256 key pair in the Android Keystore (in StrongBox where the phone has one). The private half can't be copied off the phone. The hub keeps the public half if the token is right.
-- From then on the hub sends a fresh challenge on every link, and the app signs it, the way a machine does. With `[phone] require_key = true` the token alone gets nobody in: it only lets a new phone enroll, and can be changed after.
-- Everything the app asks of the hub goes through pipes opened on that authenticated link. The hub's API isn't reachable any other way.
-- Agents reach the phone's browser and screen only through the hub. The phone listens on nothing.
+The pairing link contains an enrollment token and can also contain credentials for your HTTPS edge. The Android app generates a P-256 key in the Android Keystore and proves possession by signing a challenge. The relay accepts an unknown public key with a valid enrollment token.
+
+Set `require_key = true` under `[phone]` to reject clients that only present a token. **A valid token can still enroll a new key.** After enrollment, rotate the token and restart the relay to invalidate old links. Rotation leaves enrolled keys intact. Review the hub’s phone key registry if a link has been exposed.
 
 ## The wire
 
-- **The door uses TLS**, as WebSockets behind the hub's HTTPS edge.
-- **It has no login page in front of it, on purpose.** Phones and machines aren't browsers, and each proves who it is with its own key.
-- **It can sit behind Cloudflare Access** with service tokens: a pair of headers for each machine and one for the phone, sent before anything else. Then only your own clients reach the relay at all. A leaked token alone still gets no one in, because the relay checks the key behind it.
-- **The hub sees each peer's real address**, so its log says who connected from where.
-- **The hub opens no connections.** Everything dials in, so the hub's own outbound traffic can be blocked outright. The reference deployment does block it.
+Use WebSockets over TLS for an internet-facing door. The machine and phone initiate outbound connections. The relay also supports plain TCP on a private network that provides its own encryption.
+
+An optional access proxy can check service tokens before passing WebSockets to the relay. For apps published with [otto expose](https://getotto.sh/docs/cli/#exposed-ports), the proxy must authenticate the user, discard any incoming identity header and supply the verified identity itself. Keep the upstream listener private.
 
 ## Who may do what
 
-| | the phone (app) | a machine (its CLI) | the hub itself |
-|---|---|---|---|
-| see machines and their chats; start or message a chat | yes | yes | yes |
-| a machine's files, terminal, desktop and status | yes | | |
-| `otto exec` on a machine | **no** | yes, on any other machine | yes |
-| the phone's browser and screen | | yes | yes |
-| approve or deny a joining machine | yes | | yes |
-| invite codes; remove a machine | | | yes |
+These are direct routes. A shell or a chat with an agent may provide additional access.
 
-A port that a machine exposed (`otto expose`) is reached from a browser, not from this table's clients. It sits behind the login in front of your hub.
+| Operation | Phone | Machine CLI | Hub CLI |
+|---|---|---|---|
+| List machines and chats, start or message a session | Yes | Yes | Yes |
+| Browse files, terminal, desktop and status in the app | Yes | — | — |
+| Call the remote `exec` endpoint | No | Yes | Yes |
+| Use the phone browser and screen via CLI | — | Yes | Yes |
+| Approve or deny a join | Yes | No | Yes |
+| Issue an invite or remove a machine | No | No | Yes |
 
 ## On each machine
 
-- **Local ports answer only Otto's own user.** For each connection, Otto asks the kernel which user opened it (`/proc/net/tcp` on Linux, `lsof` on macOS). Anyone else gets a 403, including a web app running as another user on the same box. There is no token to leak, because the kernel itself is the check.
-- **Each component can be turned off** per machine: `exec`, `files`, `terminal`, `status` and the desktop.
-- **Files are read-only**, and limited to the user's home folder.
-- **Any of your machines may run `otto exec` on any other.** The relay tells the target which machine is asking, and only a machine whose key you approved gets that far. There is no per-machine allow list: the assistant needs every machine anyway, and it can already start a chat on any of them. `[device] exec = false` turns exec off on one machine; removing a machine cuts it off everywhere.
-- **`otto exec` is logged on the machine that runs it**: who asked, the command, the folder and the exit code. It has a time limit, and its output is capped.
-- **Only ports a machine exposed are reachable.** The list lives on the machine, written by `otto expose` there, never by the hub. The hub asks for a port, and the machine refuses any port not on its list.
-- **A desktop's password never leaves its machine.** The device logs in to its own VNC server and hands the app a session that needs no password.
-- **A Mac's lock screen unlocks with your fingerprint.** The Mac hands out a one-time challenge; the app signs it with a Keystore key that works only right after your fingerprint or PIN; the Mac checks it against the one key it trusts, then types its own password. The password stays on the Mac.
-- **A link never runs anything.** An Otto link only opens a place in the app. `otto terminal fill` types a command at a prompt, but the Enter is yours.
+- The device’s local API checks connection ownership with `/proc/net/tcp` on Linux or `lsof` on macOS. Programs running as the same user share that user’s access.
+- The Files view is read-only and rooted in the user’s home folder. Files, terminal, status, chats and remote execution have separate settings. Desktop sharing needs a configured VNC server. See [device components](https://github.com/chinmayjx/otto/blob/main/docs/device-components.md).
+- Any enrolled machine may use `otto exec` on another machine that allows it. The target logs the caller, command, folder and exit code. Keep secrets out of command arguments.
+- The desktop password stays on its machine. A direct WebRTC desktop stream is encrypted end to end. A desktop that falls back to a relay pipe shares the relay’s trust boundary.
+- A terminal link opens a window. `otto terminal fill` types text before the link is created and leaves Enter to the user. Other commands can still run through the remote execution endpoint if enabled.
 
 ## The agents
 
-- Otto never holds, proxies or reads a provider's credentials. Each agent runs on its own subscription, signed in its own way.
-- Adapters allow as little as possible without a prompt. For Claude Code that is `otto send` alone, so a chat nobody is watching can still reply. Every other `otto` command goes through the agent's own permission checks.
+Otto works with agents signed in on your machines. Agent permissions and the operating system determine what those processes can do. The Claude Code setup allows `otto send` without a prompt and installs the screenshot MCP server. The separate Codex setup enables network access in its workspace-write sandbox. Review [the adapters](https://github.com/chinmayjx/otto/tree/main/adapters) before using them.
 
-## The hub, as the author runs it
+Treat [memory reads](https://getotto.sh/docs/cli/#agent-memory) like access to private notes. Memories, instruction files and change logs can contain sensitive information. An agent can send what it reads to its provider.
 
-The hub is a small cloud machine. Each piece on it runs in its own gVisor sandbox:
-
-- **The relay** has a read-only root, no Linux capabilities, a memory cap, its own network, and no outbound connections at all.
-- **The HTTPS edge** (Caddy and a Cloudflare Tunnel) can reach only the services it fronts.
-- **No sandbox** can reach the host or the cloud's instance-metadata endpoint.
-- **Secrets** are passed in as environment variables, never written into an app's folder.
+Optional integrations have their own credentials. For example, the Telegram bot stores its token locally. OpenAI realtime voice can use a configured API key or the machine’s Codex sign-in. See [bots and voice](https://github.com/chinmayjx/otto/blob/main/docs/bots.md).
 
 ## What isn't solved yet
 
-A security model is only as good as its list of gaps, so here they are.
-
-| Gap | Next step |
-|---|---|
-| **Every machine you approve can run commands on every other.** | Asking on the phone before a machine runs a command on another. |
-| **Exposed ports rely on the login in front of the hub** (Cloudflare Access today), not on a sign-in of Otto's own. Only you can get in; sharing an app with someone else isn't built. | Otto's own sign-in, with accounts and an allow list per app. |
-| **The door does no rate limiting of its own**, beyond what the edge in front of it does. | Limits in the relay. |
-| **Files and the terminal aren't encrypted past the hub.** They are encrypted on the wire, but the hub can read them. The desktop over WebRTC is end to end already. | It's your hub, but it is one more place to protect. |
-| **The app's access to the phone is all or nothing.** | Permission levels: the phone's browser without its screen, or its screen without installs. |
-
-
----
-
-# Set it up
-
-Three places: the hub, each machine, the phone. Otto is early, and parts of this are still done by hand.
-
-## 1. The hub
-
-Any small machine that stays on. It needs Node 22 or newer.
-
-```sh
-git clone https://github.com/chinmayjx/otto && cd otto
-npm ci && npm run build
-```
-
-- Set `[relay] door_port` in `~/.config/otto/config.toml` (see `install/config.example.toml`).
-- Run the relay as a service (`install/otto-relay.service`) behind your HTTPS edge, for example Caddy or a Cloudflare Tunnel.
-- Optionally, put Cloudflare Access in front of the door, with a service token for each machine and one for the phone. A machine keeps its token in `~/.config/otto/door-access` (`CF_ACCESS_CLIENT_ID=…` and `CF_ACCESS_CLIENT_SECRET=…`); the phone gets its own at pairing.
-
-The hub needs no inbound port other than the door, and no outbound access at all.
-
-## 2. Each machine
-
-Linux or macOS, with a checkout built the same way.
-
-```sh
-otto setup --hub wss://door.example.com
-```
-
-- The machine makes its key and asks to join.
-- Your phone shows "*name* wants to join your hub" with six digits. The machine prints the same six. If they match, tap Approve.
-- Setup then installs `otto-device` as a service: systemd on Linux, launchd on macOS.
-
-Without the phone at hand, make a one-use code on the hub and join with it:
-
-```sh
-otto devices invite                                          # on the hub
-otto setup --hub wss://door.example.com --code ABCDE-FGHJK   # on the machine
-```
-
-## 3. The phone
-
-Install the Otto app on Android, then open the link that `otto pair` prints on the hub. `otto pair --qr` shows it as a QR code.
-
-On its first link the app makes its own key in the Android Keystore, and the hub keeps the public half. Once your phone has enrolled, set `[phone] require_key = true` on the hub, so the pairing token alone no longer gets anyone in.
-
-The app opens Otto links (`https://door.example.com/go/…`) once its build lists your door's host (`otto.extraLinkHosts` in `android/local.properties`) and you turn them on under Settings → Apps → Otto → Open by default.
-
-## Using it
-
-```sh
-otto devices                                     # each machine: online or not, since when, its agents
-otto sessions list --device all                  # every online machine's chats
-otto sessions send --device laptop <chat> "…"     # a message into one
-otto sessions start --device laptop --cwd ~/code/app "…"   # a new chat there, in the background
-otto exec --device laptop -- 'ls ~/code'          # a command there: its output here
-otto link file ~/code/app/report.pdf             # a link that opens the file in the app
-otto expose 3000 --name preview                  # https://preview.example.com serves port 3000 here
-```
-
-`[device] exec = false` in a machine's `~/.config/otto/config.toml` stops other machines running commands on it.
-
-## Another agent's chats
-
-Claude Code, Codex and Antigravity chats show up on their own. For any other agent, name a *chat provider* in the machine's config: a command that agent's maker ships, or one you write.
-
-```toml
-[providers.opencode]
-label = "OpenCode"
-command = "node /path/to/otto-provider.mjs"
-```
-
-Otto runs `<command> list`, `open <id>`, `send <id>` and `start --cwd <dir>`, gives a message's text on stdin, and reads one JSON object from stdout. A failure is a non-zero exit, with the reason on stderr. The [`otto` command](https://getotto.sh/docs/cli/#chat-providers) page has the shapes.
-
-Then see [the `otto` command](https://getotto.sh/docs/cli/) for everything else.
-
-
----
-
-# The `otto` command
-
-One command is Otto's whole interface for agents, people and scripts. An agent learns it from `otto help`. This page groups the commands by what they reach.
-
-## The phone's browser
-
-A real browser on your phone, signed in as you. Each agent session works in its own named tab group.
-
-| Command | What it does |
-|---|---|
-| `otto browser open <url> [--new] [--name N]` | Open a page, and print the tab's link. `--name` names the session's tab group, so you can find it. |
-| `otto browser name <2-3 words>` | Rename the group as the task moves on. |
-| `otto browser snapshot` | The page as an accessibility tree, with a reference such as `e12` for each element. |
-| `otto browser click <ref>` · `type <ref> <text>` · `press <key>` | Act on an element. |
-| `otto browser wait` · `back` · `eval <js>` | Wait for text, go back, run JavaScript. |
-| `otto browser screenshot [--full]` | Save a PNG and print its path. |
-| `otto browser tabs [select N \| close N \| new]` | Every tab, by group. An agent can work in any tab, including one of yours. |
-
-## The phone itself
-
-| Command | What it does |
-|---|---|
-| `otto phone screenshot` · `ui` | The screen as an image, or as one line per element with its bounds. |
-| `otto phone tap` · `longpress` · `swipe` · `type` · `paste` · `key` | Touch and type. Targets can be coordinates, text, an id or a description. |
-| `otto phone launch <package>` · `current` · `packages` · `appinfo` · `info` | Open and inspect apps, and the phone. |
-| `otto phone install <file.apk>` · `uninstall` · `forcestop` | Install the app the agent just built. |
-| `otto phone logcat [--package P]` | Read its logs. |
-| `otto phone wait --text T` | Wait for something to appear or go. |
-| `otto phone termux <command>` | Run a command in Termux on the phone, and get its output and exit code. |
-
-`otto phone key back` is refused on a web page unless asked for explicitly, because it would leave the page and can end a session such as a checkout.
-
-## The second screen and artifacts
-
-| Command | What it does |
-|---|---|
-| `otto show <url>` | Open a page in the second screen, over whatever app you're in. |
-| `otto artifact publish <file> --title "…"` | Publish a report, a deck, a PDF or a page to your hub, and print its link. `--artifact <id>` adds the next version; every version is kept. |
-| `otto artifact get <id\|link> [--version N] [--out PATH]` | Fetch an artifact's file back, saved under its own name. |
-| `otto artifact list [query]` · `rm <id>` | Find or remove artifacts. |
-| `otto clip <id>` | Read a clip: parts of the screen or of an artifact that you collected on the phone, with your notes. |
-
-## Links into the app
-
-Each prints an https link on your hub that opens the Otto app at that place. A link only takes you somewhere; it never runs anything.
-
-| Command | What it does |
-|---|---|
-| `otto link file <path>` | A folder opens in Files, a file in the viewer. |
-| `otto link terminal [session:@id]` | The Terminal, at that tmux window. |
-| `otto link desktop` | The Desktop. |
-| `otto link chat <id> [--agent A]` | A chat, woken first if it's asleep. |
-| `otto link tab <tab id>` | A tab of the phone's browser. |
-| `otto link … --device <name>` | The same, on another machine. |
-| `otto terminal fill "<command>"` | Type a command at a prompt in this machine's terminal, without pressing Enter, and print that window's link. You check it and press Enter: good for `sudo` and passwords. |
-
-The links look like `https://door.example.com/go/files?machine=laptop&path=%2Fhome%2Fme%2Fnotes.md`. Every value is URL-encoded whole, so they are easy to write by hand too.
-
-## Your machines
-
-| Command | What it does |
-|---|---|
-| `otto devices` | Each machine: online or offline, since when, its agents. |
-| `otto sessions list --device <name\|all>` | That machine's chats, from every agent. |
-| `otto sessions send --device <name> <chat> "…"` | A message into a chat: live if it's running, otherwise the chat is continued or woken first. |
-| `otto sessions start --device <name> [--agent A] --cwd <dir> "…"` | A new chat there, in the background. |
-| `otto sessions open --device <name> [--agent A] <chat>` | Make a chat ready to answer (its server started), and print its link. |
-| `otto servers [--device <name>]` · `start <folder>` · `stop <folder>` | Claude's Remote Control servers on a machine: list, start or stop one. |
-| `otto exec --device <name> -- '<command>'` | Run a command on another machine. Its output comes back, and its exit code becomes `otto`'s. Any machine on your hub may do this; `[device] exec = false` turns it off on one. |
-| `otto setup --hub <hub> [--code C]` | Make this machine a device on the hub. |
-| `otto devices invite` · `joins` · `approve` · `deny` · `rm` | On the hub: let machines in, or remove them. |
-
-## Exposed ports
-
-A port on a machine, at a web address of its own, through the hub and behind its login.
-
-| Command | What it does |
-|---|---|
-| `otto expose <port> [--name N]` | `https://N.<your domain>` serves that port on this machine. Without `--name`, the name is `<machine>-<port>`. Asking again moves the name to the new port. |
-| `otto expose --list` | Every exposed name: its address, machine and port. |
-| `otto unexpose <name>` | Take the name back. |
-
-Only ports that a machine exposed itself are reachable. HTTP, event streams and WebSockets all pass through.
-
-## Chat providers
-
-Claude Code, Codex and Antigravity are built in. Any other agent's chats come in through a command named in a machine's config:
-
-```toml
-[providers.opencode]
-label = "OpenCode"
-command = "node /path/to/otto-provider.mjs"
-```
-
-Otto runs `<command> <verb> …`, gives a message's text on stdin, and reads one JSON object from stdout. A failure is a non-zero exit, with the reason on stderr.
-
-| Verb | Answers |
-|---|---|
-| `list [--since MS]` | `{sessions: [{id, title?, name?, cwd?, lastActive, state, url?, wake?}]}`. `state` is `busy`, `idle` or `not running`; `wake` means opening it first needs `open`. |
-| `send <id>` | `{how?, detail?}` |
-| `start --cwd DIR [--name N]` | `{id, name?, cwd?, detail?}` |
-| `open <id>` | `{url}`: whatever it takes for the chat to answer, then its link. |
-
-The provider keeps its own server running. Otto never starts or stops anything but the command.
-
-## Messages and schedules
-
-| Command | What it does |
-|---|---|
-| `otto send telegram "…"` | Message you on Telegram. `--file` sends a file. |
-| `otto send otto_voice "…"` | Spoken if you're on a call, otherwise a notification. |
-| `otto send notify "…"` | A notification on the phone. |
-| `otto channel log <channel>` | What was sent and received there, and by whom. |
-| `otto schedule add <name> --at HH:MM --prompt "…"` | Run a prompt at a time, as a fresh chat. Also `--cron` and `--once`. |
-| `otto schedule add … --device <name>` | Run it on that machine. A machine that's asleep is woken if it can be. |
-| `otto schedule list` · `runs` · `pause` · `rm` | Manage schedules and read what each run did. |
-| `otto bot add <name> --channel telegram` | A long-running agent you text on Telegram. |
-
-## Why a CLI
-
-Any agent with a shell can run a command, the help text is the documentation, and a person can run exactly what the agent ran. See [design decisions](https://getotto.sh/docs/design/).
+There’s no per-peer allow list for remote commands, and the hub can read relayed data. Android permissions apply to the app as a whole. The browser’s tab groups help identify sessions but do not isolate them. Use a separate environment for workloads you wouldn’t trust with these capabilities.
 

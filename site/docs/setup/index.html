@@ -4,84 +4,114 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Set it up · Otto docs</title>
-    <meta name="description" content="Setting up the hub, each machine and the phone." />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="description" content="Run the hub, pair Android, install a Linux or macOS package and verify the connection." />
+    <link rel="icon" href="../../assets/otto.svg" />
     <meta property="og:title" content="Set it up · Otto docs" />
-    <meta property="og:description" content="Setting up the hub, each machine and the phone." />
+    <meta property="og:description" content="Run the hub, pair Android, install a Linux or macOS package and verify the connection." />
     <link rel="canonical" href="https://getotto.sh/docs/setup/" />
     <link rel="alternate" type="text/markdown" href="https://getotto.sh/docs/setup.md" title="This page as Markdown" />
     <link rel="alternate" type="text/plain" href="https://getotto.sh/llms-full.txt" title="All of Otto's documentation as one text file" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="../../style.css?v=10" />
+    <link rel="stylesheet" href="../../style.css?v=11" />
   </head>
-  <body>
-    <svg class="defs" width="0" height="0" aria-hidden="true"><defs><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="360" height="670"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs></svg>
-    <header class="bar">
-      <a class="mark" href="../../"><span class="mark-handle" aria-hidden="true"></span>Otto</a>
-      <nav>
+  <body class="reading">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="bar wrap">
+      <a class="mark" href="../../"><img src="../../assets/otto.svg" width="37" height="37" alt="">Otto</a>
+      <nav aria-label="Main">
         <a href="../../docs/">Docs</a>
-        <a href="../../#install">Set it up</a>
-        <a href="https://github.com/chinmayjx/otto">GitHub</a>
+        <a href="../../docs/setup/">Set it up</a>
+        <a class="wide" href="https://github.com/chinmayjx/otto">GitHub ↗</a>
       </nav>
     </header>
     <div class="docs">
-      <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/">Security model</a><a href="../../docs/setup/" aria-current="page">Set it up</a><a href="../../docs/cli/">The otto command</a></nav>
-      <main class="doc">
+      <nav class="docs-nav" aria-label="Documentation"><a href="../../docs/">Overview</a><a href="../../docs/setup/" aria-current="page">Set it up</a><a href="../../docs/cli/">The otto command</a><a href="../../docs/design/">Design decisions</a><a href="../../docs/architecture/">Architecture</a><a href="../../docs/security/">Security model</a></nav>
+      <main class="doc" id="main">
 <h1 id="set-it-up">Set it up</h1>
-<p>Three places: the hub, each machine, the phone. Otto is early, and parts of this are still done by hand.</p>
-<h2 id="1-the-hub">1. The hub</h2>
-<p>Any small machine that stays on. It needs Node 22 or newer.</p>
-<pre><code class="language-sh">git clone https://github.com/chinmayjx/otto &amp;&amp; cd otto
-npm ci &amp;&amp; npm run build
+<p>Start with one always-on hub, one Android phone and one computer that runs your agent. This guide uses a separate Linux hub with an HTTPS reverse proxy. Replace <code>door.example.com</code> with your own hostname throughout.</p>
+<details class="contents"><summary>On this page</summary><a href="#1-run-the-hub">1. Run the hub</a><a href="#2-pair-android">2. Pair Android</a><a href="#3-install-on-a-linux-machine-or-mac">3. Install on a Linux machine or Mac</a><a href="#if-something-is-missing">If something is missing</a></details>
+<h2 id="1-run-the-hub">1. Run the hub</h2>
+<p>On the hub, use Git, Node.js 22 or newer and npm. Run the relay and its local CLI as the same user. The machine package only contains the client side, so build the relay from source.</p>
+<pre><code class="language-sh">git clone https://github.com/chinmayjx/otto
+cd otto
+npm ci
+npm run build
 </code></pre>
+<p>For a fresh install, create a private pairing token. Keep an existing token if you already have one.</p>
+<pre><code class="language-sh">mkdir -p ~/.config/otto
+(umask 077 &amp;&amp; set -C &amp;&amp; openssl rand -hex 32 &gt; ~/.config/otto/token)
+</code></pre>
+<p>Add these settings to <code>~/.config/otto/config.toml</code>. If the file exists, merge the keys into their respective sections.</p>
+<pre><code class="language-toml">[relay]
+tailnet_host = &quot;127.0.0.1&quot;
+door_host = &quot;127.0.0.1&quot;
+door_port = 9403
+
+[phone]
+box = &quot;door.example.com&quot;
+door_url = &quot;wss://door.example.com&quot;
+require_key = true
+</code></pre>
+<p>Start the relay from the repository root.</p>
+<pre><code class="language-sh">node box/relay/dist/main.js
+</code></pre>
+<p>Keep it running. For a persistent Linux service, adapt <a href="https://github.com/chinmayjx/otto/blob/main/install/otto-relay.service">otto-relay.service</a> to your user, Node binary and checkout path.</p>
+<p>Point your DNS record at the HTTPS proxy. Forward the door hostname to <code>127.0.0.1:9403</code> on the same host, including WebSocket upgrades for <code>/link</code> and <code>/pipe</code> and ordinary requests for <code>/go/</code>. For example, in a Caddyfile on the hub with a publicly resolvable domain:</p>
+<pre><code class="language-text">door.example.com {
+    reverse_proxy 127.0.0.1:9403
+}
+</code></pre>
+<p>Keep the local API and plain TCP ports private. The relay checks device keys. An interactive login page in front of the WebSockets will block the app. If you also use Cloudflare Access, configure service tokens before pairing. See the <a href="https://github.com/chinmayjx/otto/blob/main/install/config.example.toml">config example</a> and <a href="../security/">security model</a>.</p>
+<h2 id="2-pair-android">2. Pair Android</h2>
+<p>Build the app on a development computer from the same checkout revision. You’ll need JDK 17 or newer, Android SDK 35 and an Android 12+ phone. Set <code>sdk.dir</code> in <code>android/local.properties</code> if needed. From the repository root:</p>
+<pre><code class="language-sh">cd android
+./gradlew assembleRelease -Potto.extraLinkHosts=door.example.com
+</code></pre>
+<p>Install <code>app/build/outputs/apk/release/app-release.apk</code> on the phone. The release variant handles <code>otto://</code> pairing links. It uses the debug signing key unless you <a href="https://github.com/chinmayjx/otto/tree/main/android">configure release signing</a>. Keep the same signing key for updates.</p>
+<p>From another terminal in the <strong>hub checkout</strong>, generate the pairing link. Install <code>qrencode</code> for the QR option or omit <code>--qr</code> to print just the link.</p>
+<pre><code class="language-sh">node cli/dist/main.js pair --qr
+</code></pre>
+<ol>
+<li>Scan the code or open the private link on the phone. Check the host and confirm pairing. Keep the link secret. Its token can enroll a new phone.</li>
+<li>Open Otto and follow the prompts for the overlay and accessibility service. Review what each permission allows. APK installs and log access are separate options.</li>
+<li>In Android settings, open <strong>Apps → Otto → Open by default</strong> and enable the door hostname. Turn on the Otto handle and check the connection in the app.</li>
+</ol>
+<p>The app creates a signing key in the Android Keystore. With <code>require_key = true</code> the relay requires a signed connection. The token still authorizes enrollment of new keys. See <a href="../security/#the-phone">phone authentication</a>.</p>
+<h2 id="3-install-on-a-linux-machine-or-mac">3. Install on a Linux machine or Mac</h2>
+<p>Build a package on a computer with the <strong>same OS and CPU architecture</strong> as the target. In a fresh checkout, install dependencies with <code>npm ci</code> first. Run this from the repository root with Node.js 22+:</p>
+<pre><code class="language-sh">node tools/package.mjs
+</code></pre>
+<p>Copy the matching archive from <code>dist-packages/</code> to the target computer and unpack it. Inside the extracted directory, run:</p>
+<pre><code class="language-sh">./install.sh
+export PATH=&quot;$HOME/.local/bin:$PATH&quot;
+otto help
+</code></pre>
+<p>The package includes Node, the CLI, the device service, adapters and desktop helpers. The target needs neither Node nor a checkout. Add <code>~/.local/bin</code> to your shell’s PATH permanently if needed. For a local build and install on the same computer, <code>node tools/package.mjs --install</code> combines these steps.</p>
+<h3 id="join-the-hub">Join the hub</h3>
+<p>Read <a href="../security/">what a connected machine can access</a> before enrolling it. The default setup also configures Claude Code for this user. Add <code>--no-agents</code> to leave agent settings alone.</p>
+<pre><code class="language-sh">otto setup --hub wss://door.example.com --name laptop
+</code></pre>
+<p>Match the six digits on your phone and the computer before approving. Setup writes the device configuration and starts <code>otto daemon</code> through systemd on Linux or launchd on macOS. On Linux, follow any printed service installation instructions if sudo needs a password.</p>
+<p>Without the phone, run <code>node cli/dist/main.js devices joins</code> and then <code>node cli/dist/main.js devices approve &lt;id&gt;</code> on the hub after checking the digits. Alternatively, create a single-use code with <code>node cli/dist/main.js devices invite</code> on the hub and append <code>--code &lt;code&gt;</code> to the setup command. Codes expire after 30 minutes.</p>
+<h3 id="check-the-connection">Check the connection</h3>
+<p>On the enrolled machine, sign in to the agents you use and run:</p>
+<pre><code class="language-sh">otto devices
+otto sessions list --device all
+otto link file ~
+</code></pre>
+<p>Look for your machine marked online. Open the last command’s link on your phone. It should open your home folder in Files. In Chats, tap <strong>+</strong> and choose a machine, agent and project folder to start a session.</p>
+<h2 id="if-something-is-missing">If something is missing</h2>
 <ul>
-<li>Set <code>[relay] door_port</code> in <code>~/.config/otto/config.toml</code> (see <code>install/config.example.toml</code>).</li>
-<li>Run the relay as a service (<code>install/otto-relay.service</code>) behind your HTTPS edge, for example Caddy or a Cloudflare Tunnel.</li>
-<li>Optionally, put Cloudflare Access in front of the door, with a service token for each machine and one for the phone. A machine keeps its token in <code>~/.config/otto/door-access</code> (<code>CF_ACCESS_CLIENT_ID=…</code> and <code>CF_ACCESS_CLIENT_SECRET=…</code>); the phone gets its own at pairing.</li>
+<li><strong>No chats?</strong> Make sure the device service can find the installed agents on its PATH. The Android Chats list currently polls machines advertising Claude Code. If only Codex or Antigravity is installed, try <code>otto sessions list --device laptop --all</code> directly. See <a href="../cli/#chat-providers">chat providers</a> to add another agent.</li>
+<li><strong>No terminal?</strong> Install tmux and Python 3 on the machine and restart the device service. Desktop sharing needs <a href="https://github.com/chinmayjx/otto/blob/main/docs/device-components.md">platform-specific setup</a>.</li>
+<li><strong>Link opens in the browser?</strong> Check the build’s extra link hosts and Android’s supported web addresses. The hostname must match the paired door.</li>
+<li><strong>Updating a machine?</strong> Build and install a new matching archive. The installer switches the current version and restarts the service. An enrolled machine keeps its configuration.</li>
 </ul>
-<p>The hub needs no inbound port other than the door, and no outbound access at all.</p>
-<h2 id="2-each-machine">2. Each machine</h2>
-<p>Linux or macOS, with a checkout built the same way.</p>
-<pre><code class="language-sh">otto setup --hub wss://door.example.com
-</code></pre>
-<ul>
-<li>The machine makes its key and asks to join.</li>
-<li>Your phone shows "<em>name</em> wants to join your hub" with six digits. The machine prints the same six. If they match, tap Approve.</li>
-<li>Setup then installs <code>otto-device</code> as a service: systemd on Linux, launchd on macOS.</li>
-</ul>
-<p>Without the phone at hand, make a one-use code on the hub and join with it:</p>
-<pre><code class="language-sh">otto devices invite                                          # on the hub
-otto setup --hub wss://door.example.com --code ABCDE-FGHJK   # on the machine
-</code></pre>
-<h2 id="3-the-phone">3. The phone</h2>
-<p>Install the Otto app on Android, then open the link that <code>otto pair</code> prints on the hub. <code>otto pair --qr</code> shows it as a QR code.</p>
-<p>On its first link the app makes its own key in the Android Keystore, and the hub keeps the public half. Once your phone has enrolled, set <code>[phone] require_key = true</code> on the hub, so the pairing token alone no longer gets anyone in.</p>
-<p>The app opens Otto links (<code>https://door.example.com/go/…</code>) once its build lists your door's host (<code>otto.extraLinkHosts</code> in <code>android/local.properties</code>) and you turn them on under Settings → Apps → Otto → Open by default.</p>
-<h2 id="using-it">Using it</h2>
-<pre><code class="language-sh">otto devices                                     # each machine: online or not, since when, its agents
-otto sessions list --device all                  # every online machine's chats
-otto sessions send --device laptop &lt;chat&gt; &quot;…&quot;     # a message into one
-otto sessions start --device laptop --cwd ~/code/app &quot;…&quot;   # a new chat there, in the background
-otto exec --device laptop -- 'ls ~/code'          # a command there: its output here
-otto link file ~/code/app/report.pdf             # a link that opens the file in the app
-otto expose 3000 --name preview                  # https://preview.example.com serves port 3000 here
-</code></pre>
-<p><code>[device] exec = false</code> in a machine's <code>~/.config/otto/config.toml</code> stops other machines running commands on it.</p>
-<h2 id="another-agents-chats">Another agent's chats</h2>
-<p>Claude Code, Codex and Antigravity chats show up on their own. For any other agent, name a <em>chat provider</em> in the machine's config: a command that agent's maker ships, or one you write.</p>
-<pre><code class="language-toml">[providers.opencode]
-label = &quot;OpenCode&quot;
-command = &quot;node /path/to/otto-provider.mjs&quot;
-</code></pre>
-<p>Otto runs <code>&lt;command&gt; list</code>, <code>open &lt;id&gt;</code>, <code>send &lt;id&gt;</code> and <code>start --cwd &lt;dir&gt;</code>, gives a message's text on stdin, and reads one JSON object from stdout. A failure is a non-zero exit, with the reason on stderr. The <a href="../cli/#chat-providers"><code>otto</code> command</a> page has the shapes.</p>
-<p>Then see <a href="../cli/">the <code>otto</code> command</a> for everything else.</p>
-        <p class="next">Next: <a href="../../docs/cli/">The otto command</a></p>
+<p>For a first task, try <a href="../cli/#your-machines">searching sessions</a> or <a href="../cli/#the-phones-browser">opening a browser tab</a>.</p>
+<p class="next">Next → <a href="../../docs/cli/">The otto command</a></p>
         <p class="fine">This page as <a href="../../docs/setup.md">Markdown</a> · all the docs as <a href="../../llms-full.txt">one text file</a> · the source on <a href="https://github.com/chinmayjx/otto">GitHub</a></p>
       </main>
     </div>
-    <footer>
+    <footer class="wrap">
       <p>Made by <a href="https://chinmayjain.me">Chinmay Jain</a> · MIT licensed</p>
     </footer>
   </body>

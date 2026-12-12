@@ -1,23 +1,21 @@
 # Otto
 
-> Otto is the control centre for the AI coding agents (Claude Code, Codex, Antigravity, OpenCode, anything that can run a command) on your laptops and cloud boxes, on your phone. It has no agent of its own, never holds provider credentials, and runs on machines you own. Open source under MIT, built by Chinmay Jain.
+> Otto connects Android 12+ to coding agents on Linux and macOS through a hub you host. The app and machines connect out to the relay. The hub can read relayed data. Otto is open source under MIT, built by Chinmay Jain.
 
-Machines and the phone dial out to a small always-on hub you run; nothing listens on them and no VPN is needed. Each machine has its own Ed25519 key and joins only when the owner approves it on the phone. Agents use one command, `otto`, to reach the phone's screen and browser, the second screen, and the other machines.
-
-The app lists every agent's chats on every machine (any agent can add its own with a small command), opens links agents hand you at a file, a terminal window, a desktop or a chat, and shows each machine's files, terminal, desktop and status. `otto expose` gives a port on any machine its own https address on your domain, behind your hub's login.
+Claude Code, Codex and Antigravity have built-in chat adapters. Other agents can supply a chat provider. Shell-capable agents can use the otto CLI to reach the phone and other machines.
 
 ## Docs
 
-- [Overview](https://getotto.sh/docs/index.md): What Otto is, in one minute: the control centre for the AI coding agents on your machines, on your phone.
-- [Design decisions](https://getotto.sh/docs/design.md): The eight choices that shape Otto, each made against an easier alternative, with the reasoning.
-- [Architecture](https://getotto.sh/docs/architecture.md): The hub, the machines, the phone, the tunnel between them, and what happens when an agent runs a command.
-- [Security model](https://getotto.sh/docs/security.md): What Otto protects against, how machines and the phone prove who they are, who may do what, and what is not solved yet.
-- [Set it up](https://getotto.sh/docs/setup.md): Setting up the hub, each machine and the phone.
-- [The otto command](https://getotto.sh/docs/cli.md): Every command an agent or a person can run.
+- [Overview](https://getotto.sh/docs/index.md): Use your coding agents from Android and find out which features require extra services.
+- [Set it up](https://getotto.sh/docs/setup.md): Run the hub, pair Android, install a Linux or macOS package and verify the connection.
+- [The otto command](https://getotto.sh/docs/cli.md): Work with chats, files, terminals, agent memory, the Android browser and scheduled jobs.
+- [Design decisions](https://getotto.sh/docs/design.md): Why Otto uses a self-hosted hub, a CLI and native Android overlays.
+- [Architecture](https://getotto.sh/docs/architecture.md): Follow a command through the relay and the devices connected to it.
+- [Security model](https://getotto.sh/docs/security.md): Understand enrollment, permissions, provider access and what the hub can read.
 
 ## Also
 
 - [The landing page](https://getotto.sh/): the product in pictures.
 - [All the docs as one file](https://getotto.sh/llms-full.txt)
-- [Source code](https://github.com/chinmayjx/otto): the README repeats the design decisions and the security model.
+- [Source code](https://github.com/chinmayjx/otto): the public repository on GitHub.
 - [The author](https://chinmayjain.me)
