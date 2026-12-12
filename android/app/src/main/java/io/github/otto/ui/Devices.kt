@@ -420,17 +420,14 @@ class DevicesModel(private val ctx: Context) {
      * every few seconds), else asked for every minute. Out of view, or the app in the background: not watched.
      */
     fun shown(on: Boolean) {
+        if (on == onScreen) return
+        onScreen = on
         loop?.cancel()
         loop = null
-        // Rows keep their places while the list is looked at; coming back to it (15 s away: not a swipe past, which the
-        // pager also says as shown/hidden) sorts it afresh, working chats first.
-        if (!on) {
-            if (hiddenAt == 0L) hiddenAt = System.currentTimeMillis()
-            unwatch()
-            return
-        }
-        if (hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 15_000) order = emptyList()
-        hiddenAt = 0L
+        if (!on) { unwatch(); return }
+        // Rows keep their places while the list is on screen; each time it comes back (from anywhere, after any time
+        // away, a swipe past too) it's sorted afresh: working chats first, then live ones, then the newest.
+        resort()
         watch()
         loop = scope.launch {
             // A relay that takes the watch says so at once; one that doesn't (older, or no tunnel) gets asked. So does a
@@ -628,12 +625,20 @@ class DevicesModel(private val ctx: Context) {
 
     /** The order chats were first shown in, so activity, a refresh or bringing one back doesn't move rows under a finger. */
     private var order = listOf<String>()
-    private var hiddenAt = 0L
+    /** Chats is on screen now (shown()). */
+    private var onScreen = false
+
+    /** The list sorted afresh (Chats came back into view, or was pulled to refresh). */
+    private fun resort() {
+        order = emptyList()
+        chats = steady(merged())
+    }
 
     fun key(c: ChatItem) = "${c.device}/${c.id}"
 
     /**
-     * Live ones first, then the newest; once shown, a chat keeps its place (until Chats is come back to: shown()). New ones come in at the top, except older
+     * Live ones first, then the newest; once shown, a chat keeps its place (until Chats comes back into view, or is pulled
+     * to refresh: resort()). New ones come in at the top, except older
      * ones than any shown (a next page), which go at the end.
      */
     private fun steady(list: List<ChatItem>): List<ChatItem> {
@@ -674,6 +679,7 @@ class DevicesModel(private val ctx: Context) {
     /** Pulled to refresh: every machine asked now, claude.ai's titles and archives too (what that changes is pushed as well). */
     fun pull() {
         pulled = true
+        resort()
         scope.launch { refresh(fresh = true) }
     }
 
