@@ -33,7 +33,9 @@
 //                                     device's info, starts)
 //   POST /sessions                    {text, cwd?, name?, model?, agent?}: the same, for older CLIs (cwd: this
 //                                     machine's own folder when not given; agent: claude)
-//   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already)
+//   POST /sessions/send               {chat, text}: a message into one (the sender's header is in the text already);
+//                                     {chat, agent, text, user: "Kindle"}: the user's own words, typed on that in the
+//                                     hub's pages, delivered as theirs (cli/src/sessions.ts deliverAsUser)
 //   POST /sessions/open               {chat, agent?}: a claude.ai chat brought back (its server started or asked), so it
 //                                     answers; with a provider's agent, that chat (id) made ready by its provider
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
@@ -55,7 +57,7 @@ import http from 'node:http';
 import { listMemories, readLog, searchMemories, showMemory } from '@otto/cli/memory';
 import { loadConfig } from '@otto/cli';
 import { check as checkRequests, openRequests } from '@otto/cli/requests';
-import { chatMessages, deliver, deliverAsking, listServers, listSessions, openChat, readMessages, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
+import { chatMessages, deliver, deliverAsUser, deliverAsking, listServers, listSessions, openChat, readMessages, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -247,6 +249,14 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
       }
       if (u.pathname === '/sessions/send') {
         if (!body.chat || !body.text) return send(400, 'chat and text, please');
+        // user: the user's own words, typed on that (a Kindle) in the hub's pages; the relay lets only those say so
+        if (typeof body.user === 'string' && body.user) {
+          if (typeof body.agent !== 'string' || !body.agent) return send(400, 'agent, please, with user');
+          const r = await deliverAsUser(body.agent, String(body.chat), String(body.text), body.user.slice(0, 40));
+          stale();
+          log(`chats: the user's message (${body.user}) to ${String(body.chat).slice(0, 16)} (${r.how})`);
+          return send(200, { id: body.chat, how: r.how, detail: r.detail });
+        }
         // require: the asking chat ({device, id, label}), for an answer it's owed (cli/src/requests.ts); the header is
         // made here then, with the request's token. Without it the text comes headed already.
         const q = body.require;

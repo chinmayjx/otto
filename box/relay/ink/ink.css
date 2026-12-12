@@ -1,0 +1,75 @@
+/* Kindle Paperwhite browser: old WebKit, e-ink. Black on white, no animation,
+   no shadows or grey fills, big tap targets. Avoid modern CSS. */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+body { font-family: Georgia, "Bookerly", serif; font-size: 22px; line-height: 32px; overflow: hidden; }
+a { color: #000; }
+button, input, textarea { font: inherit; color: #000; background: #fff; border-radius: 0; -webkit-appearance: none; outline: none; box-shadow: none; }
+textarea:focus, button:focus, input:focus { outline: none; }
+
+/* Chat list */
+.list { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.chat { display: block; padding: 14px 18px 12px; border-bottom: 2px solid #000; text-decoration: none; }
+.chat .name { font-family: Helvetica, Arial, sans-serif; font-weight: bold; font-size: 22px; line-height: 28px; }
+.chat .state { float: right; font-family: Helvetica, Arial, sans-serif; font-size: 16px; line-height: 26px; padding: 0 8px; border: 2px solid #000; }
+.chat .state.wait { background: #000; color: #fff; }
+.chat .last { font-size: 19px; line-height: 26px; max-height: 52px; overflow: hidden; margin-top: 4px; }
+.chat .meta { font-family: Helvetica, Arial, sans-serif; font-size: 15px; line-height: 20px; }
+
+/* Paged chat */
+.page { position: absolute; left: 0; right: 0; top: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.flow { padding: 0 20px 1px; } /* 1px keeps the last message's 32px margin inside the scroll height: that margin is the gap above the reply box */
+.who { font-family: Helvetica, Arial, sans-serif; font-weight: bold; font-size: 16px; line-height: 32px; height: 32px; margin: 0; text-transform: uppercase; letter-spacing: 1px; }
+.msg { margin: 0 0 32px; }
+.msg p { margin: 0 0 16px; }
+.msg.me { padding-left: 14px; border-left: 4px solid #000; }
+.msg.queued { color: #888; border-left-color: #aaa; }
+.msg ul { margin: 0 0 16px; padding-left: 26px; }
+code { font-family: "Courier New", monospace; font-size: 19px; }
+
+/* Reply box: the only thing at the bottom of a chat. Grows as you type. */
+.reply { position: absolute; left: 0; right: 0; bottom: 0; border-top: 3px solid #000; background: #fff; }
+.reply table { width: 100%; border-collapse: collapse; }
+.reply td { padding: 0; vertical-align: bottom; }
+.reply textarea { display: block; width: 100%; height: 61px; min-height: 61px; border: 0; padding: 15px 16px; font-size: 20px; line-height: 30px; resize: none; overflow: hidden; font-family: Georgia, serif; }
+.reply .send { width: 100px; border-left: 2px solid #000; }
+.reply button { width: 100%; height: 61px; border: 0; font-family: Helvetica, Arial, sans-serif; font-weight: bold; font-size: 18px; }
+
+/* Tool steps: one small line each */
+.tool { font-family: Helvetica, Arial, sans-serif; font-size: 16px; line-height: 24px; margin: 0 0 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.msg .tool:last-child { margin-bottom: 0; }
+pre { font-family: "Courier New", monospace; font-size: 16px; line-height: 22px; white-space: pre-wrap; word-wrap: break-word; margin: 0 0 16px; padding: 8px 10px; border-left: 3px solid #000; }
+.msg ol { margin: 0 0 16px; padding-left: 30px; }
+.msg li { margin: 0 0 4px; }
+.note, .status { font-family: Helvetica, Arial, sans-serif; font-size: 16px; line-height: 32px; margin: 0 0 32px; }
+.status { font-weight: bold; }
+.msg { word-wrap: break-word; }
+.chat.new { padding: 12px 18px; border-bottom: 3px solid #000; }
+.title { font-family: Helvetica, Arial, sans-serif; font-size: 26px; line-height: 32px; margin: 16px 0 0; }
+.doc .note { margin-bottom: 16px; }
+/* Stop: the Send button turns into it while Claude works and the box is empty */
+/* The empty box's two lines: the chat's name, then model · effort · context. Each cut to one line, and starting
+   10px right of where the caret blinks, so the two don't overlap. */
+#hint { position: absolute; left: 66px; right: 56px; top: 50%; margin-top: -24px; height: 48px; font-family: Helvetica, Arial, sans-serif; font-size: 16px; line-height: 24px; color: #777; }
+#hint b, #hint span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hint b { color: #000; }
+/* Errors: above the reply box, black so they're seen; a tap closes one. */
+.toast { display: none; position: absolute; left: 12px; right: 12px; z-index: 5; padding: 10px 14px; background: #000; color: #fff; font-family: Helvetica, Arial, sans-serif; font-size: 18px; line-height: 26px; max-height: 106px; overflow: hidden; }
+/* Markdown tables: ruled, a size down; tables too wide for the column come as one card per row. */
+/* A table wider than the column scrolls sideways by itself (display: block makes the table its own scroll box);
+   the page never does. */
+table.md { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border-collapse: collapse; margin: 0 0 16px; font-size: 18px; line-height: 26px; }
+table.md th, table.md td { border: 1px solid #000; padding: 3px 8px; vertical-align: top; text-align: left; word-wrap: break-word; }
+table.md th { font-family: Helvetica, Arial, sans-serif; font-size: 16px; }
+.rowcard { border-left: 3px solid #000; padding-left: 12px; font-size: 19px; line-height: 28px; }
+/* ☰ in the empty reply box: back to the chats */
+.reply td.box { position: relative; }
+.reply textarea.withmenu { padding-left: 56px; }
+.reply #menub { position: absolute; left: 4px; top: 50%; margin-top: -24px; width: 48px; height: 48px; line-height: 48px; text-align: center; font-size: 26px; text-decoration: none; font-family: Helvetica, Arial, sans-serif; }
+/* The list's page numbers, like a search engine's results */
+.pages { padding: 18px 12px; font-family: Helvetica, Arial, sans-serif; font-size: 20px; line-height: 44px; text-align: center; border-bottom: 2px solid #000; }
+.pages a, .pages b, .pages span { display: inline-block; min-width: 44px; padding: 0 10px; margin: 0 2px; text-decoration: none; }
+.pages a { border: 2px solid #000; }
+.pages b { background: #000; color: #fff; border: 2px solid #000; }
+/* Who a message is from, when it isn't you */
+.msg .who { font-size: 14px; line-height: 24px; height: 24px; }

@@ -331,9 +331,10 @@ function connect(sock, timeoutMs = 60_000) {
 /**
  * A message into a Codex chat, through the remote-control daemon (started if it's down), as the ChatGPT app sends one:
  * the thread resumed there (loaded, if it wasn't), then, while a turn runs, steered into it (turn/steer: Codex reads
- * it before its next step, as when you type while it works), else a new turn with it. { how, detail }.
+ * it before its next step, as when you type while it works), else a new turn with it. { how, detail }. That is how the
+ * user's own typing arrives too, so o.user (their words, typed on a Kindle say) needs nothing more: the text as it is.
  */
-export async function send(id, text) {
+export async function send(id, text, _o = {}) {
   const woke = await wake();
   const c = await connect(SOCKET);
   try {

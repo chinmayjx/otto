@@ -53,7 +53,8 @@ interface Adapter {
   list(o: { since: number; maxAge?: number }): AgentSession[] | Promise<AgentSession[]>;
   /** A cheap fingerprint of what list() reads, that changes when the list may have (file times); none: list() it is. */
   stamp?(): string;
-  send(id: string, text: string): Promise<{ how: 'live' | 'resumed'; detail: string }>;
+  /** user: the user's own words, typed on that ("Kindle"), outside the agent's app: delivered as theirs, not a chat's. */
+  send(id: string, text: string, o?: { user?: string }): Promise<{ how: 'live' | 'resumed'; detail: string }>;
   start(o: { text: string; cwd: string; name?: string; model?: string; permissionMode?: string; trust?: boolean }): Promise<Omit<Started, 'agent'> & { agent?: string }>;
   /** Whether this machine can start its chats (the agent installed, signed in or paired as it needs). */
   canStart?(): boolean;
@@ -291,6 +292,20 @@ export async function deliver(query: string, text: string) {
   const s = resolve(await listSessions(0), query);
   const r = await (await adapter(s.agent)).send(s.id, text);
   return { session: s, ...r };
+}
+
+/** The first line of the user's own words, where an agent has no way in for them but a message (adapters/transcript.mjs). */
+const userHeader = (client: string) => `[From the user (typed on their ${client}) via Otto]`;
+
+/**
+ * The user's own words into a chat, typed on `client` (a Kindle) through Otto: delivered as theirs, the way the agent
+ * takes its user's typing, where it has one (adapters' send, user). Not for agents: the hub's own pages only.
+ */
+export async function deliverAsUser(agent: string, id: string, text: string, client: string) {
+  const a = await adapter(agent);
+  // Claude Code and Codex know what to do with the user's words; any other agent gets them headed as the user's
+  if (agent === 'claude' || agent === 'codex') return a.send(id, text, { user: client });
+  return a.send(id, `${userHeader(client)}\n\n${text}`);
 }
 
 /** Sends text to the session `query` means, headed with who sent it; where it went, and how. */

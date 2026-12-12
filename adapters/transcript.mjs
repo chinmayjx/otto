@@ -219,9 +219,20 @@ export function summaryOf(input) {
   return line ? cutText(line, 120) : undefined;
 }
 
-/** A message Otto passed on (otto sessions send, start): who sent it, from its first line, and what was said. */
+/**
+ * The first line of the user's own words when Otto has to pass them on as a message (typed on a Kindle, into an agent
+ * with no way in for the user's typing): the agent should take them as the user's, not another chat's.
+ */
+export const userHeader = client => `[From the user (typed on their ${client}) via Otto]`;
+
+/**
+ * A message Otto passed on (otto sessions send, start): who sent it, from its first line, and what was said, as a
+ * user item's fields: { from: 'chat', by, text }, or the user's own ({ from: 'user', via, text }: userHeader).
+ */
 export function passedOn(text) {
   const m = /^\[(?:From|Reply from) ([^\n]*?) via Otto(?:[.,][^\n]*)?\]\s*/.exec(text);
   if (!m) return null;
-  return { by: m[1].replace(/^session /, ''), text: text.slice(m[0].length) };
+  const own = /^the user \(typed on their (.+)\)$/.exec(m[1]);
+  if (own) return { from: 'user', via: own[1], text: text.slice(m[0].length) };
+  return { from: 'chat', by: m[1].replace(/^session /, ''), text: text.slice(m[0].length) };
 }

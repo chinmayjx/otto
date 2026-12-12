@@ -362,7 +362,8 @@ export class Devices implements DeviceCheck {
         // trust: a folder the user typed into the app's New chat is one they trust (adapters/claude/servers.mjs); a
         // machine's start (an agent's otto sessions start) trusts only when it says so (--trust)
         : toChat === '/start' ? { agent: b.agent, cwd: b.cwd, text: b.text, empty: b.empty === true, name: b.name, model: b.model, permissionMode: b.permissionMode, trust: caller.kind === 'phone' || b.trust === true }
-          : body;
+          // user (the user's own words, typed in the hub's pages): never a caller's to say; ink.ts asks the device itself
+          : toChat === '/send' ? { ...b, user: undefined } : body;
       // Starting a chat can start a server or a daemon first, and an agent's first answer: the longest wait here.
       r = await this.request(name, 'POST', toChat ? `/sessions${toChat}` : '/sessions', pass, toChat === '/start' || !toChat ? 120_000 : 70_000);
     } else return send(405, toChat ? 'POST only' : 'GET or POST'), true;

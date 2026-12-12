@@ -25,7 +25,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { HOME, grepFiles, snippet, titleOf, unheaded } from '../lib.mjs';
 import { archive, chats as claudeChats, createChat, knownChats, nameFor, remember, sessionsOf } from './claudeai.mjs';
 import { convert } from './messages.mjs';
-import { lastLine, page } from '../transcript.mjs';
+import { lastLine, page, userHeader } from '../transcript.mjs';
 import { adopt, alive, ensure as ensureServer, hasTmux, list as listServers, liveChat, open as openChat } from './servers.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
@@ -325,9 +325,13 @@ export async function search(text) {
 
 /**
  * Says text to session id: into its inbox while it runs, else by continuing it in the background. Returns
- * { how: 'live' | 'resumed', detail }.
+ * { how: 'live' | 'resumed', detail }. o.user (what they typed it on: "Kindle"): the user's own words, typed outside
+ * the agent's app. Claude Code has no way in for those but the same inbox: a message sent with this machine's login,
+ * through claude.ai too, arrives as another session's (tried 2026-12-12), and Claude Code tells its Claude so. So
+ * they go headed as the user's (userHeader); Claude acts on them, and won't take them as approval for a prompt.
  */
-export async function send(id, text) {
+export async function send(id, text, o = {}) {
+  if (o.user) text = `${userHeader(o.user)}\n\n${text}`;
   const live = running();
   // A claude.ai chat can be named by its own id (session_…, as in its link) as well as Claude Code's.
   const r = live.get(id) ?? [...live.values()].find(x => x.bridgeSessionId && id.endsWith(x.bridgeSessionId.replace(/^session_/, '')));

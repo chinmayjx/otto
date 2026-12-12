@@ -15,7 +15,7 @@ function said(text, at, peer) {
   let t = String(text);
   if (peer) t = t.replace(PEER, '').replace(PEER_END, '');
   const p = passedOn(t);
-  if (p) return [{ at, type: 'user', from: 'chat', by: p.by, text: p.text }];
+  if (p) return [{ at, type: 'user', ...p }];
   if (/^\[From Otto: /.test(t)) return [{ at, type: 'user', from: 'otto', text: t }];
   if (/^\s*</.test(t)) return []; // a command's echo, a reminder: the harness's, not said
   return [{ at, type: 'user', from: peer ? 'chat' : 'user', text: t }];
@@ -67,7 +67,7 @@ export function convert(e) {
     return said(c, at, false);
   }
   if (e.type === 'attachment' && e.attachment?.type === 'queued_command' && typeof e.attachment.prompt === 'string') {
-    return said(e.attachment.prompt, at, PEER.test(e.attachment.prompt));
+    return said(e.attachment.prompt, at, e.attachment.origin?.kind === 'peer' || PEER.test(e.attachment.prompt));
   }
   if (e.type === 'system' && e.subtype === 'compact_boundary') return [{ at, type: 'note', kind: 'compacted', text: 'Earlier conversation was summarised' }];
   return [];

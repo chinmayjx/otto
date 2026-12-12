@@ -29,7 +29,7 @@ export function convert(e) {
     const text = texts(blocks);
     if (!text.trim() || /^\s*(<|# AGENTS\.md instructions)/.test(text)) return [];
     const o = passedOn(text);
-    if (o) return [{ at, type: 'user', from: 'chat', by: o.by, text: o.text }];
+    if (o) return [{ at, type: 'user', ...o }];
     return [{ at, type: 'user', from: /^\[From Otto: /.test(text) ? 'otto' : 'user', text }];
   }
   if (p.type === 'reasoning') {
@@ -44,7 +44,9 @@ export function convert(e) {
   if (typeof p.type === 'string' && p.type.endsWith('_call')) {
     let input = p.input ?? p.arguments ?? p.action ?? {};
     if (typeof input === 'string' && /^\s*\{/.test(input)) { try { input = JSON.parse(input); } catch {} }
-    const summary = summaryOf(input);
+    // Codex's own tool is a script that runs commands: the command it runs says more than the script's first line
+    const cmd = typeof input === 'string' ? /\bcmd\s*:\s*(["'`])([\s\S]*?)\1/.exec(input)?.[2] ?? /\)\(\s*(["'`])([\s\S]*?)\1/.exec(input)?.[2] : null;
+    const summary = summaryOf(cmd?.trim() ? cmd : input);
     return [{ at, type: 'tool_call', call: p.call_id ?? p.id, name: p.name ?? p.type.replace(/_call$/, ''), ...(summary ? { summary } : {}), input }];
   }
   return [];

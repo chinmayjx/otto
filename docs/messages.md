@@ -36,7 +36,8 @@ of line in a later version of an agent gives nothing rather than an error.
 - `model`, `effort`, `context` (`used` and, where the agent writes it, `window`, in tokens): as of the agent's last
   answer, read on the machine.
 - `items`, oldest first. Every item has `id` (unique in the chat, stable), `at` (ms) and `type`:
-  - `user`: `text`, and `from`: `user` (the user's own words), `chat` (another chat's, passed on by Otto or the agent's
+  - `user`: `text`, and `from`: `user` (the user's own words; `via` says where they typed them when it wasn't the
+    agent's own app: "Kindle"), `chat` (another chat's, passed on by Otto or the agent's
     own messaging; `by` names it when its header does) or `otto` (Otto's reminders).
   - `assistant`: `text`; `final: true` on the answer that ends a turn.
   - `thinking`: `text`, when the agent keeps it readable (often it doesn't).
