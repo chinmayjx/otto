@@ -214,6 +214,11 @@ async function launch(cwd) {
       return server(cwd);
     }
     if (runTmux('display-message', '-p', '-t', `=${name}:`, '#{pane_dead}').out.trim() === '1') break;
+    // A folder Claude Code hasn't been trusted in asks first, and would wait for an answer: that's the user's to give
+    if (/Trust .*\[y\/N\]/.test(runTmux('capture-pane', '-p', '-J', '-t', `=${name}:`).out)) {
+      runTmux('kill-session', '-t', `=${name}`);
+      throw new Error(`Claude Code hasn't been trusted in ${cwd} yet: run claude there once and answer its trust question`);
+    }
     await sleep(400);
   }
   throw failure(name, "Claude's Remote Control server didn't start");

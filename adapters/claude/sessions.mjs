@@ -18,12 +18,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { HOME, grepFiles, snippet, titleOf, unheaded } from '../lib.mjs';
 import { archive, chats as claudeChats, createChat, knownChats, nameFor, remember, sessionsOf } from './claudeai.mjs';
-import { adopt, alive, ensure as ensureServer, hasTmux, list as listServers, open as openChat } from './servers.mjs';
+import { adopt, alive, ensure as ensureServer, hasTmux, list as listServers, liveChat, open as openChat } from './servers.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
 const SESSIONS = path.join(CLAUDE_DIR, 'sessions');
@@ -310,23 +311,38 @@ export async function send(id, text) {
  * A new chat in cwd, in the Claude app: made on the folder's Remote Control server (started first if it's down; made,
  * in a folder that never had one), as the app makes one, with text as its first message. Named by claude.ai, as the
  * app's are (or `name`). A server started for it opens with an empty chat of its own, which is archived, so only the
- * new one shows. Returns { agent, id (session_…), cwd, url, how, detail }.
+ * new one shows. Without text (otto sessions start --empty: a chat someone will type into, e.g. from Ink), an empty
+ * chat, named `name` or "<machine> chat <time>", returned once a Claude serves it, so it answers when opened.
+ * Returns { agent, id (session_…), cwd, url, how, detail }.
  */
 export async function start({ text, cwd, name, model, permissionMode }) {
   const { server, started, opened } = await ensureServer(cwd);
   // Named for what it's asked, not for who passed it on (a header like otto sessions send's)
-  const asked = unheaded(text);
-  const title = name || await nameFor(asked) || titleOf(asked);
+  const asked = text ? unheaded(text) : '';
+  const title = name || (asked ? await nameFor(asked) || titleOf(asked) : emptyTitle());
   const chat = await createChat({ env: server.env, text, title, model, permissionMode });
   if (opened && opened !== chat) {
     await archive(opened).catch(() => {});
     adopt(server.cwd, chat);
+  }
+  if (!text) {
+    const end = Date.now() + 40_000;
+    while (!liveChat(chat)) {
+      if (Date.now() > end) throw new Error(`chat ${chat} was made, but its Claude didn't start in 40 s`);
+      await new Promise(r => setTimeout(r, 400));
+    }
   }
   return {
     agent: 'claude', id: chat, cwd: server.cwd, url: `https://claude.ai/code/${chat}`,
     how: started ? 'server started' : 'started',
     detail: `a new chat on the Remote Control server in ${server.cwd}${started ? ' (started for it)' : ''}`,
   };
+}
+
+/** An empty chat's name: the machine and the time, as nothing it's asked can name it yet. */
+function emptyTitle() {
+  const host = (process.env.OTTO_DEVICE || os.hostname()).split('.')[0];
+  return `${host} chat ${new Date().toTimeString().slice(0, 5)}`;
 }
 
 /** Whether new chats can start here: Claude Code is installed, and tmux for its servers. */

@@ -130,13 +130,15 @@ a command that lists and opens another agent's chats; --device: on that machine)
                                            a message into that session (text from stdin when not given), headed
                                            with who sent it and how to reply (otto send otto_voice): live into a
                                            running one, else it's continued in the background (claude --bg --resume)
-  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [--permission-mode P] [text]
+  otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--model M] [--permission-mode P] [text|--empty]
                                            a new chat there, the agent's own (Claude Code: on the folder's Remote
                                            Control server, made or started for it; Codex: in its remote-control
                                            daemon; Antigravity: agy -p; else a provider's), headed like a message,
                                            that answers on its own and opens in the agent's app: prints its link.
                                            --cwd: an existing folder on that machine; the agent names the chat
-                                           unless --name; --permission-mode (Claude Code): auto unless given
+                                           unless --name; --permission-mode (Claude Code): auto unless given;
+                                           --empty (Claude Code): no first message, a chat to type into (once its
+                                           Claude is up)
   otto sessions open [--device D] [--agent A] <session_…|id>
                                            brings a claude.ai chat back so it answers (its Remote Control server
                                            started, or asked to take it back), then prints its link; --agent: a
@@ -221,7 +223,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force', 'empty']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };

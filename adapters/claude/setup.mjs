@@ -32,4 +32,5 @@ const instructions = path.join(HOME, '.claude/CLAUDE.md');
 installInstructions(instructions);
 console.log(`instructions: ${instructions}`);
 
-if (!fs.existsSync(path.join(HOME, '.claude/.credentials.json'))) console.log('Claude Code is not logged in yet: run `claude` and log in.');
+// A Mac keeps Claude's login in the Keychain, not in a file: only checked elsewhere
+if (process.platform !== 'darwin' && !fs.existsSync(path.join(HOME, '.claude/.credentials.json'))) console.log('Claude Code is not logged in yet: run `claude` and log in.');
