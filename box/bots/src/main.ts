@@ -38,7 +38,9 @@ try { checkZone(TIMEZONE); } catch { console.error(`config: [schedules] timezone
 
 const CHANNELS: Record<string, (c: BotConfig['channels'][string], log: (m: string) => void, name: string) => Channel> = {
   telegram: (c, log) => new Telegram(String(c.token), log),
-  [VOICE]: (c, log, name) => new Voice(c, { notify: text => notify(RELAY_PORT, text), log, history: History.in(stateDir(name)) }),
+  [VOICE]: (c, log, name) => new Voice(c, { notify: text => notify(RELAY_PORT, text), log, history: History.in(stateDir(name)),
+    // The running config holds the change already: the file gets the same, so a reload sees nothing to restart for.
+    save: v => save(name, { ...load(name), channels: { ...load(name).channels, [VOICE]: v } }) }),
 };
 const PROVIDERS: Record<string, Provider> = { claude };
 const TOOLS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools.js');

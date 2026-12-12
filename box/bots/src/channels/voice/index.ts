@@ -18,6 +18,7 @@ import type { Call } from './call.js';
 import type { History } from './history.js';
 import { LiveCall, LiveLimit } from './live.js';
 import { OpenAICall, waitingNote } from './openai.js';
+import { apply, describe, type Setting } from './settings.js';
 import { show, worth } from './transcript.js';
 
 export const PROVIDERS = ['openai-realtime', 'openai-live', 'android'];
@@ -63,6 +64,8 @@ export interface VoiceDeps {
   log(m: string): void;
   /** Where calls' transcripts are kept (the bot's state folder). */
   history?: History;
+  /** Keeps the voice config in the bot's config file (after the app changed a setting). */
+  save?(config: ChannelConfig): void;
 }
 
 export class Voice implements Channel {
@@ -213,6 +216,20 @@ export class Voice implements Channel {
 
   async sendFile() {
     throw new Error('a voice can\'t show files: send it on another channel (or publish an artifact) and say so here');
+  }
+
+  /** The settings the app shows (settings.ts). */
+  settings(): Setting[] { return describe(this.config); }
+
+  /** Changes settings from the app: kept in the config for the next call, and turn detection and noise reduction
+   * applied to a gpt-realtime call that's on. */
+  configure(patch: Record<string, unknown>): Setting[] {
+    apply(this.config, patch);
+    this.deps.save?.(this.config);
+    const call = this.live();
+    if (call instanceof OpenAICall) call.retune(this.config.turnDetection as Record<string, unknown> | undefined, this.config.noiseReduction as Record<string, unknown> | null | undefined);
+    this.deps.log(`voice: settings changed (${Object.keys(patch).join(', ')})`);
+    return this.settings();
   }
 
   async typing() { this.live()?.working(); }

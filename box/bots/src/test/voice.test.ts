@@ -368,3 +368,29 @@ test('gpt-live: a delegation goes to Otto; its messages go back into that delega
   assert.ok(sent.slice(1).every((e: any) => Buffer.byteLength(e.content[0].text) <= 500), 'in pieces of at most 500 bytes');
   assert.equal(sent.slice(1).map((e: any) => e.content[0].text).join(''), `Say this to the user word for word, and nothing else: ${'word '.repeat(150).trim()}`);
 });
+
+test('voice settings: described with OpenAI defaults, changed and checked, kept, and a realtime call retuned', async () => {
+  const saved: any[] = [];
+  const config: any = { provider: 'openai-realtime', auth: 'codex' };
+  const v = new Voice(config, { notify: async () => {}, log: () => {}, save: c => saved.push(structuredClone(c)) });
+  const get = (k: string) => v.settings().find(s => s.key === k)!.value;
+  assert.equal(get('threshold'), 0.5);
+  assert.equal(get('noise'), 'far_field');
+  assert.throws(() => v.configure({ threshold: 2 }), /0.3 to 0.95/);
+  assert.throws(() => v.configure({ nope: 1 }), /no setting/);
+  v.configure({ threshold: 0.8, noise: 'near_field' });
+  assert.deepEqual(config.turnDetection, { type: 'server_vad', threshold: 0.8, prefix_padding_ms: 300, silence_duration_ms: 500, interrupt_response: true, create_response: true });
+  assert.deepEqual(config.noiseReduction, { type: 'near_field' });
+  assert.deepEqual(saved.at(-1).turnDetection, config.turnDetection);
+  v.configure({ turnMode: 'semantic_vad', eagerness: 'low' });
+  assert.deepEqual(config.turnDetection, { type: 'semantic_vad', eagerness: 'low', interrupt_response: true, create_response: true });
+  v.configure({ noise: 'off', provider: 'openai-live' });
+  assert.equal(config.noiseReduction, null);
+  assert.equal(config.provider, 'openai-live');
+  const { OpenAICall } = await import('../channels/voice/openai.js');
+  const call: any = new OpenAICall({ toAgent: () => {}, log: () => {} }, { apiKey: 'k' });
+  const sent: any[] = [];
+  call.ws = { readyState: 1, send: (s: string) => sent.push(JSON.parse(s)) };
+  call.retune({ type: 'server_vad', threshold: 0.9 }, null);
+  assert.deepEqual(sent[0].session.audio.input, { turn_detection: { type: 'server_vad', threshold: 0.9 }, noise_reduction: null });
+});

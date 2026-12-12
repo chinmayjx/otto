@@ -91,6 +91,11 @@ export function serveVoice(port: number, d: ServerDeps): http.Server {
           mode: a ? (a.voice.provider === 'android' ? 'android' : 'webrtc') : null, bots: d.bots(),
         });
       }
+      if (u.pathname === '/voice/settings') {
+        if (!a) return send(res, 404, 'voice: no assistant yet: give a bot the otto_voice channel (otto bot voice <name>)');
+        if (req.method === 'POST') return send(res, 200, { settings: a.voice.configure(await body(req)) });
+        return send(res, 200, { settings: a.voice.settings() });
+      }
       if (u.pathname === '/voice/sessions' && req.method === 'POST') {
         if (!a) return send(res, 404, 'voice: no assistant yet: give a bot the otto_voice channel (otto bot voice <name>)');
         const b = await body(req);

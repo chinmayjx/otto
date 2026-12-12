@@ -399,6 +399,17 @@ export class OpenAICall extends Call {
     this.update();
   }
 
+  /** New turn detection and noise reduction for this call, from the app's settings. */
+  retune(turnDetection?: Record<string, unknown>, noiseReduction?: Record<string, unknown> | null) {
+    this.o.turnDetection = turnDetection;
+    this.o.noiseReduction = noiseReduction;
+    this.send({ type: 'session.update', session: { type: 'realtime', audio: { input: {
+      turn_detection: turnDetection ?? { type: 'semantic_vad', eagerness: 'auto' },
+      noise_reduction: noiseReduction === undefined ? { type: 'far_field' } : noiseReduction,
+    } } } });
+    this.log('retuned');
+  }
+
   /** The user tapped the pill while the voice talks: stop it now. */
   interrupt() {
     if (!this.responding && !this.voiceSpeaking) return;
