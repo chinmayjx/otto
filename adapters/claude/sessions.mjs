@@ -186,12 +186,15 @@ export async function list({ since = 0, maxAge } = {}) {
   const rows = byEnv.size ? await claudeChats(maxAge) : null;
   if (!rows) return local.map(x => (x.remote && serverOf(x.cwd) ? { ...x, server: serverOf(x.cwd).running ? 'running' : 'stopped' } : x));
   const byChat = new Map(local.filter(x => x.chat).map(x => [x.chat, x]));
+  // A running chat's name as the user gave it (renamed in the app, on claude.ai or with /rename): its session file has
+  // it at once, where claude.ai's list is only as new as it was last asked
+  const live = running(), given = id => { const r = live.get(id); return r?.nameSource && r.nameSource !== 'derived' ? r.name ?? null : null; };
   const out = [];
   for (const c of rows) {
     const sv = byEnv.get(c.env), l = byChat.get(c.id);
     if (!sv || (!l && c.updated < since)) continue;
     out.push({
-      agent: 'claude', id: c.id, name: null, title: c.title ?? l?.title ?? null, cwd: sv.cwd,
+      agent: 'claude', id: c.id, name: (l && given(l.id)) || null, title: c.title ?? l?.title ?? null, cwd: sv.cwd,
       lastActive: Math.max(c.updated, l?.lastActive ?? 0), state: l?.state ?? 'not running', remote: true, chat: c.id,
       server: sv.running ? 'running' : 'stopped', ...(l?.pid ? { pid: l.pid } : {}),
     });
