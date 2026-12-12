@@ -18,6 +18,8 @@ const DEEPGRAM = `wss://api.deepgram.com/v1/listen?model=nova-3&encoding=linear1
   + '&interim_results=true&smart_format=true&endpointing=400';
 /** How long finishing waits for the last phrase's text. */
 const FLUSH_MS = 6000;
+/** How clearly something must be speech for dictation to write it down (OpenAI server VAD, 0 to 1; calls use 0.5). */
+const DICTATION_VAD = 0.2;
 
 export interface TranscribeOptions {
   /** "codex" mints the session's key from the Codex sign-in; anything else uses apiKey. */
@@ -129,8 +131,11 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
       input: {
         format: { type: 'audio/pcm', rate: RATE },
         transcription: settings(o),
-        turn_detection: { type: 'server_vad', silence_duration_ms: 500 },
-        noise_reduction: { type: 'near_field' },
+        // Unlike a call (where a high bar keeps noise from interrupting the agent), dictation has nothing to
+        // interrupt, and the mic may be a phone lying across the room (the Kindle's): a low bar, and no noise
+        // reduction, which took a distant voice for noise and dropped whole phrases.
+        turn_detection: { type: 'server_vad', threshold: DICTATION_VAD, silence_duration_ms: 500 },
+        noise_reduction: null,
       },
     },
   };
