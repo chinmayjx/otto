@@ -5,6 +5,9 @@
 //   {"provider": "openai-realtime", "apiKey": "sk-…", "model"?: "gpt-realtime-2.1", "voice"?: "marin",
 //    "turnDetection"?: {…}, "noiseReduction"?: {…}, "transcription"?: {…}}   OpenAI's own settings, passed as they are
 //   {"provider": "openai-realtime", "auth": "codex", …}  the Codex ChatGPT sign-in; a realtime key is minted per call
+//   {"provider": "openai-live", …}  OpenAI's full-duplex voice (gpt-live) on the Codex ChatGPT sign-in, as Codex's own
+//                                 realtime voice; falls back to gpt-realtime (the openai-realtime settings) while the
+//                                 plan's voice usage is used up
 //   {"provider": "android"}       the phone's own speech recognizer and text-to-speech
 //
 // The phone reaches it through the relay's box API, which passes /voice/… on to the voice server (server.ts).
@@ -13,16 +16,20 @@ import type { ChannelConfig } from '../../config.js';
 import { AndroidCall } from './android.js';
 import type { Call } from './call.js';
 import type { History } from './history.js';
+import { LiveCall, LiveLimit } from './live.js';
 import { OpenAICall, waitingNote } from './openai.js';
 import { show, worth } from './transcript.js';
 
-export const PROVIDERS = ['openai-realtime', 'android'];
+export const PROVIDERS = ['openai-realtime', 'openai-live', 'android'];
 export const AUTHS = ['api-key', 'codex'];
 
 const FORMATTING = [
   'A voice call with you from the Otto app on their phone; when no call is on, what you send shows as a phone',
-  'notification instead. What you send here is read aloud, so write for the ear: short plain sentences, no Markdown,',
-  'lists, tables, links, code, file paths or long numbers; say numbers, dates and times the way a person would. On a',
+  'notification instead. On a realtime call the voice tells the user what you send in its own words, once your turn',
+  'ends (a message sent while you keep working is a progress note, said in a few words); start a message with',
+  '[verbatim] when it has to be read out exactly as written (a draft, a quote). Write for the ear: short plain',
+  'sentences, no Markdown, lists, tables, links, code, file paths or long numbers; say numbers, dates and times the',
+  'way a person would. On a',
   'call with a realtime voice, the voice handles small talk itself and passes the rest to you, with what was said on',
   'the call since your last message from it. While you work, what\'s said on the call meanwhile comes in as "On the',
   'call just now": context, not a request, so reply to it only if it changes what you\'re doing or saying. A reply here',
@@ -41,6 +48,9 @@ const MAX_HELD = 2;
  * it's on it; the phone's own speech has nothing in between. */
 const ACK: Record<string, string> = {
   'openai-realtime': 'The user already knows you\'re on it (the voice acknowledged it, and the call shows you working), '
+    + 'so don\'t acknowledge or send a heads-up here: send only the answer, with a short progress note only if the work '
+    + 'runs past about 20 seconds.',
+  'openai-live': 'The user already knows you\'re on it (the voice acknowledged it, and the call shows you working), '
     + 'so don\'t acknowledge or send a heads-up here: send only the answer, with a short progress note only if the work '
     + 'runs past about 20 seconds.',
   android: 'The user\'s words come straight through, with no voice in between: if the answer will take more than a few '
@@ -70,6 +80,7 @@ export class Voice implements Channel {
     const p = config.provider ?? 'openai-realtime';
     if (!PROVIDERS.includes(String(p))) throw new Error(`unknown voice provider "${p}" (known: ${PROVIDERS.join(', ')})`);
     this.formatting = `${FORMATTING} ${ACK[String(p)]}`;
+    if (p === 'openai-live' && config.auth !== 'codex') throw new Error('openai-live needs "auth": "codex" (the Codex ChatGPT sign-in)');
     if (p === 'openai-realtime') {
       const auth = String(config.auth ?? 'api-key');
       if (!AUTHS.includes(auth)) throw new Error(`unknown voice auth "${auth}" (known: ${AUTHS.join(', ')})`);
@@ -101,17 +112,30 @@ export class Voice implements Channel {
       log: this.deps.log,
       history: this.deps.history,
     };
-    const call: Call = this.provider === 'android'
-      ? new AndroidCall(host)
-      : new OpenAICall(host, {
-        auth: this.config.auth === 'codex' ? 'codex' : 'api-key',
-        apiKey: this.config.auth === 'codex' ? undefined : String(this.config.apiKey),
-        model: this.config.model as string | undefined,
-        voice: this.config.voice as string | undefined, instructions: this.config.instructions as string | undefined,
-        turnDetection: this.config.turnDetection as Record<string, unknown> | undefined,
-        noiseReduction: this.config.noiseReduction as Record<string, unknown> | null | undefined,
-        transcription: this.config.transcription as Record<string, unknown> | undefined,
-      });
+    const realtime = () => new OpenAICall(host, {
+      auth: this.config.auth === 'codex' ? 'codex' : 'api-key',
+      apiKey: this.config.auth === 'codex' ? undefined : String(this.config.apiKey),
+      model: this.config.model as string | undefined,
+      voice: this.config.voice as string | undefined, instructions: this.config.instructions as string | undefined,
+      turnDetection: this.config.turnDetection as Record<string, unknown> | undefined,
+      noiseReduction: this.config.noiseReduction as Record<string, unknown> | null | undefined,
+      transcription: this.config.transcription as Record<string, unknown> | undefined,
+    });
+    if (this.provider === 'openai-live') {
+      const live = new LiveCall(host, { instructions: this.config.liveInstructions as string | undefined,
+        ackFiller: this.config.ackFiller as boolean | undefined });
+      try {
+        return await this.begin(live, body);
+      } catch (e) {
+        if (!(e instanceof LiveLimit)) throw e;
+        this.deps.log(`voice: ${e.message}; this call is on gpt-realtime`);
+      }
+      return this.begin(realtime(), body);
+    }
+    return this.begin(this.provider === 'android' ? new AndroidCall(host) : realtime(), body);
+  }
+
+  private async begin(call: Call, body: any): Promise<Record<string, unknown>> {
     this.call = call;
     call.transcript.onLine = () => this.steerSoon(call);
     try {
@@ -192,4 +216,6 @@ export class Voice implements Channel {
   }
 
   async typing() { this.live()?.working(); }
+
+  idle() { this.live()?.idle(); }
 }

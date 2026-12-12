@@ -19,7 +19,7 @@ const stateDir = (name: string) => path.join(stateRoot(), name);
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 const CHANNELS = ['telegram'];
 const VOICE = 'otto_voice';
-const VOICE_PROVIDERS = ['openai-realtime', 'android'];
+const VOICE_PROVIDERS = ['openai-realtime', 'openai-live', 'android'];
 const VOICE_AUTHS = ['api-key', 'codex'];
 
 /** A config in either shape (box/bots/src/config.ts), in the current one: channels by kind. */
@@ -200,7 +200,7 @@ export async function bot(cmd: string | undefined, a: { _: string[]; [k: string]
     }
 
     case 'voice': {
-      if (!name) throw new OttoError('missing a name: otto bot voice <name> [--provider openai-realtime|android] [--auth api-key|codex] [--model M] [--voice V] [--key] | --off');
+      if (!name) throw new OttoError('missing a name: otto bot voice <name> [--provider openai-realtime|openai-live|android] [--auth api-key|codex] [--model M] [--voice V] [--key] | --off');
       const c = config(name);
       if (a.off) {
         if (!c.channels[VOICE]) return out(`${name} has no voice.`);
@@ -219,6 +219,10 @@ export async function bot(cmd: string | undefined, a: { _: string[]; [k: string]
       if (a.voice) v.voice = a.voice;
       if (a.auth) v.auth = a.auth;
       if (a.key) v.auth = 'api-key'; // an explicit key means use the key, even after --auth codex was set before
+      if (provider === 'openai-live') {
+        if (a.key) throw new OttoError('openai-live uses the Codex sign-in; leave out --key');
+        v.auth = 'codex';
+      }
       // The key stays when switching to android or to the Codex sign-in, so switching back needs none.
       if (provider === 'openai-realtime' && v.auth !== 'codex' && (!v.apiKey || a.key)) {
         const key = await readToken('OpenAI API key (not shown): ');

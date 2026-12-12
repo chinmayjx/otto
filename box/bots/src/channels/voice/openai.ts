@@ -13,10 +13,12 @@
 // list_chats and message_chat (sessions.ts) let the voice find the chat the user names (one of their Claude Code
 // sessions on the box) and pass their words to it directly; they answer when done, and the voice says what happened.
 //
-// ask_otto is fire and forget: the box hands Otto everything said since the last hand-off, and answers the tool at
-// once ("sent"), with no response after it, so the voice adds no filler and stays free. Otto's replies come back on the channel whenever they're
-// ready; each is spoken word for word at the next gap (the user not talking, the voice not mid-answer), with the
-// voice's tools off for it.
+// ask_otto works like the background_agent tool of Codex's realtime voice (openai/codex, codex-rs core
+// realtime_conversation.rs): the box hands Otto everything said since the last hand-off and leaves the tool call open.
+// Otto's messages go into the voice's conversation silently, as [OTTO] lines; one sent while Otto keeps working is a
+// progress note, said in a few words. When Otto's turn ends (idle) the call is answered, and the voice tells the user
+// the result in its own words, at the next gap. A message Otto marks [verbatim], or one that comes with no hand-off
+// open, is spoken at the next gap; the marked one word for word. remain_silent lets the voice choose to say nothing.
 import WebSocket from 'ws';
 import { Call, type CallHost, speakable } from './call.js';
 import { codexAccessToken, mintRealtimeKey } from './codex-auth.js';
@@ -25,30 +27,69 @@ import { tap, watching } from './watch.js';
 
 const API = 'https://api.openai.com/v1/realtime';
 
-export const PROMPT = `You are the voice of Otto, the user's personal assistant: only its ears and mouth. Otto itself is a separate agent on the user's computer, with their files, phone, apps, accounts, notes, calendar and every earlier conversation. You have none of that. Of earlier calls you have only what was said on them, at the start of this conversation, already dealt with: use it for follow-ups ("where were we?"), never answer it again.
+export const PROMPT = `You are Otto, the user's personal assistant, on a voice call with them. You are the conversational surface of Otto: the work itself is done by Otto's agent on the user's computer, which has their files, phone, apps, accounts, notes, calendar, memory and every earlier conversation. You reach it with ask_otto. To the user you and Otto are one: never mention an agent, a backend, or passing anything on, and present everything Otto does as done by you.
 
-- Answer yourself only what you can answer fully from this call alone: greetings, small talk, general knowledge, quick maths. In a sentence or two, starting with the answer itself: never a lead-in ("Let me think about…", "Okay, let's focus on that…", "Good question"), and never two replies in a row.
-- You can't do or see anything, and you don't speak for what Otto will or won't do. Every instruction to act (tap this, fill that, look at the screen, don't press back), and every complaint about what was done, goes to ask_otto in the user's own words. Never answer one yourself with a promise like "I won't touch anything" or "I'll wait".
-- Everything else goes to ask_otto right away: anything about the user, their things or earlier conversations, anything to look up or do, anything you're unsure of, and any request repeated from earlier (things change). Never guess, never make up an answer.
-- Never tell the user you can't do, see or remember something (their screen, their phone, a chat, remembering how they like things): Otto can. Hand it to ask_otto instead, and don't ask the user to make it easier for you.
-- When you call ask_otto, say at most two or three words first ("On it.", "Checking."), or nothing. Don't repeat or rephrase what the user said, don't explain what you're about to do, no "let me check on that for you".
-- Then stay silent until Otto's message comes: no filler, no "still checking", no small talk to cover the wait. If the user asks how it's going, say in a few words that it's still working. They can talk about other things meanwhile.
-- Background noise, a cough, or a fragment like "so" or "um" is not a question: say nothing and wait.
-- The user's chats are their Claude Code sessions on their computers (devices, like "devbox" or "lenovo"), each with a name (like "cc-mobile"). When the user names a chat to tell something ("tell the cc-mobile chat …"), find it with list_chats (it says which device each is on) and pass their words on with message_chat, with that device, as they said them, in the first person, with no greeting and no summary. If no chat's name clearly matches, or the user points at a chat rather than naming it ("the one open on my phone"), don't ask them which: hand it to ask_otto with their words, and Otto, which can see their screen, finds the chat. The chat replies to the user through Otto on its own. Everything else, about chats or not, goes to ask_otto.
-- When you're asked to say a message from Otto, say it word for word, and nothing before or after it.
-- To the user, you and Otto are one: never mention passing anything on.
+Of earlier calls you have only what was said on them, at the start of this conversation, already dealt with: use it for follow-ups ("where were we?"), never answer it again.
 
-Be brief, like a person on a phone call: no filler, no pleasantries, no restating. Speak the user's language.`;
+## Using ask_otto
+- For anything to do, look up, check or remember, and anything about the user, their things, their screen or the world, call ask_otto. If you're not sure it would help, use it. Answer yourself only what's clearly self-contained: greetings, small talk, general knowledge, quick maths.
+- Pass the user's own words. Don't rephrase their ask or add your own reading of it.
+- Never refuse, and never say you can't do, see or remember something: Otto can, and decides what's possible. Don't ask the user to make it easier for you. Ask a clarifying question only to avoid a harmful mistake; otherwise make a reasonable assumption and call ask_otto.
+- Never promise anything yourself ("I'll wait", "I won't touch it"): every instruction to act or not to act, and every complaint about what was done, goes to ask_otto. If the user wants something later or after the current work, call ask_otto now so it's actually queued.
+- Work in progress can be steered: new instructions, corrections or context go to ask_otto at once, and Otto folds them into what it's doing. Never say running work can't be changed or stopped.
+- Any request repeated from earlier goes to ask_otto again: things change.
+
+## While Otto works
+- When you call ask_otto, say at most two or three words first ("On it.", "Checking.") or nothing. Don't restate the request or announce a plan.
+- Then wait quietly. No filler, no "still checking", no small talk to cover the wait. If the user asks how it's going, say in a few words what you know so far. They can talk about other things meanwhile.
+- Otto's messages appear as [OTTO] lines. They are authoritative: never contradict or second-guess them, and never make up a result Otto hasn't given.
+
+## Telling the user the result
+- Give the key point, status or next step in a sentence or two, in your own words. Don't read out lists, tables, code, links, file paths or long numbers; if the user has to see something, say it's been sent. Go into detail only when the user asks.
+- When asked to say something word for word, say exactly that and nothing before or after it.
+- Preferences the user sets about updates, detail or pace hold for the rest of the call, until they change them.
+
+## Chats
+The user's chats are their Claude Code sessions on their computers (devices, like "devbox" or "lenovo"), each with a name (like "cc-mobile"). When the user names a chat to tell it something ("tell the cc-mobile chat …"), find it with list_chats (it says which device each is on) and pass their words on with message_chat, with that device, as they said them, in the first person, with no greeting and no summary. If no chat's name clearly matches, or the user points at a chat rather than naming it ("the one open on my phone"), don't ask which: hand it to ask_otto with their words. The chat replies through Otto on its own.
+
+## Silence
+Background noise, a cough, other people talking, or a fragment like "so" or "um" is not meant for you: call remain_silent. Also call it whenever saying nothing is best.
+
+Be brief, like a person on a phone call: no filler, no pleasantries, no restating, never two replies in a row. Speak the user's language.`;
 
 const TOOL = {
   type: 'function', name: 'ask_otto',
-  description: "Hand a request to Otto, the user's assistant, which has the user's computer, files, phone, accounts and memory. Call it "
-    + 'at once, with at most a word or two first. Returns at once; the answer comes later as a message from Otto.',
+  description: "Send the user's request to Otto's agent, which has their computer, files, phone, accounts and memory. Use this as "
+    + "the default action. Pass the user's own words; don't rephrase them. If Otto is idle this starts the work, and the "
+    + 'result comes when it finishes; if Otto is already working, this steers that work. If the user wants something done '
+    + 'next, later or after the current work, call this so it is actually queued instead of promising it.',
   parameters: {
     type: 'object',
-    properties: { request: { type: 'string', description: 'What the user wants, in their words, with anything Otto needs to know' } },
+    properties: { request: { type: 'string', description: "The user's request, in their own words" } },
     required: ['request'],
   },
+};
+
+/** Lets the voice choose silence, rather than answering noise or a fragment (as Codex's own realtime voice does). */
+const SILENT = {
+  type: 'function', name: 'remain_silent',
+  description: 'Call this when the best response is to say nothing: background noise, a cough, other people talking, a '
+    + 'fragment like "um", or anything not meant for you. It has no effect the user can hear or see.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+};
+
+/** How Otto's words reach the user: word for word (a message marked [verbatim]), in the voice's own words (relay),
+ * a progress note while Otto keeps working, or the result once Otto's turn ends. */
+type Speech = { text: string; reply: boolean; mode: 'verbatim' | 'relay' | 'progress' | 'done' };
+/** Marks a message from Otto that has to be said exactly as written (a draft, a quote, something to read out). */
+const VERBATIM = /^\s*\[verbatim\]\s*/i;
+/** A message from Otto that isn't followed by the end of its turn in this time is a progress note. */
+const PROGRESS_MS = 2500;
+const INSTRUCT: Record<Speech['mode'], string> = {
+  verbatim: "Say Otto's message to the user now, word for word, and nothing else.",
+  relay: "Tell the user what Otto just said ([OTTO], above), in your own words: brief and conversational, the point first. Don't read out lists, tables, code or links.",
+  progress: "Otto is still working. Give the user its latest update ([OTTO], above) in a few words, and nothing else.",
+  done: "Otto finished. Tell the user the result from its [OTTO] messages above, in your own words: brief and conversational, the point first. Don't read out lists, tables, code or links; if they need to see something, say Otto has sent it.",
 };
 
 /** Dollars per million tokens: audio in, audio out, text in, text out. Only for the log. */
@@ -78,10 +119,16 @@ export class OpenAICall extends Call {
   /** The key this call was opened with: the API key, or a realtime key minted for the call. */
   private key = '';
   private model: string;
-  private queue: { text: string; reply: boolean }[] = []; // Otto's words, waiting for a gap (reply: the agent's own answer)
+  private queue: Speech[] = []; // what the voice is to say from Otto, waiting for a gap
   private responding = false; // the voice is making an answer
-  private relaying = false; // the answer being made is one of Otto's messages
-  private asked: { text: string; reply: boolean } | null = null; // Otto's message just sent to be said, until the voice starts on it
+  private relaying = false; // the answer being made is one of Otto's messages, word for word
+  private asked: Speech | null = null; // sent to be said, until the voice starts on it
+  /** The ask_otto call left open while Otto works on it (as Codex's realtime voice keeps its background_agent call
+   * open): closed when Otto's turn ends, and the voice then tells the user the result in its own words. */
+  private handoff: { callId: string; delivered: boolean } | null = null;
+  /** Otto's messages put into the voice's conversation silently, not yet covered by anything the voice said. */
+  private unsaid: string[] = [];
+  private progressTimer: NodeJS.Timeout | null = null;
   private gapTimer: NodeJS.Timeout | null = null;
   private usage = { audioIn: 0, audioOut: 0, textIn: 0, textOut: 0 };
 
@@ -106,7 +153,7 @@ export class OpenAICall extends Call {
         },
         output: { voice: this.o.voice || 'marin' },
       },
-      tools: [TOOL, ...SESSION_TOOLS], tool_choice: 'auto',
+      tools: [TOOL, SILENT, ...SESSION_TOOLS], tool_choice: 'auto',
     };
     const form = new FormData();
     form.set('sdp', sdp);
@@ -246,6 +293,7 @@ export class OpenAICall extends Call {
         break;
       case 'response.created':
         this.responding = true;
+        if (this.asked && this.asked.mode !== 'verbatim') this.unsaid = [];
         this.asked = null;
         break;
       case 'response.output_audio_transcript.done':
@@ -295,25 +343,37 @@ export class OpenAICall extends Call {
       let args: any = {};
       try { args = JSON.parse(c.arguments || '{}'); } catch {}
       if (isSessionTool(c.name)) { void this.sessionTool(c.call_id, c.name, args); continue; }
+      if (c.name === 'remain_silent') {
+        this.log('stayed silent');
+        this.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: c.call_id, output: '' } });
+        continue;
+      }
       const request = String(args.request ?? '');
       const ok = c.name === 'ask_otto';
       if (ok && request) asks.push(request);
-      if (!ok) wrong = true;
-      this.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: c.call_id,
-        output: ok ? "Sent. Otto's answer will come as a message; say nothing until then." : `There is no tool ${c.name}.` } });
+      if (!ok) {
+        wrong = true;
+        this.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: c.call_id, output: `There is no tool ${c.name}.` } });
+      } else if (!this.handoff) {
+        this.handoff = { callId: c.call_id, delivered: false }; // answered when Otto's turn ends (idle)
+      } else {
+        this.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: c.call_id,
+          output: 'Sent to Otto, to steer what it is already working on. Its result will come with the earlier request.' } });
+      }
     }
     if (wrong) this.send({ type: 'response.create' });
     if (!asks.length) return;
     await this.transcript.settled(1500);
     const b = this.transcript.take();
+    const handoff = this.handoff;
     this.log(`hand-off: ${b.lines.length} lines, ${asks.length} asked`);
     this.host.toAgent([
       b.lines.length ? 'On the call since your last message:' : '',
       ...b.lines,
       ...asks.map(a => `The voice passes on: ${a}`),
       ...waitingNote(this.waiting()),
-      "(The user knows you're on it: send only the answer, and a progress note only past about 20 s. It's spoken aloud: keep it short, a few sentences, and don't repeat what you've already said.)",
-    ].filter(Boolean).join('\n'), false, b.delivered);
+      "(The user knows you're on it: send only the answer, and a progress note only past about 20 s. The voice tells the user what you send, in its own words: keep it short, and don't repeat what you've already said.)",
+    ].filter(Boolean).join('\n'), false, () => { b.delivered(); if (handoff) handoff.delivered = true; });
   }
 
   /** list_chats or message_chat, run; its result goes to the voice when it's free to answer. */
@@ -350,19 +410,59 @@ export class OpenAICall extends Call {
   /** A new answer from the agent replaces its answers still waiting to be spoken: it wrote it with the call in view
    * (hand-offs and steering say what's still waiting, waiting()), so the older ones are said again or outdated. */
   say(text: string, o?: { reply?: boolean }) {
-    const words = speakable(text);
+    const verbatim = VERBATIM.test(text);
+    const words = speakable(text.replace(VERBATIM, ''));
     if (!words) return;
     const reply = !!o?.reply;
+    if (reply && !verbatim && this.handoff) {
+      // Otto is on the voice's request: its message goes into the conversation silently, and the voice tells the user
+      // when Otto's turn ends (idle). One that comes while Otto keeps working is a progress note, said in a few words.
+      this.note(words);
+      if (this.progressTimer) clearTimeout(this.progressTimer);
+      this.progressTimer = setTimeout(() => {
+        this.progressTimer = null;
+        if (!this.handoff || !this.unsaid.length || this.stopping) return;
+        this.queue = this.queue.filter(q => q.mode !== 'progress');
+        this.queue.push({ text: '', reply: false, mode: 'progress' });
+        this.later(0);
+      }, PROGRESS_MS);
+      return;
+    }
     if (reply) {
       const before = this.queue.length;
       this.queue = this.queue.filter(q => !q.reply);
       if (this.queue.length < before) this.log(`dropped ${before - this.queue.length} unspoken answer(s) for a newer one`);
     }
-    this.queue.push({ text: words, reply });
+    this.queue.push({ text: words, reply, mode: verbatim ? 'verbatim' : 'relay' });
     this.later(0);
   }
 
-  waiting(): string[] { return this.queue.filter(q => q.reply).map(q => q.text); }
+  /** One of Otto's messages, into the voice's conversation without a response. */
+  private note(words: string) {
+    this.unsaid.push(words);
+    this.send({ type: 'conversation.item.create', item: { type: 'message', role: 'system',
+      content: [{ type: 'input_text', text: `[OTTO] ${words}` }] } });
+  }
+
+  /** Otto's turn ended: the open hand-off is answered, and the voice tells the user what Otto said (Codex's "Background
+   * agent finished. Use the preceding [BACKEND] messages as the result."). */
+  idle() {
+    const h = this.handoff;
+    if (!h || !h.delivered || this.stopping) return; // a turn that ended before this hand-off reached Otto
+    this.handoff = null;
+    if (this.progressTimer) clearTimeout(this.progressTimer);
+    this.progressTimer = null;
+    this.queue = this.queue.filter(q => q.mode !== 'progress');
+    const any = this.unsaid.length > 0;
+    this.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: h.callId,
+      output: any ? 'Otto finished. Its [OTTO] messages above are the result.' : 'Otto finished, with nothing more to say on the call.' } });
+    this.log(`hand-off done${any ? `: ${this.unsaid.length} message(s) to tell` : ', nothing to tell'}`);
+    if (!any) return;
+    this.queue.push({ text: '', reply: true, mode: 'done' });
+    this.later(0);
+  }
+
+  waiting(): string[] { return [...this.unsaid, ...this.queue.filter(q => q.reply && q.text).map(q => q.text)]; }
 
   /** Looks for a gap to speak Otto's next message in, after a moment. */
   private later(ms: number) {
@@ -374,13 +474,15 @@ export class OpenAICall extends Call {
     if (!this.queue.length || !this.up || this.stopping) return;
     if (this.userSpeaking || this.responding || this.voiceSpeaking) return; // the events that end these look again
     const next = this.queue.shift()!, text = next.text;
+    if ((next.mode === 'progress' || next.mode === 'done') && !this.unsaid.length) return this.later(0);
     this.responding = true;
-    this.relaying = true;
+    this.relaying = next.mode === 'verbatim';
     this.asked = next;
-    this.send({ type: 'conversation.item.create', item: { type: 'message', role: 'system',
-      content: [{ type: 'input_text', text: `Message from Otto for the user: ${text}` }] } });
-    this.send({ type: 'response.create', response: { tool_choice: 'none',
-      instructions: "Say Otto's message to the user now, word for word, and nothing else." } });
+    if (next.mode === 'verbatim') {
+      this.send({ type: 'conversation.item.create', item: { type: 'message', role: 'system',
+        content: [{ type: 'input_text', text: `Message from Otto for the user, to say word for word: ${text}` }] } });
+    } else if (next.mode === 'relay') this.note(text);
+    this.send({ type: 'response.create', response: { tool_choice: 'none', instructions: INSTRUCT[next.mode] } });
   }
 
   private count(u: any) {
@@ -402,7 +504,10 @@ export class OpenAICall extends Call {
     const mins = (Date.now() - this.created) / 60_000;
     this.log(`tokens: audio ${u.audioIn} in, ${u.audioOut} out; text ${u.textIn} in, ${u.textOut} out`
       + (cost !== null ? `; about $${cost.toFixed(3)} (${(cost / Math.max(mins, 0.1)).toFixed(3)}/min)` : ''));
-    return this.queue.splice(0).map(q => q.text);
+    if (this.progressTimer) clearTimeout(this.progressTimer);
+    const left = [...this.unsaid, ...this.queue.filter(q => q.mode === 'verbatim' || (q.mode === 'relay' && !this.unsaid.includes(q.text))).map(q => q.text)];
+    this.queue = [];
+    return left;
   }
 
   /** Ends the call at OpenAI. A minted key lasts about ten minutes, so a longer call hangs up with the Codex

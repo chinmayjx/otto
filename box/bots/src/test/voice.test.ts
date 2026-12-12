@@ -170,11 +170,52 @@ test("acknowledging depends on the voice: a realtime voice already did, the phon
   call.ws = { readyState: 1, send: (s: string) => sent.push(JSON.parse(s)) };
   call.up = true;
   call.event({ type: 'response.done', response: { output: [{ type: 'function_call', name: 'ask_otto', call_id: 'c1', arguments: '{"request":"book a table"}' }] } });
-  assert.deepEqual(sent.map(e => e.type), ['conversation.item.create'], "ask_otto's answer asks the voice for nothing more: no filler while Otto works");
-  assert.match(sent[0].item.output, /say nothing until then/);
+  assert.equal(sent.length, 0, "ask_otto's call stays open while Otto works: nothing for the voice to say meanwhile");
   await new Promise(r => setTimeout(r, 20));
   assert.match(handed[0], /The voice passes on: book a table\n\(The user knows you're on it: send only the answer/);
   assert.deepEqual((await call.poll(0, 0)).events.filter((e: any) => e.type !== 'state'), [], 'no mute: the user can talk and interrupt');
+  clearTimeout(call.gapTimer);
+});
+
+test('realtime: the hand-off stays open until Otto is done; the voice then tells the result in its own words', async () => {
+  const { OpenAICall } = await import('../channels/voice/openai.js');
+  let deliver = () => {};
+  const call: any = new OpenAICall({ toAgent: (_t, _r, d) => { deliver = d ?? (() => {}); }, log: () => {} }, { apiKey: 'k' });
+  const sent: any[] = [];
+  call.ws = { readyState: 1, send: (s: string) => sent.push(JSON.parse(s)) };
+  call.up = true;
+  call.event({ type: 'response.done', response: { output: [{ type: 'function_call', name: 'ask_otto', call_id: 'c1', arguments: '{"request":"weather?"}' }] } });
+  await new Promise(r => setTimeout(r, 20));
+  call.idle();
+  assert.equal(sent.length, 0, "a turn that ends before the hand-off reached Otto doesn't close it");
+  deliver();
+  call.event({ type: 'response.done', response: { output: [{ type: 'function_call', name: 'ask_otto', call_id: 'c2', arguments: '{"request":"and tomorrow"}' }] } });
+  assert.match(sent[sent.length - 1].item.output, /steer/, 'a second ask while Otto works steers it, answered at once');
+  sent.length = 0;
+  call.say('Sunny, 24 degrees.', { reply: true });
+  assert.deepEqual(sent.map(e => e.item?.content?.[0]?.text), ['[OTTO] Sunny, 24 degrees.'], "Otto's message goes in silently");
+  call.idle();
+  assert.equal(sent[1].item.call_id, 'c1');
+  assert.match(sent[1].item.output, /Otto finished/);
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(sent[2].type, 'response.create');
+  assert.match(sent[2].response.instructions, /own words/);
+  call.event({ type: 'response.created' });
+  assert.deepEqual(call.unsaid, []);
+  clearTimeout(call.gapTimer);
+});
+
+test('realtime: a message marked [verbatim] is said word for word, even with a hand-off open', async () => {
+  const { OpenAICall } = await import('../channels/voice/openai.js');
+  const call: any = new OpenAICall({ toAgent: () => {}, log: () => {} }, { apiKey: 'k' });
+  const sent: any[] = [];
+  call.ws = { readyState: 1, send: (s: string) => sent.push(JSON.parse(s)) };
+  call.up = true;
+  call.handoff = { callId: 'c1', delivered: true };
+  call.say('[verbatim] Dear Sam, see you at nine.', { reply: true });
+  await new Promise(r => setTimeout(r, 20));
+  assert.match(sent[0].item.content[0].text, /word for word: Dear Sam, see you at nine\.$/);
+  assert.match(sent[1].response.instructions, /word for word/);
   clearTimeout(call.gapTimer);
 });
 
@@ -300,4 +341,30 @@ test("a call's new lines go into the agent's turn as one block; a reply sent aft
   await new Promise(r => setTimeout(r, 1100));
   assert.equal(c.got.length, 1, 'noise alone steers nothing');
   await c.voice.hangUp('test');
+});
+
+test('gpt-live: a delegation goes to Otto; its messages go back into that delegation, then into the session', async () => {
+  const { LiveCall } = await import('../channels/voice/live.js');
+  const handed: string[] = [];
+  let deliver = () => {};
+  const call: any = new LiveCall({ toAgent: (t, _r, d) => { handed.push(t); deliver = d ?? (() => {}); }, log: () => {} });
+  const sent: any[] = [];
+  call.ws = { readyState: 1, send: (s: string) => sent.push(JSON.parse(s)) };
+  call.up = true;
+  call.event({ type: 'turn.done', turn: { role: 'user', transcript: 'what is on my calendar' } });
+  call.event({ type: 'delegation.created', item: { id: 'd1', type: 'delegation', target: 'client', content: [{ type: 'input_text', text: 'calendar today' }] } });
+  await new Promise(r => setTimeout(r, 1600));
+  assert.match(handed[0], /User: what is on my calendar[\s\S]*The voice passes on: calendar today/);
+  call.say('Two meetings, at ten and at four.', { reply: true });
+  assert.deepEqual(sent[0], { type: 'delegation.context.append', delegation_item_id: 'd1', channel: 'speakable',
+    content: [{ type: 'input_text', text: 'Two meetings, at ten and at four.' }] });
+  call.idle();
+  assert.ok(call.delegation, "a turn that ends before the hand-off reached Otto doesn't close the delegation");
+  deliver();
+  call.idle();
+  call.say('[verbatim] ' + 'word '.repeat(150), { reply: true });
+  assert.equal(sent[1].type, 'session.context.append', 'with no delegation open, into the session');
+  assert.match(sent[1].content[0].text, /^Say this to the user word for word/);
+  assert.ok(sent.slice(1).every((e: any) => Buffer.byteLength(e.content[0].text) <= 500), 'in pieces of at most 500 bytes');
+  assert.equal(sent.slice(1).map((e: any) => e.content[0].text).join(''), `Say this to the user word for word, and nothing else: ${'word '.repeat(150).trim()}`);
 });

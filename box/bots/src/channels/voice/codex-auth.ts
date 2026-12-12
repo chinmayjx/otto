@@ -80,6 +80,13 @@ export function codexAccessToken(): Promise<string> {
   }
 }
 
+/** The ChatGPT account the Codex sign-in belongs to, for calls made with the access token itself (gpt-live). */
+export function codexAccountId(): string {
+  const id = readAuth().tokens?.account_id;
+  if (typeof id !== 'string' || !id) throw new Error('Codex auth has no account id. Run `codex login`.');
+  return id;
+}
+
 /** A short-lived realtime key for this session, minted with the Codex access token. */
 export async function mintRealtimeKey(accessToken: string, session: unknown): Promise<string> {
   const r = await fetch(SECRETS_URL, {
