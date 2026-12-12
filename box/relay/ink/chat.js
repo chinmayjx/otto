@@ -55,6 +55,8 @@
     text.style.height = Math.min(text.scrollHeight, max) + 'px';
     text.style.overflowY = text.scrollHeight > max ? 'auto' : 'hidden';
     sendb.style.height = text.offsetHeight + 'px';
+    var mb = document.getElementById('micb');
+    if (mb) mb.style.height = sendb.style.height; // the mic as tall as Send: its black fill and label grow with the box
     label();
     layout(false);
   }
