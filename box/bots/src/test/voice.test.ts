@@ -170,7 +170,7 @@ test("acknowledging depends on the voice: a realtime voice already did, the phon
   call.ws = { readyState: 1, send: (s: string) => sent.push(JSON.parse(s)) };
   call.up = true;
   call.event({ type: 'response.done', response: { output: [{ type: 'function_call', name: 'ask_otto', call_id: 'c1', arguments: '{"request":"book a table"}' }] } });
-  assert.deepEqual(sent, [], "ask_otto's call stays open while Otto works: nothing for the voice to say meanwhile");
+  assert.equal(sent.length, 0, "ask_otto's call stays open while Otto works: nothing for the voice to say meanwhile");
   await new Promise(r => setTimeout(r, 20));
   assert.match(handed[0], /The voice passes on: book a table\n\(The user knows you're on it: send only the answer/);
   assert.deepEqual((await call.poll(0, 0)).events.filter((e: any) => e.type !== 'state'), [], 'no mute: the user can talk and interrupt');
@@ -187,10 +187,10 @@ test('realtime: the hand-off stays open until Otto is done; the voice then tells
   call.event({ type: 'response.done', response: { output: [{ type: 'function_call', name: 'ask_otto', call_id: 'c1', arguments: '{"request":"weather?"}' }] } });
   await new Promise(r => setTimeout(r, 20));
   call.idle();
-  assert.deepEqual(sent, [], "a turn that ends before the hand-off reached Otto doesn't close it");
+  assert.equal(sent.length, 0, "a turn that ends before the hand-off reached Otto doesn't close it");
   deliver();
   call.event({ type: 'response.done', response: { output: [{ type: 'function_call', name: 'ask_otto', call_id: 'c2', arguments: '{"request":"and tomorrow"}' }] } });
-  assert.match(sent.at(-1).item.output, /steer/, 'a second ask while Otto works steers it, answered at once');
+  assert.match(sent[sent.length - 1].item.output, /steer/, 'a second ask while Otto works steers it, answered at once');
   sent.length = 0;
   call.say('Sunny, 24 degrees.', { reply: true });
   assert.deepEqual(sent.map(e => e.item?.content?.[0]?.text), ['[OTTO] Sunny, 24 degrees.'], "Otto's message goes in silently");
