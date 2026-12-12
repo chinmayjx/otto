@@ -12,6 +12,11 @@ const paths = {
   home: 'M4,10.5 L12,4 L20,10.5 L20,19 A1,1 0 0 1 19,20 L14.5,20 L14.5,14 L9.5,14 L9.5,20 L5,20 A1,1 0 0 1 4,19 Z',
   eye: 'M2.5,12 C2.5,12 6,5.5 12,5.5 C18,5.5 21.5,12 21.5,12 C21.5,12 18,18.5 12,18.5 C6,18.5 2.5,12 2.5,12 Z M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12 Z',
   back: 'M20 12H4m7-7-7 7 7 7',
+  open: 'M5 19 19 5M6 5h13v13',
+  check: 'M4 12l5 5L20 6',
+  enter: 'M20 5v10H4m5-5-5 5 5 5',
+  agent: 'M12 2v20M2 12h20M5 5l14 14M5 19 19 5',
+  map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3ZM9 3v15M15 6v15',
   down: 'M5 9l7 7 7-7',
   send: 'M12 20V4m-7 7 7-7 7 7',
   close: 'M6 6l12 12M6 18 18 6',
@@ -19,3 +24,8 @@ const paths = {
 };
 
 export const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
+
+export const mountain = `<svg viewBox="0 0 32 24" aria-hidden="true">
+  <circle cx="23" cy="6" r="5" fill="#ed713b" stroke="none"/>
+  <path d="M1 21 12 3l11 18H1Zm18-7 4-5 8 12h-8M8 10l4 3 4-3"/>
+</svg>`;
