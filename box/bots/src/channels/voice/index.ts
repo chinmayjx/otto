@@ -126,7 +126,8 @@ export class Voice implements Channel {
     });
     if (this.provider === 'openai-live') {
       const live = new LiveCall(host, { instructions: this.config.liveInstructions as string | undefined,
-        ackFiller: this.config.ackFiller as boolean | undefined });
+        ackFiller: this.config.ackFiller as boolean | undefined,
+        wakeThreshold: this.config.wakeThreshold as number | undefined, idleTimeout: this.config.idleTimeout as number | undefined });
       try {
         return await this.begin(live, body);
       } catch (e) {

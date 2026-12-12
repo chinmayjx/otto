@@ -57,6 +57,10 @@ export interface LiveOptions {
   /** Whether the model says a short filler as it delegates (the wire's delegation.ack_filler); the server's default
    * when unset. */
   ackFiller?: boolean;
+  /** How clearly something has to be speech to wake the model (OpenAI's documented wake_policy.vad_threshold, 0 to 1). */
+  wakeThreshold?: number;
+  /** Seconds without speech before the model stands by until speech wakes it (idle_timeout_s, 5 to 60); 0 or unset: never. */
+  idleTimeout?: number;
 }
 
 export class LiveCall extends Call {
@@ -84,6 +88,9 @@ export class LiveCall extends Call {
       instructions: this.o.instructions || LIVE_PROMPT,
       delegation: { type: 'client', ...(this.o.ackFiller === undefined ? {} : { ack_filler: this.o.ackFiller }) },
     };
+    // From OpenAI's GPT-Live session reference (api.openai.com/v1/live/sessions); Codex doesn't send them.
+    if (this.o.wakeThreshold !== undefined) session.wake_policy = { type: 'speech', vad_threshold: this.o.wakeThreshold };
+    if (this.o.idleTimeout) session.idle_timeout_s = this.o.idleTimeout;
     const earlier = this.earlier();
     if (earlier.length) session.initial_items = earlier;
     const t = Date.now();

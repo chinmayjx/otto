@@ -62,6 +62,14 @@ export function describe(c: ChannelConfig): Setting[] {
     { key: 'voice', label: 'Voice', kind: 'choice', value: String(c.voice ?? 'marin'), when: realtime,
       help: 'How Realtime sounds (Live picks its own).',
       options: VOICES.map(v => ({ value: v, label: v[0].toUpperCase() + v.slice(1) })) },
+    { key: 'wakeThreshold', label: 'Wake threshold', kind: 'slider', value: Number(c.wakeThreshold ?? 0.5), min: 0.3, max: 0.95, step: 0.05,
+      when: { provider: ['openai-live'] },
+      help: 'How clearly something has to be speech to wake Live up (its wake_policy). Higher keeps street noise from '
+        + 'waking it; you may have to speak up to start. 0.5 is OpenAI\'s default.' },
+    { key: 'idleTimeout', label: 'Standby after silence', kind: 'slider', value: Number(c.idleTimeout ?? 0), min: 0, max: 60, step: 5,
+      unit: 's', when: { provider: ['openai-live'] },
+      help: 'After this long with no speech, Live stops listening until speech wakes it again, so noise between your '
+        + 'questions isn\'t taken in. 0 keeps it listening the whole call.' },
     { key: 'ackFiller', label: 'Say a word as it hands off', kind: 'switch', value: c.ackFiller !== false, when: { provider: ['openai-live'] },
       help: 'Whether Live says something short ("On it") when it passes work on.' },
   ];
@@ -85,6 +93,11 @@ export function apply(c: ChannelConfig, patch: Record<string, unknown>): void {
   if ('provider' in v) c.provider = x.provider;
   if ('voice' in v) c.voice = x.voice;
   if ('ackFiller' in v) c.ackFiller = x.ackFiller;
+  if ('wakeThreshold' in v) c.wakeThreshold = x.wakeThreshold;
+  if ('idleTimeout' in v) {
+    if (x.idleTimeout !== 0 && Number(x.idleTimeout) < 5) throw new Error('idleTimeout: 0 (off) or 5 to 60');
+    c.idleTimeout = x.idleTimeout;
+  }
   if ('noise' in v) c.noiseReduction = x.noise === 'off' ? null : { type: x.noise };
   if (['turnMode', 'threshold', 'silenceMs', 'eagerness', 'interrupt'].some(k => k in v)) {
     c.turnDetection = x.turnMode === 'semantic_vad'
