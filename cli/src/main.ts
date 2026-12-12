@@ -229,6 +229,14 @@ Bots (chat bots, each one long-running agent conversation on this box; the otto-
   otto bot list
   otto bot logs <name> [--lines N] [--follow]
   otto bot rm <name>
+  otto bot start [<name>]                  otto-bots reads the bots' configs again (starts new ones)
+  otto bot export <name> [--out FILE] [--logs] [--sign-ins] [--no-schedules] [--no-memory] [--live]
+                                          the bot, its schedules, channel logs, state and memory in one archive (0600;
+                                          it holds the bot's tokens, and with --sign-ins Claude's and Codex's logins),
+                                          to move it to another machine. The bot must be stopped (--live: a rehearsal)
+  otto bot import <file> [--schedules-device D] [--no-schedules] [--as NAME] [--from D] [--start] [--force]
+                                          the archive into this machine: a new conversation (the memory says where the
+                                          old one is), the home's paths moved, schedules without a device run on D
 
 Your session comes from OTTO_SESSION (set by your agent's adapter).`;
 
@@ -237,7 +245,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force', 'empty', 'trust', 'require-response']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force', 'empty', 'trust', 'require-response', 'logs', 'sign-ins', 'live', 'no-schedules', 'no-memory', 'start', 'replace-sign-ins']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };

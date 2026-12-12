@@ -153,7 +153,10 @@ export function serveVoice(port: number, d: ServerDeps): http.Server {
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
   server.on('upgrade', (req, sock, head) => {
-    if (new URL(req.url ?? '/', 'http://x').pathname !== '/voice/transcribe') return void sock.destroy();
+    // /voice/transcribe: the collector's mic, through the bots pipe; /transcribe: the hub's dictation (the Kindle
+    // pages), through the dictation pipe ([device.dictation] engine = "bots"). The same contract and engine.
+    const p = new URL(req.url ?? '/', 'http://x').pathname;
+    if (p !== '/voice/transcribe' && p !== '/transcribe') return void sock.destroy();
     wss.handleUpgrade(req, sock, head, ws => dictate(ws, d));
   });
 
@@ -182,6 +185,7 @@ function dictate(ws: WebSocket, d: ServerDeps) {
   transcriber({
     auth: voice ? String(voice.auth ?? 'api-key') : 'codex',
     apiKey: typeof voice?.apiKey === 'string' ? voice.apiKey : undefined,
+    transcription: voice?.transcription && typeof voice.transcription === 'object' ? voice.transcription as Record<string, unknown> : undefined,
     deepgramKeyFile: d.deepgramKeyFile,
     language: d.dictationLanguage,
     log: d.log,
@@ -199,6 +203,7 @@ function dictate(ws: WebSocket, d: ServerDeps) {
   }, e => {
     d.log(`transcribe: can't start: ${e.message}`);
     out({ type: 'error', message: e.message });
+    out({ type: 'done' });
     ws.close();
   });
   ws.on('message', (data, binary) => {

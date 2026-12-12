@@ -23,6 +23,9 @@
 //                assistant: its voice, schedules, otto send)
 //   [device.dictation] deepgram_key_file   this machine does the hub's dictation (dictation.ts): the file with the
 //                Deepgram key, which never leaves this machine. On the hub's host only.
+//                engine = "bots": otto-bots here does it instead ([voice] port, its /transcribe: OpenAI on the Codex
+//                sign-in, Deepgram as the fallback from [voice] deepgram_key_file). For the assistant's container,
+//                with serve_bots. Only one machine on a hub may do dictation: the relay takes the first it finds.
 //   [device.forward.<name>] url   a service on this machine the app reaches through the hub (forward.ts): its
 //                requests at /fwd/<name>/… go to url as they are. headers: added to each ({ "x-hub-via" = "…" }).
 //                On the hub's host: the artifact hub's owner listener (artifacts) and the devbox panel (panel).
@@ -64,6 +67,8 @@ export interface DeviceConfig {
   botsPort: number | null;
   /** The file with the Deepgram key, on the machine that does the hub's dictation ([device.dictation] deepgram_key_file; dictation.ts). */
   dictationKeyFile?: string | null;
+  /** otto-bots here does the hub's dictation ([device.dictation] engine = "bots", with serve_bots). */
+  dictationBots?: boolean;
   /** Services on this machine the app reaches at /fwd/<name>/… ([device.forward.<name>]). */
   forward: Record<string, Forward>;
 }
@@ -109,7 +114,8 @@ export function loadConfig(file = configPath()): DeviceConfig {
     desktopUser: d.desktop?.user ?? null,
     desktopDisplay: size(d.desktop?.display),
     botsPort: d.serve_bots ? (t.voice?.port ?? 9336) : null,
-    dictationKeyFile: typeof d.dictation?.deepgram_key_file === 'string' ? expand(d.dictation.deepgram_key_file) : null,
+    dictationKeyFile: d.dictation?.engine !== 'bots' && typeof d.dictation?.deepgram_key_file === 'string' ? expand(d.dictation.deepgram_key_file) : null,
+    dictationBots: d.dictation?.engine === 'bots' && !!d.serve_bots,
     forward: forwards(d.forward ?? {}),
   };
 }

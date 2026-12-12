@@ -58,7 +58,7 @@ const info = () => ({
   serves: [
     ...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.files ? ['files'] : []),
     ...(terminal ? ['terminal'] : []), ...(config.desktopVnc ? ['desktop'] : []), ...(config.status ? ['status'] : []),
-    ...(config.botsPort ? ['bots'] : []), ...(config.dictationKeyFile ? ['dictation'] : []), ...(config.desktopVnc && rtc ? ['rtc'] : []),
+    ...(config.botsPort ? ['bots'] : []), ...(config.dictationKeyFile || config.dictationBots ? ['dictation'] : []), ...(config.desktopVnc && rtc ? ['rtc'] : []),
     ...Object.keys(config.forward), // services passed through to the app: artifacts, panel (forward.ts)
   ],
 });
@@ -78,8 +78,9 @@ const dictation = config.dictationKeyFile ? dictationServer(config.dictationKeyF
 link.on('pipe', (service: string, s: net.Socket) => {
   if (service === 'sessions') return void chats.emit('connection', s);
   if (service === 'dictation' && dictation) return void dictation.emit('connection', s);
-  if (service === 'bots' && config.botsPort) {
-    // otto-bots here: the pipe's bytes both ways, HTTP and WebSockets alike.
+  // otto-bots here: the pipe's bytes both ways, HTTP and WebSockets alike. Dictation's pipe too, when otto-bots does
+  // it: the relay asks for /transcribe on it, which otto-bots' voice server answers.
+  if ((service === 'bots' || (service === 'dictation' && config.dictationBots)) && config.botsPort) {
     const up = net.connect(config.botsPort, '127.0.0.1', () => { up.pipe(s); s.pipe(up); });
     up.on('error', () => s.destroy());
     s.on('error', () => up.destroy());

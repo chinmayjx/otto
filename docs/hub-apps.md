@@ -1,0 +1,57 @@
+# Apps on the hub: a way in for apps that aren't the Otto app
+
+Status: design, not built (2026-12-12). First caller: Transcribe (an Android app: a pop-up on any text field, record,
+transcribe on the hub, paste). The same entrance serves the next apps Otto hosts.
+
+## The rule
+
+A hub service that apps may call is a **hub site**: a name the relay answers itself (as the Kindle pages, `ink`,
+are already). An app reaches it at the hub's name, and proves it's the user by what already gates the hub. No public
+endpoint of its own, no key built into the app, no pairing with the Otto app.
+
+| From | Address | Gate | Who the relay sees |
+|---|---|---|---|
+| Off the tailnet | `https://<site>.<domain>/…` (and `wss://`) | the edge: Cloudflare Access (the owner's Google login), then the gateway's JWT check | `X-Otto-User` (the gateway sets it) |
+| On the tailnet | `https://<hub>.<tailnet>.ts.net:8447/<site>/…` | `tailscale serve` on the hub's host, which adds the caller's Tailscale identity | `Tailscale-User-Login`, which must be `[apps] tailnet_owner` |
+
+Both end in the same handler. A request with neither (a dev hub: `require_user = false`) is refused.
+
+- **Off the tailnet**, the wildcard `*.<domain>` is already behind Access and the gateway (docs/public-surface.md, step 5);
+  a site needs no new DNS, edge or Access change. A native app gets an Access token the way `cloudflared access
+  login` does: it opens the site's `/cdn-cgi/access/cli` login in a browser tab (the owner signs in with Google once),
+  receives the app token (a JWT for that Access application, expiring with the Access session), keeps it, and sends
+  it as the `cf-access-token` header. When it expires (401/redirect), the app signs in again. The token is the user's
+  login, not a key in the app.
+- **On the tailnet**, no login at all: Tailscale says who the phone belongs to. One change on the host:
+  `tailscale serve --bg --https=8447 http://127.0.0.1:9407` (the relay's `[apps] port`).
+
+## The dictation site
+
+`dictation` is the first site. Contract (the same as box/device/src/dictation.ts and otto-bots' /transcribe):
+
+```
+wss://dictation.<domain>/transcribe          off the tailnet (header cf-access-token: <Access app token>)
+wss://<hub>.<tailnet>.ts.net:8447/dictation/transcribe    on the tailnet
+
+→ binary frames: 16-bit mono PCM, 24 kHz, little-endian      → text {"type":"stop"} when the user stops
+← {"type":"ready","engine"}   {"type":"draft","text"} (replaces the previous draft)
+← {"type":"final","text"}     {"type":"error","message"} (plain words: why)   {"type":"done"} (last, also after an error)
+```
+
+The relay joins the app's WebSocket to the machine that serves `dictation` (the assistant's container: OpenAI on the
+Codex sign-in with the assistant's transcription settings, Deepgram as the fallback), as it does for the Kindle's
+requests. The app holds no engine key and doesn't know the engine. Limits as for the Kindle: one stream at most 10
+minutes; an app may hold one stream at a time.
+
+- Finals are per phrase, not cumulative (join them with a space); a draft replaces the one before it.
+- Audio sent before `ready` waits for the engine. Audio may come faster than real time (a saved recording replayed:
+  17 s took 3.9 s on the real engine); phrases split on silence in the audio, so keep its pauses.
+- Transcribe (v1) uses the tailnet address only, and sends nothing to prove itself: Tailscale does.
+
+## Building it (relay, small)
+
+- `expose.ts`: sites take WebSockets (today they don't), and answer on the tailnet listener by path prefix.
+- `apps.ts` (new): the tailnet listener (`[apps] port`, loopback, Tailscale-User-Login against `[apps] tailnet_owner`)
+  and the dictation site's handler: the app's socket joined to the engine's pipe, messages passed both ways.
+- Config: `[apps] port = 9407`, `tailnet_owner = "<login>"`; the host's `tailscale serve` line above.
+- Tests: a fake engine pipe; refused without a user; draft/final/done passed through; error then done.
