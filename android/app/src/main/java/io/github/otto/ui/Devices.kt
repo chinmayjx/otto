@@ -357,7 +357,9 @@ class DevicesModel(private val ctx: Context) {
         return got.filterKeys { devices.isEmpty() || it in on }.values.flatten()
     }
 
-    private fun sorted(list: List<ChatItem>) = list.sortedWith(compareBy<ChatItem>({ if (it.running) 0 else 1 }, { -it.lastActive }))
+    /** Working chats first, then the other live ones, then the rest; newest first in each. */
+    private val rank = compareBy<ChatItem>({ if (it.state == "busy") 0 else if (it.running) 1 else 2 }, { -it.lastActive })
+    private fun sorted(list: List<ChatItem>) = list.sortedWith(rank)
 
     private val prefs get() = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE)
     @Volatile
@@ -404,9 +406,10 @@ class DevicesModel(private val ctx: Context) {
     fun shown(on: Boolean) {
         loop?.cancel()
         loop = null
-        // The pager says shown/hidden as it moves: the list's order is let go only after a while away.
+        // Rows keep their places while the list is looked at; coming back to it (15 s away: not a swipe past, which the
+        // pager also says as shown/hidden) sorts it afresh, working chats first.
         if (!on) { if (hiddenAt == 0L) hiddenAt = System.currentTimeMillis(); return }
-        if (hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 2 * 60_000) order = emptyList()
+        if (hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 15_000) order = emptyList()
         hiddenAt = 0L
         loop = scope.launch {
             while (isActive) {
@@ -523,11 +526,11 @@ class DevicesModel(private val ctx: Context) {
     fun key(c: ChatItem) = "${c.device}/${c.id}"
 
     /**
-     * Live ones first, then the newest; once shown, a chat keeps its place. New ones come in at the top, except older
+     * Live ones first, then the newest; once shown, a chat keeps its place (until Chats is come back to: shown()). New ones come in at the top, except older
      * ones than any shown (a next page), which go at the end.
      */
     private fun steady(list: List<ChatItem>): List<ChatItem> {
-        val fresh = list.sortedWith(compareBy<ChatItem>({ if (it.running) 0 else 1 }, { -it.lastActive }))
+        val fresh = list.sortedWith(rank)
         if (order.isEmpty()) { order = fresh.map(::key); return fresh }
         val at = order.withIndex().associate { it.value to it.index }
         val oldest = fresh.filter { key(it) in at }.minOfOrNull { it.lastActive } ?: Double.MAX_VALUE

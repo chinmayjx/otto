@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { bot } from './bots.js';
 import { channel, schedule, send } from './schedules.js';
 import { serversCommand, sessions } from './sessions.js';
+import { memory } from './memory.js';
 import { exec } from './exec.js';
 import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
@@ -136,6 +137,35 @@ a command that lists and opens another agent's chats; --device: on that machine)
                                            brings a claude.ai chat back so it answers (its Remote Control server
                                            started, or asked to take it back), then prints its link; --agent: a
                                            provider's chat, made ready by its provider (its server started)
+
+Memory (every agent's memory, on every machine, read where it's kept; Otto keeps only a log of changes). Each agent
+keeps its own memory as it does; to share what one learned with the others: when you save, change or forget
+something worth sharing (about the user, their setup, how they work, a project), log it here; and every so often
+(otto memory status: when your last sync is old or changes are waiting), catch up on the others'. You are one of
+claude (Claude Code), codex (Codex), antigravity (Antigravity): that's your --as. Where your own memory is:
+  claude       its memory folder (your memory instructions say where); refs claude:<folder>/<file>.md
+  codex        the memories feature builds your memory from your chats: to keep something, state it plainly in
+               the chat ("Remember: …"); there's nothing to log until it shows in otto memory list --agent codex
+  antigravity  ~/.gemini/GEMINI.md (no memory tool yet): add or remove a line there; ref antigravity:GEMINI.md
+  otto memory list [--agent A] [--device D|all] [--scope global|project] [--project P] [--json]
+                                           memories as envelopes: ref, title, kind, global or a project (its git
+                                           remote), when it changed. Claude Code: ~/.claude/projects/*/memory and
+                                           CLAUDE.md; Codex: ~/.codex/memories (its memories feature) and AGENTS.md;
+                                           Antigravity: ~/.gemini/GEMINI.md (and its own memory, when it has one)
+  otto memory show [--device D] <ref>      a memory as its agent wrote it
+  otto memory search [--agent A] [--device D|all] [--json] <words>
+  otto memory log --as <you> --ref <ref> [--op removed] "what changed"
+                                           a change to your own memory (one you learned yourself: never one you took
+                                           from another agent's, which would go round in circles); --op removed when
+                                           you forgot something
+  otto memory changes --as <you> [--device D|all] [--all] [--json]
+                                           the others' changes since you last synced (all: every machine online's).
+                                           To sync: read them, otto memory show the refs that matter to you, put what
+                                           you learn in your own memory as you usually do (a removed one: drop it
+                                           from yours), then otto memory synced --as <you>. Do it in a background
+                                           subagent where you can
+  otto memory synced --as <you> [--device D|all]
+  otto memory status [--device D|all]      each agent here: when it last synced, how many changes wait
   otto servers [list] [--device D|all] [--json]
                                            the Remote Control servers (claude remote-control in a folder: a device
                                            on claude.ai for that folder's chats), running first: chats, folder
@@ -384,6 +414,8 @@ async function main(argv: string[]) {
 
     case 'sessions': case 'session':
       return sessions(config, cmd, a, out);
+    case 'memory': case 'memories':
+      return memory(config, cmd, a, out);
 
     case 'servers': case 'server':
       // `otto servers --device D` lists: the flags start at the second word.
