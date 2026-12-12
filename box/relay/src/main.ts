@@ -11,12 +11,14 @@ import { Clips } from './clips.js';
 import { serve, serveBox } from './api.js';
 import { Devices } from './devices.js';
 import { Exposures } from './expose.js';
+import { LiveChats } from './live.js';
 
 const config = loadConfig();
 const sessions = new Sessions(config.stateFile);
 const devices = new Devices(config.devicesFile, config.devicesState);
 const tunnel = new Tunnel(config.token, console.log, devices, new PhoneKeys(config.phoneKeysFile), config.requireKey);
 devices.attach(tunnel);
+new LiveChats().attach(tunnel);
 const exposures = new Exposures(config.expose);
 exposures.attach(tunnel);
 const browser = new Browser(tunnel, sessions);

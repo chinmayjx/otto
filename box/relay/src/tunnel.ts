@@ -15,12 +15,14 @@
 //                  browser up | browser down             the browser (its own process) came up or went away;
 //                                                        "up" is followed by a "tab" line for each live tab
 //                  ping                                  now and then; ignored
+//                  chats watch <limit> [<known>] | chats unwatch   Chats open or closed: its chats, live (live.ts)
 //                  dial <req> <service>                  the app wants a pipe of its own, to the relay's <service>:
 //                                                        box (the box API, served by the relay: clips)
 //                  ... and the browser's lines (browser.ts)
 //   relay to app:  open <pipe> <service>                 open a pipe for <service>: devtools | device
 //                  dialed <req> <pipe> | dialed <req> -  the pipe the app asked for (or none: an unknown service)
 //                  ping                                  every 30 s, so the app notices a dead path
+//                  chats-on, chats <machine> <json>      the chats while watched (live.ts)
 //                  ... and the browser's lines (browser.ts)
 //
 // Devices (the user's other machines, box/device) dial the same ports, with their own first line and lines:
@@ -41,6 +43,7 @@
 //                    info <json>                         what the device is: host, agents, version, ...
 //                    ping                                every 30 s
 //                    dial <req> box                      a pipe of its own to the box API, as the app's
+//                    chats <json>                        its chats while watched, then what changed (live.ts)
 //   relay to app (joins): join? <id> <name> <check> <address> [replaces]  a machine asks to join: the phone shows it
 //                    join- <id>                          that ask is settled (approved, denied, or given up)
 //   app to relay:    join approve <id> | join deny <id>
@@ -48,6 +51,7 @@
 //                    open <pipe> sessions                open a pipe to the device's chats API (HTTP/1.1)
 //                    dialed <req> <pipe> | dialed <req> -
 //                    bye <reason>                        the link is dropped (replaced, removed), then closed
+//                    chats watch <limit> | chats unwatch while a phone has Chats open (live.ts)
 //                    ping                                every 30 s
 // A device that says nothing for 90 s (OTTO_DEVICE_SILENCE_MS) is dropped: a stopped EC2 or a sleeping laptop
 // leaves a half-open connection that TCP takes many minutes to notice.
@@ -437,6 +441,7 @@ export class Tunnel extends EventEmitter {
         try { d.info = JSON.parse(line.slice(5)); } catch { return; }
         return void this.emit('device-info', d);
       case 'dial': return this.dial(d, w);
+      case 'chats': return void this.emit('device-chats', d, line.slice(6));
     }
   }
 

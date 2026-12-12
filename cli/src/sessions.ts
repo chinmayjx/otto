@@ -46,7 +46,10 @@ export interface Started { agent: string; id: string; cwd: string; url?: string;
 export class BadStart extends Error { status = 400; }
 
 interface Adapter {
-  list(o: { since: number }): AgentSession[] | Promise<AgentSession[]>;
+  /** maxAge: how old an answer from the agent's servers may be (Claude's claude.ai; Infinity: the one it has). */
+  list(o: { since: number; maxAge?: number }): AgentSession[] | Promise<AgentSession[]>;
+  /** A cheap fingerprint of what list() reads, that changes when the list may have (file times); none: list() it is. */
+  stamp?(): string;
   send(id: string, text: string): Promise<{ how: 'live' | 'resumed'; detail: string }>;
   start(o: { text: string; cwd: string; name?: string; model?: string; permissionMode?: string; trust?: boolean }): Promise<Omit<Started, 'agent'> & { agent?: string }>;
   /** Whether this machine can start its chats (the agent installed, signed in or paired as it needs). */
@@ -114,12 +117,25 @@ function botSessions(): Set<string> {
 }
 
 /** Every agent's sessions (running, or active since `since`), newest activity first. */
-export async function listSessions(since: number): Promise<AgentSession[]> {
+export async function listSessions(since: number, o: { maxAge?: number } = {}): Promise<AgentSession[]> {
+  const all = (await Promise.all(listedAgents().map(a => listAgent(a, since, o)))).flat();
+  return all.sort((a, b) => b.lastActive - a.lastActive);
+}
+
+/** The agents whose chats are listed here: the built-in ones, and the providers'. */
+export function listedAgents(): string[] {
+  return [...AGENTS, ...providers().map(p => p.name).filter(n => !AGENTS.includes(n))];
+}
+
+/** One agent's chats (see listSessions); none when it isn't on this machine, or its adapter fails. */
+export async function listAgent(agent: string, since: number, o: { maxAge?: number } = {}): Promise<AgentSession[]> {
   const bots = botSessions();
-  // An agent that isn't on this machine (or whose adapter fails) adds nothing.
-  const agents = [...AGENTS, ...providers().map(p => p.name).filter(n => !AGENTS.includes(n))];
-  const all = (await Promise.all(agents.map(async a => { try { return await (await adapter(a)).list({ since }); } catch { return []; } }))).flat();
-  return all.filter(s => !bots.has(s.id)).sort((a, b) => b.lastActive - a.lastActive);
+  try { return (await (await adapter(agent)).list({ since, ...o })).filter(s => !bots.has(s.id)); } catch { return []; }
+}
+
+/** An agent's fingerprint of its chats (Adapter.stamp): null when it has none (a provider), or it fails. */
+export async function stampAgent(agent: string): Promise<string | null> {
+  try { const a = await adapter(agent); return a.stamp ? a.stamp() : null; } catch { return null; }
 }
 
 /**

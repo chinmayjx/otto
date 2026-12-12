@@ -21,7 +21,8 @@
 //                                             at}]} (local API only, as the next two)
 //   POST   /joins/<id>/approve|deny           settles one
 //   POST   /invites                           an invite code: {code, expires}
-//   GET    /devices/<name>/sessions[?all=1][&limit=N]   its chats, newest first: {sessions}
+//   GET    /devices/<name>/sessions[?all=1][&limit=N][&fresh=1]   its chats, newest first: {sessions} (fresh: its
+//                                             Claude app chats' titles asked of claude.ai now)
 //   GET    /devices/<name>/sessions/search?q=…[&limit=N]  its chats that mention q (name, folder, conversation):
 //                                             {sessions}, each with match and snippet
 //   GET    /devices/<name>/memory[/show|/search|/changes]?…  its agents' memories, and its log of changes to them
@@ -344,7 +345,8 @@ export class Devices implements DeviceCheck {
       const since = u.searchParams.get('all') ? 0 : Date.now() - RECENT;
       const q = new URLSearchParams({ since: String(since) });
       if (u.searchParams.get('limit')) q.set('limit', u.searchParams.get('limit')!);
-      r = await this.request(name, 'GET', `/sessions?${q}`, undefined, 15_000);
+      if (u.searchParams.get('fresh')) q.set('fresh', '1'); // claude.ai asked now (pulled to refresh)
+      r = await this.request(name, 'GET', `/sessions?${q}`, undefined, u.searchParams.get('fresh') ? 30_000 : 15_000);
     } else if (req.method === 'POST') {
       let body: unknown;
       try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }

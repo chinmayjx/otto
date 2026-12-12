@@ -89,6 +89,19 @@ function working(file) {
   return { busy: last === 'task_started', at: st.mtimeMs };
 }
 
+/** The transcripts of the chats the last list() saw active lately: the ones that can go busy or idle (stamp()). */
+let recent = new Map();
+
+/**
+ * A cheap fingerprint of what list() reads, for watching it (box/device/src/live.ts): Codex's state database (and its
+ * write-ahead log), whether its daemon is up, and the transcripts of the chats active lately, where busy and idle are.
+ */
+export function stamp() {
+  const m = f => { try { return String(fs.statSync(f).mtimeMs); } catch { return '-'; } };
+  const file = path.join(CODEX, 'state_5.sqlite');
+  return [m(file), m(file + '-wal'), daemonUp(), ...[...recent.values()].map(m)].join('|');
+}
+
 /**
  * Codex's chats active since `since` (ms): { agent: 'codex', id, name, title, cwd, lastActive, state: busy | idle |
  * not running, remote, chat, url }.
@@ -96,11 +109,13 @@ function working(file) {
 export function list({ since = 0 } = {}) {
   const d = db();
   if (!d) return [];
+  recent = new Map();
   try {
     const host = hostOf(d);
     const rows = d.prepare(`select id, cwd, name, title, first_user_message, updated_at_ms, originator, thread_source, rollout_path
       from threads where archived = 0 and updated_at_ms >= ? order by updated_at_ms desc limit 200`).all(since);
     const up = daemonUp();
+    for (const r of rows) if (r.rollout_path && Date.now() - (Number(r.updated_at_ms) || 0) < 15 * 60_000) recent.set(r.id, r.rollout_path);
     return rows.filter(r => (r.thread_source ?? 'user') === 'user' && KINDS.has(r.originator)).map(r => ({
       agent: 'codex', id: r.id, name: r.name || null,
       title: said(r.title, r.first_user_message),
