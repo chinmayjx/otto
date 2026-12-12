@@ -9,24 +9,24 @@
 // It checks Claude's own login but never touches it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { OTTO, HOME, installInstructions, write } from '../lib.mjs';
+import { HOME, installInstructions, ottoCommand, shellWords, write } from '../lib.mjs';
 
 const settingsFile = path.join(HOME, '.claude/settings.json');
 const settings = fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, 'utf8')) : {};
-settings.env = { ...settings.env, OTTO_SESSION_COMMAND: `node ${path.join(OTTO, 'adapters/claude/session.mjs')}` };
+settings.env = { ...settings.env, OTTO_SESSION_COMMAND: shellWords(ottoCommand('session-id', 'claude')) };
 settings.permissions ??= {};
 settings.permissions.allow = [...new Set([...(settings.permissions.allow ?? []).filter(r => r !== 'Bash(otto:*)'), 'Bash(otto send:*)'])];
 write(settingsFile, JSON.stringify(settings, null, 2) + '\n');
 console.log(`settings: ${settingsFile} (session command, Bash(otto send:*) allowed)`);
 
 // User-scope MCP servers live in ~/.claude.json (what `claude mcp add --scope user` writes).
-const eyes = path.join(OTTO, 'mcp/dist/main.js');
 const stateFile = path.join(HOME, '.claude.json');
 const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
-// The Node running this: on a machine whose own node is too old, the one Otto was set up with.
-state.mcpServers = { ...state.mcpServers, 'otto-eyes': { type: 'stdio', command: process.execPath, args: [eyes], env: {} } };
+// The installed otto (its own Node), else this checkout with the Node running this
+const eyes = ottoCommand('eyes');
+state.mcpServers = { ...state.mcpServers, 'otto-eyes': { type: 'stdio', ...eyes, env: {} } };
 write(stateFile, JSON.stringify(state, null, 2) + '\n');
-console.log(`MCP: otto-eyes -> ${process.execPath} ${eyes} (${stateFile})`);
+console.log(`MCP: otto-eyes -> ${shellWords(eyes)} (${stateFile})`);
 
 const instructions = path.join(HOME, '.claude/CLAUDE.md');
 installInstructions(instructions);

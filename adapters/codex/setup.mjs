@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
-import { OTTO, HOME, installInstructions, write } from '../lib.mjs';
+import { HOME, installInstructions, ottoCommand, shellWords, write } from '../lib.mjs';
 
 const codexHome = process.env.CODEX_HOME ?? path.join(HOME, '.codex');
 const file = path.join(codexHome, 'config.toml');
@@ -19,9 +19,9 @@ const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
 const config = parse(old);
 
 const policy = (config.shell_environment_policy ??= {});
-policy.set = { ...policy.set, OTTO_SESSION_COMMAND: `node ${path.join(OTTO, 'adapters/codex/session.mjs')}` };
+policy.set = { ...policy.set, OTTO_SESSION_COMMAND: shellWords(ottoCommand('session-id', 'codex')) };
 config.mcp_servers ??= {};
-config.mcp_servers['otto-eyes'] = { command: 'node', args: [path.join(OTTO, 'mcp/dist/main.js')] };
+config.mcp_servers['otto-eyes'] = ottoCommand('eyes');
 config.sandbox_workspace_write = { ...config.sandbox_workspace_write, network_access: true };
 config.projects ??= {};
 const trust = process.argv[2] === 'trust' ? process.argv.slice(3) : [];

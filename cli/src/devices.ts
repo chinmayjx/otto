@@ -165,7 +165,9 @@ function forAgents(out: Out) {
   const bin = path.join(os.homedir(), '.local/bin');
   const mine = path.join(bin, 'otto');
   const found = spawnSync('/bin/sh', ['-c', 'command -v otto'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).stdout.trim();
-  if (!found || found === mine) {
+  // An installed otto: its installer wrote ~/.local/bin/otto
+  if (process.env.OTTO_BIN) out(`otto: ${process.env.OTTO_BIN}`);
+  else if (!found || found === mine) {
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(mine, `#!/bin/sh\n# Otto's CLI, from ${root} (otto setup)\nexec "${process.execPath}" "${path.join(root, 'cli/dist/main.js')}" "$@"\n`, { mode: 0o755 });
     out(`otto: ${mine}`);
@@ -210,7 +212,22 @@ export async function setup(config: Config, a: Args, out: Out) {
   // A machine with no agents of its own (the hub's host, serving artifacts and panel) leaves them alone.
   if (!a['no-agents']) forAgents(out);
   const main = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../box/device/dist/main.js');
-  if (a['no-service']) return out(`start the link with: node ${main}`);
+  if (a['no-service']) return out(`start the link with: ${process.env.OTTO_BIN ? `${process.env.OTTO_BIN} daemon` : `node ${main}`}`);
+  // An installed otto: its installer sets the service up (systemd or launchd), running <installed>/bin/otto daemon
+  if (process.env.OTTO_ROOT) {
+    const r = spawnSync('/bin/sh', [path.join(process.env.OTTO_ROOT, 'install.sh'), '--service-only'], { encoding: 'utf8' });
+    if (r.status !== 0) throw new OttoError(`install.sh --service-only: ${(r.stderr || r.stdout).trim()}`);
+    return out(r.stdout.trim());
+  }
+  // A Mac: Otto.app (Node under Otto's name, so macOS asks for "Otto") and a LaunchAgent (install/macos/otto-app.sh)
+  if (process.platform === 'darwin') {
+    const root = path.resolve(path.dirname(main), '../../..');
+    const r = spawnSync('/bin/sh', [path.join(root, 'install/macos/otto-app.sh'), root], {
+      encoding: 'utf8', env: { ...process.env, NODE: process.execPath },
+    });
+    if (r.status !== 0) throw new OttoError(`install/macos/otto-app.sh: ${(r.stderr || r.stdout).trim()}`);
+    return out(r.stdout.trim());
+  }
   const unit = [
     '[Unit]',
     'Description=Otto device: this machine on the Otto hub (its chats, and the otto CLI\'s way to the hub)',

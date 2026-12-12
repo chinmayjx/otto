@@ -4,7 +4,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const OTTO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Where Otto is: an installed copy says (OTTO_ROOT, its stable path: ~/.local/share/otto/current, not the version's
+// folder), else the checkout this file is in.
+export const OTTO = process.env.OTTO_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/**
+ * How agents' configs run an Otto command (the eyes MCP server, the session id): through the installed otto (OTTO_BIN,
+ * which brings its own Node and survives updates), else this checkout's files with the Node running now.
+ */
+export function ottoCommand(...args) {
+  if (process.env.OTTO_BIN) return { command: process.env.OTTO_BIN, args };
+  const file = { eyes: 'mcp/dist/main.js', 'session-id': `adapters/${args[1]}/session.mjs` }[args[0]];
+  return { command: process.execPath, args: [path.join(OTTO, file)] };
+}
+export const shellWords = ({ command, args }) => [command, ...args].map(w => /^[\w./:@-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`).join(' ');
 export const HOME = process.env.HOME;
 
 const BEGIN = '<!-- otto:begin (managed by otto/adapters; edits inside are replaced) -->';
