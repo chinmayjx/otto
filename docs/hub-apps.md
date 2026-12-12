@@ -43,6 +43,11 @@ Codex sign-in with the assistant's transcription settings, Deepgram as the fallb
 requests. The app holds no engine key and doesn't know the engine. Limits as for the Kindle: one stream at most 10
 minutes; an app may hold one stream at a time.
 
+- Finals are per phrase, not cumulative (join them with a space); a draft replaces the one before it.
+- Audio sent before `ready` waits for the engine. Audio may come faster than real time (a saved recording replayed:
+  17 s took 3.9 s on the real engine); phrases split on silence in the audio, so keep its pauses.
+- Transcribe (v1) uses the tailnet address only, and sends nothing to prove itself: Tailscale does.
+
 ## Building it (relay, small)
 
 - `expose.ts`: sites take WebSockets (today they don't), and answer on the tailnet listener by path prefix.
