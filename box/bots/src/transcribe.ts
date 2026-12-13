@@ -126,7 +126,7 @@ export function settings(o: TranscribeOptions): Record<string, unknown> {
 }
 
 async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
-  const h = o.hearing ?? { threshold: 0.5, silenceMs: 800, noise: 'near_field' };
+  const h = o.hearing ?? { threshold: 0.3, silenceMs: 800, noise: 'off' };
   const session = {
     type: 'transcription',
     audio: {

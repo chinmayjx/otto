@@ -30,9 +30,10 @@ export interface Hearing { threshold: number; silenceMs: number; noise: string }
  *  listening for the Kindle). Each has its own hearing. */
 export type Mic = 'near' | 'far';
 const HEARING: Record<Mic, Hearing> = {
-  // A normal speech bar, near-field noise reduction, and a pause long enough that a breath doesn't end a phrase (each
-  // phrase is written down alone: short ones lose their context and come out mangled)
-  near: { threshold: 0.5, silenceMs: 800, noise: 'near_field' },
+  // A pause long enough that a breath doesn't end a phrase (each phrase is written down alone: short ones lose their
+  // context and come out mangled), and no noise reduction: near-field took a phone on a stand (-31 dBFS) for noise
+  // and dropped most of what was said, at any speech bar; without it 0.3 to 0.5 heard it all
+  near: { threshold: 0.3, silenceMs: 800, noise: 'off' },
   // A low bar and no noise reduction, which took a distant voice for noise and dropped whole phrases
   far: { threshold: 0.2, silenceMs: 500, noise: 'off' },
 };
