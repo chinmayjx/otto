@@ -116,6 +116,9 @@
         var d = JSON.parse(body);
         artTitle(d.title);
         artflow.innerHTML = '<div class="msg doc">' + d.html + '</div>';
+        // An image without a size in the page moves what's below it once it loads: the pages are counted again then
+        var ims = artflow.getElementsByTagName('img');
+        for (var k = 0; k < ims.length; k++) if (!ims[k].getAttribute('height')) ims[k].onload = function () { layout(false); };
       }
       layout(false);
       if (code === 200) {

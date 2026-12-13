@@ -44,7 +44,9 @@ const OPENING = 30; // items asked for when a chat opens, and per "Earlier messa
 const HOLD_MS = 75_000;
 /** Artifacts in the list; the largest one opened (characters). */
 const ARTS = 40, MAX_DOC = 2_000_000;
-const VERSION = '8';
+/** PDF and office pages shown as images: at most this many, this wide (the Kindle's text column; box/device/src/pages.ts). */
+const MAX_PAGES = 80, PAGE_W = 718;
+const VERSION = '9';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
@@ -193,10 +195,14 @@ export class Ink {
 
   /** Every machine's chats in one list, newest first, each with its machine; and the lists' stamp. */
   /** A GET of the artifact hub, through the machine that forwards it (its [device.forward.artifacts]), as the Kindle. */
+  private artMachine(): string | null {
+    return this.devices.list().find(x => x.state === 'online' && ((x.info as any)?.serves ?? []).includes('artifacts'))?.name ?? null;
+  }
+
   private async artHub(p: string): Promise<{ status: number; body: any }> {
-    const d = this.devices.list().find(x => x.state === 'online' && ((x.info as any)?.serves ?? []).includes('artifacts'));
+    const d = this.artMachine();
     if (!d) return { status: 503, body: 'the artifact hub is not reachable (no machine forwards it)' };
-    return this.devices.request(d.name, 'GET', `/fwd/artifacts${p}`, undefined, 30_000, { 'x-otto-from': 'kindle' });
+    return this.devices.request(d, 'GET', `/fwd/artifacts${p}`, undefined, 30_000, { 'x-otto-from': 'kindle' });
   }
 
   private async arts() {
@@ -205,15 +211,23 @@ export class Ink {
     return r.body.map((a: any) => ({ id: String(a.artifact_id), title: String(a.title ?? ''), label: String(a.label ?? a.type ?? ''), ago: ago((a.updated ?? 0) * 1000) }));
   }
 
-  /** An artifact's title and readable HTML: Markdown and text as the chat shows them; other kinds a note. */
+  /** An artifact's title and readable HTML: Markdown and text as the chat shows them, images, PDF and office pages as images; other kinds a note. */
   private async artifact(id: string, n?: string): Promise<{ title: string; html: string } | null> {
     const r = await this.artHub(`/api/artifacts/${id}/versions/${n ?? 'latest'}`);
     if (r.status === 404) return null;
     if (r.status !== 200 || typeof r.body !== 'object') throw new Error(`artifact: ${typeof r.body === 'string' ? r.body.trim() : r.status}`);
     const v = r.body;
     const head = `<h1 class="title">${esc(v.title)}</h1><p class="note">${esc(v.type)} &middot; v${esc(v.version)}</p>`;
+    if (v.kind === 'image') return { title: v.title, html: head + `<img class="pg" src="/artimg/${id}/${Number(v.version)}" alt="">` };
+    if (v.kind === 'pdf' || v.kind === 'office') {
+      const pages: [number, number][] = Array.isArray(v.pages) ? v.pages.slice(0, MAX_PAGES) : [];
+      if (!pages.length) return { title: v.title, html: head + '<p class="note">Its pages aren\'t ready yet. Try again in a minute.</p>' };
+      const imgs = pages.map(([w, h], i) => `<img class="pg" src="/artpg/${id}/${Number(v.version)}/${i + 1}.png" width="${PAGE_W}" height="${Math.round(PAGE_W * h / w)}" alt="Page ${i + 1}">`).join('');
+      const more = v.pages.length - pages.length;
+      return { title: v.title, html: head + imgs + (more > 0 ? `<p class="note">${more} more pages not shown.</p>` : '') };
+    }
     if (v.kind !== 'markdown' && v.kind !== 'text') {
-      return { title: v.title, html: head + '<p class="note">Only Markdown and text artifacts open on the Kindle for now.</p>' };
+      return { title: v.title, html: head + '<p class="note">Only Markdown, text, images, PDFs and office files open on the Kindle for now.</p>' };
     }
     const f = await this.artHub(`/a/${id}/v${v.version}/file`);
     if (f.status !== 200) return { title: v.title, html: head + `<p class="note">Couldn't load it (${f.status}).</p>` };
@@ -305,6 +319,15 @@ export class Ink {
     }
     // Artifacts (the hub's artifact hub, through the machine that forwards it): the newest, and one to read
     if (req.method === 'GET' && u.pathname === '/api/arts') return send(200, { arts: await this.arts() });
+    // An image artifact's file, and a PDF's (or office file's) pages as images made on the machine that forwards the hub
+    const img = u.pathname.match(/^\/artimg\/([A-Za-z0-9_-]{6,64})\/(\d{1,5})$/);
+    const pg = u.pathname.match(/^\/artpg\/([A-Za-z0-9_-]{6,64})\/(\d{1,5})\/(\d{1,3})\.png$/);
+    if (req.method === 'GET' && (img || pg)) {
+      const d = this.artMachine();
+      if (!d) return send(503, 'the artifact hub is not reachable\n', 'text/plain');
+      if (img) return this.devices.proxy(d, req, res, `/fwd/artifacts/a/${img[1]}/v${img[2]}/file`, { 'x-otto-from': 'kindle' });
+      return this.devices.proxy(d, req, res, `/artifact-pages/${pg![1]}/${pg![2]}/${pg![3]}.png`);
+    }
     const art = u.pathname.match(/^\/api\/art\/([A-Za-z0-9_-]{6,64})(?:\/v(\d{1,5}))?$/);
     if (req.method === 'GET' && art) {
       const d = await this.artifact(art[1], art[2]);

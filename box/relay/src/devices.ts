@@ -465,7 +465,8 @@ export class Devices implements DeviceCheck {
   }
 
   /** One request to a device's API, passed through, its answer streamed back. */
-  private proxy(name: string, req: http.IncomingMessage, res: http.ServerResponse, p: string, extra: Record<string, string> = {}) {
+  /** A request passed to a machine as it came (path p), its answer streamed back. */
+  proxy(name: string, req: http.IncomingMessage, res: http.ServerResponse, p: string, extra: Record<string, string> = {}) {
     const agent = this.agents.get(name);
     if (!agent) {
       res.writeHead(this.registry[name] ? 503 : 404, { 'content-type': 'text/plain' });
