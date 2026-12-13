@@ -30,6 +30,15 @@
   var changed = new Date().getTime(), touched = changed, paused = false;
 
   function layout(follow) {
+    if (art) {
+      // The artifacts pane covers the chat area; the chat underneath stays laid out but unpainted, so its updates
+      // don't redraw the e-ink.
+      artH = Math.floor((window.innerHeight - reply.offsetHeight - BAR) / LINE) * LINE;
+      artpage.style.height = artH + 'px';
+      artStep = Math.max(LINE, artH - KEEP * LINE);
+      artEnd = Math.max(0, artflow.offsetHeight - artH);
+    }
+    page.style.visibility = art ? 'hidden' : '';
     var avail = window.innerHeight - reply.offsetHeight;
     var atEnd = page.scrollTop >= end - 2;
     h = Math.floor(avail / LINE) * LINE; // whole lines only
@@ -48,9 +57,110 @@
   page.onclick = function (e) {
     e = e || window.event;
     var t = e.target || e.srcElement;
-    if (t.tagName === 'BUTTON' || t.tagName === 'A') return;
+    while (t && t !== page && t.tagName !== 'A') t = t.parentNode;
+    if (t && t.tagName === 'A' && artLink(t)) return false;
+    if ((e.target || e.srcElement).tagName === 'BUTTON' || (t && t.tagName === 'A')) return;
     turn(e.clientX < window.innerWidth * 0.3 ? -1 : 1);
   };
+
+  // Artifacts: the doc button in the reply box shows the hub's newest over the chat, where you left it, and hides
+  // it again. art: '' hidden, 'home' the list, else the one open ('<id>' or '<id>/v<n>').
+  var split = document.getElementById('split'), artpage = document.getElementById('artpage');
+  var artflow = document.getElementById('artflow'), arttitle = document.getElementById('arttitle'), artb = document.getElementById('artb');
+  var BAR = 42, art = '', artLast = 'home', artShown = '', artH = 0, artStep = 0, artEnd = 0;
+  // An artifact link (the hub's /a/<id>[/v<n>]) opens in the pane instead of leaving the chat.
+  function artLink(a) {
+    var m = /^https?:\/\/artifacts\.[^\/]+\/a\/([A-Za-z0-9_-]{6,64})(?:\/(v\d+))?\/?$/.exec(a.getAttribute('href') || '') ||
+      /^\/art\/([A-Za-z0-9_-]{6,64})(?:\/(v\d+))?$/.exec(a.getAttribute('href') || '');
+    if (!m) return false;
+    showArt(m[1] + (m[2] ? '/' + m[2] : ''));
+    return true;
+  }
+  function remember() {
+    try { if (art) localStorage.setItem('art', art); else localStorage.removeItem('art'); } catch (e) {}
+  }
+  // Where you were in each artifact (and the list), so closing the pane and opening it again, or a reload, keeps it.
+  function artPos(v, top) {
+    try {
+      if (top === undefined) return parseInt(localStorage.getItem('artpos:' + v), 10) || 0;
+      localStorage.setItem('artpos:' + v, String(top));
+    } catch (e) {}
+    return 0;
+  }
+  function artTitle(t) {
+    arttitle.innerHTML = '';
+    arttitle.appendChild(document.createTextNode(t));
+  }
+  function showArt(v) {
+    if (artShown) artPos(artShown, artpage.scrollTop);
+    art = artLast = v;
+    artShown = '';
+    remember();
+    artTitle(v === 'home' ? 'Artifacts' : '');
+    split.className = v === 'home' ? 'split home' : 'split'; // the list has only × (Back would just hide)
+    artflow.innerHTML = '<p class="note">Loading&hellip;</p>';
+    split.style.display = 'block';
+    artpage.scrollTop = 0;
+    label();
+    layout(false);
+    request('GET', v === 'home' ? '/api/arts' : '/api/art/' + v, null, function (code, body) {
+      if (art !== v) return; // moved on meanwhile
+      if (code !== 200) {
+        artflow.innerHTML = '<p class="note">Couldn\'t load: ' + why(code, body).replace(/</g, '&lt;') + '</p>';
+      } else if (v === 'home') {
+        artflow.innerHTML = '';
+        var list = JSON.parse(body).arts;
+        for (var i = 0; i < list.length; i++) artflow.appendChild(artRow(list[i]));
+        if (!list.length) artflow.innerHTML = '<p class="note">No artifacts yet.</p>';
+      } else {
+        var d = JSON.parse(body);
+        artTitle(d.title);
+        artflow.innerHTML = '<div class="msg doc">' + d.html + '</div>';
+      }
+      layout(false);
+      if (code === 200) {
+        artpage.scrollTop = Math.min(artPos(v), artEnd);
+        artShown = v;
+      }
+    });
+  }
+  function artRow(a) {
+    var r = document.createElement('a');
+    r.className = 'row';
+    r.href = '/art/' + a.id;
+    var tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.appendChild(document.createTextNode(a.label));
+    r.appendChild(tag);
+    r.appendChild(document.createTextNode(a.title));
+    var ago = document.createElement('span');
+    ago.className = 'ago';
+    ago.appendChild(document.createTextNode(a.ago));
+    r.appendChild(ago);
+    return r;
+  }
+  function hideArt() {
+    if (artShown) artPos(artShown, artpage.scrollTop);
+    artShown = '';
+    art = '';
+    remember();
+    split.style.display = 'none';
+    artflow.innerHTML = '';
+    label();
+    layout(false);
+  }
+  document.getElementById('artx').onclick = hideArt;
+  document.getElementById('artback').onclick = function () { showArt('home'); };
+  artpage.onclick = function (e) {
+    e = e || window.event;
+    var t = e.target || e.srcElement;
+    while (t && t !== artpage && t.tagName !== 'A') t = t.parentNode; // a list row's tag or date
+    if (t && t.tagName === 'A' && artLink(t)) return false;
+    if (t && t.tagName === 'A') return;
+    var dir = e.clientX < window.innerWidth * 0.3 ? -1 : 1;
+    artpage.scrollTop = Math.max(0, Math.min(artEnd, artpage.scrollTop + dir * artStep));
+  };
+  artb.onclick = function () { if (art) hideArt(); else showArt(artLast); };
 
   function grow() {
     text.style.height = 'auto';
@@ -75,7 +185,8 @@
     if (sendb.innerHTML !== t) sendb.innerHTML = t;
     // ☰ (back to the chats) and the chat's name only while the box is empty, so a draft gets the box's full width.
     var menu = !text.value;
-    if ((menub.style.display !== 'none') !== menu) menub.style.display = hint.style.display = menu ? '' : 'none';
+    if ((menub.style.display !== 'none') !== menu) menub.style.display = artb.style.display = hint.style.display = menu ? '' : 'none';
+    if (artb.className !== (art ? 'on' : '')) artb.className = art ? 'on' : ''; // black while artifacts are shown
     if (text.className !== (menu ? 'withmenu' : '')) text.className = menu ? 'withmenu' : '';
   }
 
@@ -408,6 +519,7 @@
   function showList() {
     if (mic) { if (mic.id) request('POST', '/api/mic/' + mic.id + '/stop', {}, function () {}); micEnd(''); }
     if (chat) draft(text.value);
+    if (art) hideArt();
     view = 'list';
     clearTimeout(timer); timer = null; // the chat waits, unasked, until it's on screen again
     hideToast();
@@ -473,5 +585,8 @@
   window.onresize = function () { layout(false); };
   grow();
   layout();
-  if (view === 'list') { page.style.display = reply.style.display = 'none'; ltimer = setTimeout(listPoll, 10000); } else poll();
+  if (view === 'list') { page.style.display = reply.style.display = 'none'; ltimer = setTimeout(listPoll, 10000); } else {
+    poll();
+    try { if (localStorage.getItem('art')) showArt(localStorage.getItem('art')); } catch (e) {} // still open after a reload
+  }
 })();

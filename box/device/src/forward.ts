@@ -3,7 +3,8 @@
 // a service on this machine the app should reach without a web address of its own: on the hub's host, the artifact
 // hub's owner listener and the devbox panel.
 //
-// The relay says who asks (x-otto-from: phone, a machine's name, or hub). The app reaches everything; a machine (or
+// The relay says who asks (x-otto-from: phone, kindle, a machine's name, or hub). The user's own surfaces (the app,
+// and the hub's Kindle pages) reach everything; a machine (or
 // the hub's CLI) only what the service's `machines` lists: "METHOD /path" each, * standing for one path segment, e.g.
 // machines = ["GET /api/artifacts", "POST /api/artifacts", "PATCH /api/artifacts/*"] (otto artifact), plus
 // "GET /api/artifacts/*/versions/*" and "GET /a/*/*/download" for otto artifact get. None by default.
@@ -39,7 +40,7 @@ export function serveForward(req: http.IncomingMessage, res: http.ServerResponse
     return res.end(`no service called ${m[1]} here\n`), true;
   }
   const from = String(req.headers['x-otto-from'] ?? '');
-  if (from !== 'phone' && !(from && machineMay(f, req.method ?? 'GET', m[2] ?? '/'))) {
+  if (from !== 'phone' && from !== 'kindle' && !(from && machineMay(f, req.method ?? 'GET', m[2] ?? '/'))) {
     log(`forward ${m[1]}: refused ${req.method} ${m[2] ?? '/'} from ${from || 'someone unnamed'}`);
     res.writeHead(403, { 'content-type': 'text/plain' });
     return res.end(`${m[1]} here takes ${req.method} ${m[2] ?? '/'} from the app only (machines: [device.forward.${m[1]}] machines)\n`), true;

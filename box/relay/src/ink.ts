@@ -42,7 +42,9 @@ const PER_PAGE = 10;
 const OPENING = 30; // items asked for when a chat opens, and per "Earlier messages"
 /** How long a list poll keeps the machines watching: a little over the Kindle's slowest poll. */
 const HOLD_MS = 75_000;
-const VERSION = '7';
+/** Artifacts in the list; the largest one opened (characters). */
+const ARTS = 40, MAX_DOC = 2_000_000;
+const VERSION = '8';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
@@ -190,6 +192,36 @@ export class Ink {
   }
 
   /** Every machine's chats in one list, newest first, each with its machine; and the lists' stamp. */
+  /** A GET of the artifact hub, through the machine that forwards it (its [device.forward.artifacts]), as the Kindle. */
+  private async artHub(p: string): Promise<{ status: number; body: any }> {
+    const d = this.devices.list().find(x => x.state === 'online' && ((x.info as any)?.serves ?? []).includes('artifacts'));
+    if (!d) return { status: 503, body: 'the artifact hub is not reachable (no machine forwards it)' };
+    return this.devices.request(d.name, 'GET', `/fwd/artifacts${p}`, undefined, 30_000, { 'x-otto-from': 'kindle' });
+  }
+
+  private async arts() {
+    const r = await this.artHub(`/api/artifacts?limit=${ARTS}`);
+    if (r.status !== 200 || !Array.isArray(r.body)) throw new Error(`artifacts: ${typeof r.body === 'string' ? r.body.trim() : r.status}`);
+    return r.body.map((a: any) => ({ id: String(a.artifact_id), title: String(a.title ?? ''), label: String(a.label ?? a.type ?? ''), ago: ago((a.updated ?? 0) * 1000) }));
+  }
+
+  /** An artifact's title and readable HTML: Markdown and text as the chat shows them; other kinds a note. */
+  private async artifact(id: string, n?: string): Promise<{ title: string; html: string } | null> {
+    const r = await this.artHub(`/api/artifacts/${id}/versions/${n ?? 'latest'}`);
+    if (r.status === 404) return null;
+    if (r.status !== 200 || typeof r.body !== 'object') throw new Error(`artifact: ${typeof r.body === 'string' ? r.body.trim() : r.status}`);
+    const v = r.body;
+    const head = `<h1 class="title">${esc(v.title)}</h1><p class="note">${esc(v.type)} &middot; v${esc(v.version)}</p>`;
+    if (v.kind !== 'markdown' && v.kind !== 'text') {
+      return { title: v.title, html: head + '<p class="note">Only Markdown and text artifacts open on the Kindle for now.</p>' };
+    }
+    const f = await this.artHub(`/a/${id}/v${v.version}/file`);
+    if (f.status !== 200) return { title: v.title, html: head + `<p class="note">Couldn't load it (${f.status}).</p>` };
+    const text = typeof f.body === 'string' ? f.body : JSON.stringify(f.body, null, 2);
+    if (text.length > MAX_DOC) return { title: v.title, html: head + '<p class="note">Too big to open here.</p>' };
+    return { title: v.title, html: head + (v.kind === 'markdown' ? markdown(text) : `<pre>${esc(text)}</pre>`) };
+  }
+
   private async chats(): Promise<{ stamp: string; rows: any[]; offline: string[] }> {
     if (this.live.hold('ink', 50, HOLD_MS)) {
       // The watch just started: the machines' lists are on their way. Wait for them, a few seconds at most.
@@ -271,6 +303,13 @@ export class Ink {
       if (!d) return send(404, 'that dictation is over\n', 'text/plain');
       return send(200, String(d.version) === u.searchParams.get('v') ? { same: 1 } : d);
     }
+    // Artifacts (the hub's artifact hub, through the machine that forwards it): the newest, and one to read
+    if (req.method === 'GET' && u.pathname === '/api/arts') return send(200, { arts: await this.arts() });
+    const art = u.pathname.match(/^\/api\/art\/([A-Za-z0-9_-]{6,64})(?:\/v(\d{1,5}))?$/);
+    if (req.method === 'GET' && art) {
+      const d = await this.artifact(art[1], art[2]);
+      return d ? send(200, d) : send(404, 'no such artifact\n', 'text/plain');
+    }
     const c = u.pathname.match(/^\/(api\/chat|c)\/([\w.-]{1,64})\/([\w.-]{1,64})\/([\w.:-]{1,200})(\/send|\/stop)?$/);
     if (!c) return send(404, 'not found\n', 'text/plain');
     const [, kind, machine, agent, id, sending] = c;
@@ -332,9 +371,11 @@ function read(req: http.IncomingMessage): Promise<Buffer> {
 }
 
 const chatBody = (mic: boolean) => `<div class="page" id="page"><div class="flow" id="flow"><p class="note">Loading&hellip;</p></div></div>
+<div class="split" id="split"><div class="bar"><button id="artback">&#8249; Back</button><button id="artx">&#215;</button><span id="arttitle"></span></div>
+<div class="artpage" id="artpage"><div class="flow" id="artflow"></div></div></div>
 
 <div class="reply" id="reply"><table><tr>
-  <td class="box"><textarea id="text" rows="1"></textarea><div id="hint"><b id="hintname">Loading&hellip;</b><span id="hintctx"></span></div><a id="menub" href="/">&#9776;</a></td>${mic ? '\n  <td class="send mic"><button id="micb">Mic</button></td>' : ''}
+  <td class="box"><textarea id="text" rows="1"></textarea><div id="hint"><b id="hintname">Loading&hellip;</b><span id="hintctx"></span></div><a id="menub" href="/">&#9776;</a><button id="artb"><span class="docicon"></span></button></td>${mic ? '\n  <td class="send mic"><button id="micb">Mic</button></td>' : ''}
   <td class="send"><button id="sendb">Send</button></td>
 </tr></table></div>`;
 
