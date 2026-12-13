@@ -160,6 +160,27 @@ function customName(file) {
   return name;
 }
 
+/**
+ * When something was last said in the chat (ms): its last prompt or reply, from the end of the transcript; 0 when
+ * none is found there. This is what "last active" means: not the transcript's or the session file's time, which
+ * move when a chat is only opened or woken (a resumed session writes both with nothing said).
+ */
+function lastSaid(file) {
+  try {
+    const lines = tail(file, 1 << 18);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i];
+      if (!l.includes('"timestamp"') || !(l.includes('"type":"user"') || l.includes('"type":"assistant"'))) continue;
+      let e;
+      try { e = JSON.parse(l); } catch { continue; }
+      if ((e.type !== 'user' && e.type !== 'assistant') || e.isMeta || e.isSidechain) continue;
+      const at = Date.parse(e.timestamp ?? '');
+      if (at) return at;
+    }
+  } catch {}
+  return 0;
+}
+
 /** Whether the transcript's prompts came from a Claude app (claude.ai on the web or a phone): a chat the user sees there. */
 function fromApp(file) {
   try { return tail(file, 1 << 20).some(l => l.includes('"clientPlatform"')); } catch { return false; }
@@ -197,7 +218,8 @@ export async function list({ since = 0, maxAge } = {}) {
     if (!sv || (!l && c.updated < since)) continue;
     out.push({
       agent: 'claude', id: c.id, name: (l && given(l.id)) || null, title: c.title ?? l?.title ?? null, cwd: sv.cwd,
-      lastActive: Math.max(c.updated, l?.lastActive ?? 0), state: l?.state ?? 'not running', remote: true, chat: c.id,
+      // this machine's transcript knows when something was last said; claude.ai's time also moves when a chat is woken
+      lastActive: l?.lastActive || c.updated, state: l?.state ?? 'not running', remote: true, chat: c.id,
       server: sv.running ? 'running' : 'stopped', ...(l?.pid ? { pid: l.pid } : {}),
     });
   }
@@ -215,7 +237,7 @@ const facts = new Map();
 function factsOf(t) {
   const had = facts.get(t.file);
   if (had && had.mtime === t.mtime) return had;
-  const f = { mtime: t.mtime, head: readHead(t.file), name: customName(t.file), app: fromApp(t.file) };
+  const f = { mtime: t.mtime, head: readHead(t.file), name: customName(t.file), app: fromApp(t.file), said: lastSaid(t.file) };
   facts.set(t.file, f);
   return f;
 }
@@ -237,7 +259,8 @@ function listLocal({ since = 0 } = {}) {
       name: f?.name || named || r?.name || null,
       title: h.title,
       cwd: r?.cwd ?? h.cwd,
-      lastActive: Math.max(t?.mtime ?? 0, r?.updatedAt ?? 0),
+      // when something was last said in it; a chat with nothing said yet (just started): when it started
+      lastActive: f?.said || t?.mtime || r?.updatedAt || 0,
       state: r ? (r.status === 'busy' ? 'busy' : 'idle') : 'not running',
       remote: r ? !!r.bridgeSessionId : !!f?.app,
       ...(r?.bridgeSessionId ? { chat: r.bridgeSessionId } : {}),
