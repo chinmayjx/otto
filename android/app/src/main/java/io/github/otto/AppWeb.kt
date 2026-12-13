@@ -85,6 +85,7 @@ object AppWeb {
     @SuppressLint("SetJavaScriptEnabled")
     fun create(ctx: Context, ops: Ops): WebView {
         val web = WebView(ctx)
+        WebNet.track(web)
         web.setBackgroundColor(BrowserService.BG)
         web.settings.apply {
             javaScriptEnabled = true
@@ -153,6 +154,7 @@ object AppWeb {
     @SuppressLint("SetJavaScriptEnabled")
     fun frame(ctx: Context, home: () -> String?): WebView {
         val web = WebView(ctx)
+        WebNet.track(web)
         // Its own size, not its content's: a WebView laid out to wrap its content gives the page no viewport height,
         // so pages sized to the screen (100%, 100dvh) collapse to nothing. (AndroidView adds views as they come.)
         web.layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -274,6 +276,7 @@ object AppWeb {
     /** A new window the user asked for, from a framed page: its address goes to the browser, the window never shows. */
     private fun popup(view: WebView, resultMsg: Message): Boolean {
         val pop = WebView(view.context)
+        WebNet.track(pop)
         var done = false
         fun go(url: String?) {
             if (done || url.isNullOrEmpty() || url == "about:blank") return

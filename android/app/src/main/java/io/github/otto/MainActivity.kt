@@ -239,8 +239,8 @@ class MainActivity : AppCompatActivity() {
         heroTitle.text = when {
             !on -> "Off"
             pairing == null -> "On, not paired with a box"
-            connected -> "On, connected to ${pairing.box}"
-            else -> "On, connecting to ${pairing.box}"
+            connected -> "On, connected to ${pairing.name}"
+            else -> "On, connecting to ${pairing.name}"
         }
         heroDetail.text = if (on) "Tap the handle on the right edge to bring in the second screen; swipe it in for the lens and the " +
             "assistant; drag it up or down to move it."
@@ -259,7 +259,7 @@ class MainActivity : AppCompatActivity() {
                 false, "Copy the command") { copy("otto pair --send") }
         } else {
             val links = if (on) "Tunnel: $device\nBrowser: $browser" else "Tunnel: off while the handle is off"
-            item("Paired with ${pairing.box}", "$links\nHub: ${pairing.hubUrl}\nArtifacts: ${pairing.artifactsUrl}", true, "Unpair") {
+            item("Paired with ${pairing.name}", "$links\n${pairing.describe()}", true, "Unpair") {
                 Pairing.clear(this)
                 if (OverlayService.running) OverlayService.send(this, OverlayService.ACTION_RELINK)
                 render()
