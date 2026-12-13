@@ -31,7 +31,9 @@ const PROJECTS = path.join(CLAUDE_DIR, 'projects');
 const SESSIONS = path.join(CLAUDE_DIR, 'sessions');
 const CLAUDE_JSON = process.env.OTTO_CLAUDE_JSON || path.join(HOME, '.claude.json');
 const CLAUDE = process.env.CLAUDE_BIN || path.join(HOME, '.local/bin/claude');
-const START_MS = Number(process.env.OTTO_SERVER_START_MS) || 30_000;
+const startMs = () => Number(process.env.OTTO_SERVER_START_MS) || 30_000;
+// A start an earlier wait gave up on is waited on again, not begun again, while it's this young
+const JOIN_MS = 3 * 60_000;
 const OPEN_MS = Number(process.env.OTTO_CHAT_OPEN_MS) || 40_000;
 
 const projectDir = cwd => path.join(PROJECTS, cwd.replace(/[^A-Za-z0-9]/g, '-'));
@@ -178,12 +180,23 @@ function server(cwd) {
   return s;
 }
 
-/** Why Claude didn't start in tmux session `name` (its "Error: …" text), and the session gone. */
+/** The last thing Claude printed in tmux session `name` (one line, cut short), or ''. */
+function lastSaid(name) {
+  const out = runTmux('capture-pane', '-p', '-J', '-S', '-', '-t', `=${name}:`).out;
+  const line = out.split('\n').map(l => l.trim()).filter(l => l && !/^Pane is dead/.test(l)).pop() ?? '';
+  return line.replace(/\s+/g, ' ').slice(0, 160);
+}
+
+/**
+ * Why Claude didn't start in tmux session `name`, and the session gone: its "Error: …" text, else `what` with the
+ * last thing it printed.
+ */
 function failure(name, what) {
   const out = runTmux('capture-pane', '-p', '-J', '-S', '-', '-t', `=${name}:`).out;
+  const last = lastSaid(name);
   runTmux('kill-session', '-t', `=${name}`);
   const said = out.split('Error:')[1]?.split('Pane is dead')[0]?.replace(/\s+/g, ' ').trim();
-  return new Error(said || what);
+  return new Error(said || (last ? `${what} (it said: ${last})` : what));
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -235,23 +248,33 @@ export async function start(cwd, chat) {
   return launch(cwd);
 }
 
-/** Runs `claude remote-control` in cwd, in its tmux session, and waits until its pointer says it's up: its row. */
+/**
+ * Runs `claude remote-control` in cwd, in its tmux session, and waits until its pointer says it's up: its row.
+ * Claude can take longer than the wait to come up (its first run after the machine restarted or Claude updated, on a
+ * Mac: over 30 s): it's left starting then, and the next call waits on that same start instead of killing it and
+ * beginning again, which would never get there.
+ */
 async function launch(cwd) {
   const file = path.join(projectDir(cwd), 'bridge-pointer.json');
   const name = tmuxName(cwd);
-  runTmux('kill-session', '-t', `=${name}`);
-  // The pane stays if Claude exits at once, so failure() can read why; once it's up, it may go.
-  const made = runTmux('new-session', '-d', '-s', name, '-c', cwd, CLAUDE, 'remote-control', '--spawn=same-dir', ';',
-    'set-option', '-w', '-t', `=${name}:`, 'remain-on-exit', 'on');
-  if (!made.ok) throw new Error(`tmux couldn't start it: ${made.err.trim()}`);
-  const end = Date.now() + START_MS;
+  const [dead, created] = runTmux('display-message', '-p', '-t', `=${name}:`, '#{pane_dead} #{session_created}').out.trim().split(' ');
+  const joined = dead === '0' && Date.now() - Number(created) * 1000 < JOIN_MS;
+  if (!joined) {
+    runTmux('kill-session', '-t', `=${name}`);
+    // The pane stays if Claude exits at once, so failure() can read why; once it's up, it may go.
+    const made = runTmux('new-session', '-d', '-s', name, '-c', cwd, CLAUDE, 'remote-control', '--spawn=same-dir', ';',
+      'set-option', '-w', '-t', `=${name}:`, 'remain-on-exit', 'on');
+    if (!made.ok) throw new Error(`tmux couldn't start it: ${made.err.trim()}`);
+  }
+  const wait = startMs(), end = Date.now() + wait;
+  let died = false;
   while (Date.now() < end) {
     const q = readJson(file);
     if (q?.pid && q.environmentId && alive(q.pid, q.procStart)) {
       runTmux('set-option', '-w', '-t', `=${name}:`, 'remain-on-exit', 'off');
       return server(cwd);
     }
-    if (runTmux('display-message', '-p', '-t', `=${name}:`, '#{pane_dead}').out.trim() === '1') break;
+    if (runTmux('display-message', '-p', '-t', `=${name}:`, '#{pane_dead}').out.trim() === '1') { died = true; break; }
     // A folder Claude Code hasn't been trusted in asks first, and would wait for an answer: that's the user's to give
     if (/Trust .*\[y\/N\]/.test(runTmux('capture-pane', '-p', '-J', '-t', `=${name}:`).out)) {
       runTmux('kill-session', '-t', `=${name}`);
@@ -259,7 +282,10 @@ async function launch(cwd) {
     }
     await sleep(400);
   }
-  throw failure(name, "Claude's Remote Control server didn't start");
+  if (died) throw failure(name, "Claude's Remote Control server didn't start");
+  const last = lastSaid(name);
+  throw new Error(`Claude's Remote Control server is still starting after ${Math.round(wait / 1000)} s`
+    + ` (its first start after a restart or an update can be slow): try again in a minute${last ? ` (it says: ${last})` : ''}`);
 }
 
 /**
