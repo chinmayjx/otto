@@ -22,6 +22,13 @@ export interface AgentEvents {
   session(id: string): void;
   /** The agent is producing output: a turn is under way (possibly one it started on its own). */
   activity(): void;
+  /** A message written to the agent was taken into the conversation (into the turn in progress, or starting one),
+   * exactly as it was written. Optional for a provider that can't tell: then nothing follows turns. */
+  taken?(text: string): void;
+  /** A block of the agent's text, as it's written (shown only on channels that follow the turn). */
+  text?(text: string): void;
+  /** A tool call started or ended. `detail` is a short description when the call has one (Bash's). */
+  tool?(e: { id: string; name: string; phase: 'start' | 'end'; detail?: string }): void;
   /** A turn ended. `text` is the agent's final text (not shown to the user), or the error. */
   result(r: { error: boolean; text: string }): void;
   /** The process ended without being stopped; `stderr` is its last output. */

@@ -38,6 +38,24 @@ export interface Incoming {
  * channel as answered, since the agent may rightly send nothing more. */
 export class Stale extends Error {}
 
+/** What happens in the agent's turns, for a channel that follows them (Channel.follow). Every event names its turn.
+ * An input is a message the agent took into that turn, from a channel (`kind`: which, and its chat) or from the bot
+ * itself (`kind` "bot": a reminder), so a channel knows which turn its own message landed in, and when another
+ * channel's message came into the same turn. */
+export type TurnEvent =
+  | { type: 'start'; turn: number }
+  | { type: 'input'; turn: number; kind: string; label: string; chat: Id | null }
+  | { type: 'text'; turn: number; text: string }
+  | { type: 'tool'; turn: number; id: string; name: string; phase: 'start' | 'end'; detail?: string }
+  | { type: 'end'; turn: number };
+
+/** How a channel that follows turns tells the agent so: its text there is shown as it's written. */
+export const followingRule = (label: string) =>
+  `your text in a turn that a ${label} message started is shown there as you write it, so reply to ${label} messages `
+  + `with plain text, not send_message (send_message there is for anything else: news of your own, a file). If a `
+  + `message from another channel cuts in, ${label} stops showing your text; if you still owe the ${label} reply, `
+  + 'finish it there with send_message.';
+
 export interface Command { command: string; description: string }
 
 export interface Channel {
@@ -68,4 +86,8 @@ export interface Channel {
    * turn, like a voice call keeping its hand-off open. */
   idle?(): void;
   setCommands(commands: Command[]): Promise<void>;
+  /** For a channel that shows the agent's turn as it goes (Telegram): every turn's events, from the core. Returns
+   * true for a text event it shows, which counts as the agent's reply on this channel. A channel that has this
+   * gets `followingRule` in its part of the agent's instructions. */
+  follow?(e: TurnEvent): boolean | void;
 }

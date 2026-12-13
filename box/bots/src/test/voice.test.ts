@@ -68,7 +68,7 @@ test('an android call through the voice server: heard, spoken, ended; a reply wi
   const port = (server.address() as any).port;
   const call = (p: string, body?: unknown) => fetch(`http://127.0.0.1:${port}${p}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }).then(r => r.json().catch(() => null));
 
-  assert.deepEqual(await call('/voice/assistant'), { bot: 'otto', agent: 'Claude Code', provider: 'android', mode: 'android', bots: ['otto'] });
+  assert.deepEqual(await call('/voice/assistant'), { bot: 'otto', agent: 'Claude Code', provider: 'android', mode: 'android', bots: ['otto'], telegram: null });
   const s = await call('/voice/sessions', {});
   assert.equal(s.mode, 'android');
   await call(`/voice/sessions/${s.id}/heard`, { text: 'what time is it' });

@@ -1,11 +1,13 @@
 // Telegram as a bot's channel, through the Bot API: long polling for messages, and sendMessage, sendPhoto and
-// sendDocument for replies. Text goes as Telegram's HTML (telegram-html.ts), split to fit its message limit.
+// sendDocument for replies. Text goes as Telegram's HTML (telegram-html.ts), split to fit its message limit. It
+// follows the agent's turns: the reply to a Telegram message is shown as it's written (telegram-live.ts).
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import type { Channel, Command, Id, Incoming } from '../channel.js';
+import type { Channel, Command, Id, Incoming, TurnEvent } from '../channel.js';
 import { html } from './telegram-html.js';
+import { Live } from './telegram-live.js';
 
 // A box without an IPv6 route still gets Telegram's IPv6 addresses, and Node's happy-eyeballs gives the IPv4 attempt
 // only 250ms before moving on to IPv6, which Telegram's API sometimes needs more than: IPv4 only.
@@ -49,6 +51,19 @@ export async function telegram(token: string, method: string, body: unknown, sig
   return j.result;
 }
 
+export interface TelegramOptions {
+  /** Seconds a tool runs before the live reply shows it (default 25). */
+  progressAfter?: number;
+  /** Seconds after the live reply's first message past which its end brings a phone notification (default 10;
+   * 0: never). */
+  finishedAfter?: number;
+  /** A phone notification that opens this bot's chat when tapped (the bot's username, without @). */
+  notify?: (text: string, username: string) => Promise<void>;
+  /** The least time between two edits (ms; default 1000) and how often the tool line updates (ms; default 5000). */
+  editEvery?: number;
+  tick?: number;
+}
+
 export class Telegram implements Channel {
   readonly kind = 'telegram';
   readonly label = 'Telegram';
@@ -57,9 +72,46 @@ export class Telegram implements Channel {
   handle: string | null = null;
   private abort = new AbortController();
   private log: (m: string) => void;
+  private live: Live | null = null;
 
-  constructor(private token: string, log: (m: string) => void = console.error) {
+  constructor(private token: string, log: (m: string) => void = console.error, private o: TelegramOptions = {}) {
     this.log = log;
+  }
+
+  /** The agent's turns. A Telegram message taken into a turn starts a live reply there (one that was going in the
+   * same turn ends where it is); a message from another channel in that turn ends it with a closing line; the turn's
+   * end ends it, with a phone notification when it went on for a while. */
+  follow(e: TurnEvent): boolean {
+    const live = this.live;
+    if (e.type === 'input') {
+      if (e.kind === this.kind && e.chat !== null) {
+        live?.end();
+        this.live = new Live(e.turn, e.chat, { call: (m, b) => this.call(m, b), log: this.log,
+          progressAfter: (this.o.progressAfter ?? 25) * 1000, editEvery: this.o.editEvery ?? 1000, tick: this.o.tick ?? 5000 });
+      } else if (live && e.kind !== 'bot') {
+        live.end(`— interrupted by ${e.label}`);
+        this.live = null;
+      }
+      return false;
+    }
+    if (!live || live.turn !== e.turn) return false;
+    if (e.type === 'text') { live.text(e.text); return true; }
+    if (e.type === 'tool') live.tool(e);
+    if (e.type === 'end') {
+      this.live = null;
+      void live.end().then(() => this.finished(live));
+    }
+    return false;
+  }
+
+  /** "Finished" on the phone, for a reply that went on for a while after it started: its first message notified,
+   * its edits didn't. */
+  private finished(live: Live) {
+    const after = (this.o.finishedAfter ?? 10) * 1000;
+    if (!after || !this.o.notify || !this.handle || live.firstAt === null || live.endedAt - live.firstAt < after) return;
+    const last = live.lastText.replace(/\s+/g, ' ').trim();
+    const text = `Replied on Telegram${last ? `: ${last.length > 140 ? `${last.slice(0, 139)}…` : last}` : '.'}`;
+    this.o.notify(text, this.handle.slice(1)).catch(e => this.log(`finished notification: ${e.message}`));
   }
 
   private call(method: string, body: unknown, signal = this.abort.signal) {
@@ -74,6 +126,8 @@ export class Telegram implements Channel {
   }
 
   stop(): void {
+    this.live?.stop();
+    this.live = null;
     this.abort.abort();
   }
 
