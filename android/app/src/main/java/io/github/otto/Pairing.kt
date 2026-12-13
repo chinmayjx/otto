@@ -37,6 +37,21 @@ data class Pairing(
     val accessId: String = "",
     val accessSecret: String = "",
 ) {
+    /** What the phone is paired with, to show: the door's host when the tunnel goes through one, else the box. */
+    val name: String get() = if (door.isEmpty()) box else Uri.parse(door).host ?: door
+
+    /**
+     * The pairing, for the setup screen: what the tunnel really uses first. With a door, the box and hub addresses a
+     * link also carried aren't where anything connects, and are said to be so (an old box's name read as the
+     * pairing once, and it wasn't).
+     */
+    fun describe(): String = if (door.isEmpty()) "Box: $box\nHub: $hubUrl\nArtifacts: $artifactsUrl"
+    else buildString {
+        append("Door: $door")
+        val old = listOf(box, hubUrl).filter { it.isNotEmpty() }
+        if (old.isNotEmpty()) append("\nAlso in the pairing, not used while there's a door: ${old.joinToString(", ")}")
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("box", box).put("port", port).put("pipePort", pipePort).put("token", token)
         .put("hubUrl", hubUrl).put("artifactsUrl", artifactsUrl)

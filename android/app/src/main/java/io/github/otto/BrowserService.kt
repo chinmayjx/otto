@@ -411,6 +411,7 @@ class BrowserService : Service() {
     /** Give a tab a WebView: a new one, at its saved history or page. Under the others. */
     private fun live(tab: Tab) {
         val web = WebView(ui)
+        WebNet.track(web)
         tab.web = web
         tab.desktop = false
         tab.wide = null

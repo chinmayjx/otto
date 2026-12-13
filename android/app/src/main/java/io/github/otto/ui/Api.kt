@@ -15,7 +15,6 @@ private fun base(s: String) = s.trimEnd('/')
 fun artifactsBase(ctx: Context) = HubServices.base(ctx, "artifacts") ?: base(Pairing.load(ctx)?.artifactsUrl ?: "")
 /** The artifact hub's address for a browser and for links others open: its public one. */
 fun publicArtifactsBase(ctx: Context) = base(Pairing.load(ctx)?.let { it.publicArtifactsUrl.ifEmpty { it.artifactsUrl } } ?: "")
-fun hubBase(ctx: Context) = base(Pairing.load(ctx)?.hubUrl ?: "")
 fun panelBase(ctx: Context) = HubServices.base(ctx, "panel") ?: base(Pairing.load(ctx)?.panelUrl ?: "")
 
 /**
