@@ -64,6 +64,19 @@ object Links {
         hash != null && (hash.startsWith("artifact/") || hash.startsWith("view/") || hash.startsWith("file?"))
 
     /**
+     * Telegram, in that user's (a bot's) chat: the app if it's installed, else t.me in the browser. The one way to
+     * build this link (the handle's long press; the assistant's notifications).
+     */
+    fun openTelegram(ctx: Context, username: String) {
+        val name = Uri.encode(username.removePrefix("@"))
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=$name")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: android.content.ActivityNotFoundException) {
+            openElsewhere(ctx, "https://t.me/$name")
+        }
+    }
+
+    /**
      * A link that isn't ours, to the browser: the one a plain https link goes to (the user's default), never this
      * app. With no default browser set, a chooser without this app.
      */
