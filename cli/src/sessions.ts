@@ -467,7 +467,7 @@ export async function startAgents(): Promise<{ agent: string; label: string }[]>
 
 /** A Remote Control server (adapters/claude/servers.mjs): a folder that is a device on claude.ai, for its chats. */
 export interface Server {
-  cwd: string; running: boolean; pid?: number; chats: number; live: string[]; active: number; last?: string; folders: string[];
+  cwd: string; env?: string; running: boolean; pid?: number; chats: number; live: string[]; active: number; last?: string; folders: string[];
 }
 
 interface ServerAdapter {
