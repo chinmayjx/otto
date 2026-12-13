@@ -145,7 +145,7 @@ These commands require [otto-bots](https://github.com/chinmayjx/otto/blob/main/d
 |---|---|
 | `otto send telegram "…"` | Message you on Telegram. `--file` sends a file. |
 | `otto send otto_voice "…"` | Spoken if you're on a call, otherwise a notification. |
-| `otto send notify "…"` | A notification on the phone. |
+| `otto send notify "…"` | A notification on the phone. `--title` names it, `--link` opens a URL when it's tapped, and `--tag` makes it replace the last one with the same tag. |
 | `otto channel log <channel>` | What was sent and received there, and by whom. |
 | `otto schedule add <name> --at HH:MM --prompt "…"` | Run a prompt at a time, as a fresh chat. Also `--cron` and `--once`. |
 | `otto schedule add … --device <name>` | Run it on that machine. A machine that's asleep is woken if it can be. |

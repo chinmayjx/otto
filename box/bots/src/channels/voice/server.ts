@@ -232,11 +232,15 @@ function dictate(ws: WebSocket, d: ServerDeps, mic: Mic) {
   });
 }
 
-/** A phone notification, through the relay's local API (the app's device command "notify"). With `telegram` (a bot's
- * username), tapping it opens that bot's chat in Telegram. */
-export async function notify(relayPort: number, text: string, o: { telegram?: string } = {}): Promise<void> {
+/** What a notification may carry besides its text: a title (else "Otto"), a link a tap opens, a tag (a new one
+ * replaces the last with that tag), and `telegram` (a bot's username: a tap opens that bot's chat in Telegram). */
+export interface NotifyOptions { title?: string; link?: string; tag?: string; telegram?: string }
+
+/** A phone notification, through the relay's local API (the app's device command "notify"). */
+export async function notify(relayPort: number, text: string, o: NotifyOptions = {}): Promise<void> {
   const r = await fetch(`http://127.0.0.1:${relayPort}/phone/notify`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Otto', text, ...o }),
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: o.title || 'Otto', text, link: o.link || undefined, tag: o.tag || undefined, telegram: o.telegram || undefined }),
     signal: AbortSignal.timeout(15_000),
   }).catch(e => { throw new Error(`the relay isn't running (${e.cause?.code ?? e.message})`); });
   if (!r.ok) throw new Error((await r.text()).trim() || `relay: HTTP ${r.status}`);

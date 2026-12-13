@@ -24,7 +24,12 @@ export async function send(config: Config, a: Args, out: Out) {
   if (!channel) throw new OttoError('missing a channel: otto send telegram|otto_voice|notify "text" (or --file F [--caption C])');
   const text = words.length ? words.join(' ') : a.file ? undefined : readStdin().trim();
   if (!a.file && !text) throw new OttoError('nothing to send: give the text, or --file');
-  if (!a.file) return out(await (await bots(config, 'POST', '/send', { channel, text, bot: a.bot, by: sender(config) })).text());
+  if (!a.file) {
+    // A notification's extras: its title, a link a tap opens, a tag (a new one replaces the last with that tag).
+    const opt = (k: string) => typeof a[k] === 'string' && a[k] ? a[k] : undefined;
+    return out(await (await bots(config, 'POST', '/send', { channel, text, bot: a.bot, by: sender(config),
+      title: opt('title'), link: opt('link'), tag: opt('tag') })).text());
+  }
   // The file's bytes go up, not its path: otto-bots may be on another machine (the hub's assistant).
   const file = path.resolve(String(a.file));
   let st: fs.Stats;
