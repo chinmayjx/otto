@@ -118,6 +118,8 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const send = (code: number, body: unknown) => {
+      // An answer already begun (a stream that failed part way) can't be begun again: it's ended as it is
+      if (res.headersSent) { res.end(); return; }
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json' });
       res.end(typeof body === 'string' ? body + '\n' : JSON.stringify(body) + '\n');
     };

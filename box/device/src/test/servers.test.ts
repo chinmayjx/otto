@@ -41,6 +41,8 @@ before(async () => {
 [ "$1" = remote-control ] || exit 2
 f="${claudeDir}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')/bridge-pointer.json"
 [ -n "$FAKE_FAIL" ] && { echo "Error: not signed in"; exit 1; }
+# A slow start (a Mac's first run of Claude after a restart): the run is counted, and takes 3 s to come up.
+[ -f "${root}/slow" ] && { echo run >> "${root}/slow"; sleep 3; }
 # A folder named "untrusted" asks Claude's trust question until ~/.claude.json says it's trusted.
 case "$(pwd)" in */untrusted) grep -q '"hasTrustDialogAccepted": true' "${root}/claude.json" || { echo "Trust this folder? [y/N]"; exec sleep 600; } ;; esac
 # A folder that never had a server: a new device, and the empty chat a new server opens with.
@@ -127,6 +129,21 @@ test("says why a server didn't start", { skip: !hasTmux && 'no tmux' }, async ()
   } finally {
     delete process.env.FAKE_FAIL;
   }
+});
+
+test("a start slower than the wait is left starting, and the next one waits on it", { skip: !hasTmux && 'no tmux' }, async () => {
+  fs.writeFileSync(path.join(root, 'slow'), '');
+  process.env.OTTO_SERVER_START_MS = '1000';
+  try {
+    await assert.rejects(servers.startServer(folder), /still starting after 1 s/);
+  } finally {
+    delete process.env.OTTO_SERVER_START_MS;
+  }
+  const up = await servers.startServer(folder);
+  assert.equal(up.running, true);
+  assert.equal(fs.readFileSync(path.join(root, 'slow'), 'utf8'), 'run\n', 'Claude was run once, not begun again');
+  fs.rmSync(path.join(root, 'slow'));
+  await servers.stopServer(folder);
 });
 
 test('an unknown folder is refused', async () => {
