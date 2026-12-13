@@ -29,6 +29,8 @@ sentences for the voice. On Telegram the reply to your message is shown as the a
 
 ## In the chat
 
+Commands are typed; the bot shows no command menu (it clears any it had when it starts):
+
 - `/new`: a new conversation.
 - `/stop`: stop the agent; the next message resumes the same conversation.
 - `/status`: the session, the folder, and whether it's working.

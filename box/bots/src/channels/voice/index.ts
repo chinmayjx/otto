@@ -101,7 +101,6 @@ export class Voice implements Channel {
   }
 
   pairLink() { return null; }
-  async setCommands() {}
 
   /** A new call from the phone, ending the one before; resolves to what the phone needs to go on. */
   async open(body: any): Promise<Record<string, unknown>> {

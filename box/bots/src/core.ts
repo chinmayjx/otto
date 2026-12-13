@@ -42,12 +42,6 @@ export interface BotOptions {
  * then 10, 20, and every 30 s from then on: soon enough after a reboot, and quiet during a long outage. */
 const RETRY = { first: 5_000, max: 30_000 };
 
-const COMMANDS = [
-  { command: 'new', description: 'Start a new conversation' },
-  { command: 'stop', description: 'Stop the agent (the next message resumes)' },
-  { command: 'status', description: 'Session and state' },
-];
-
 const reminder = (kinds: string[], shown: boolean) => `[From the bot, not the user: you ended your turn without replying on ${kinds.join(' and ')}. `
   + (shown ? 'Write your reply now: your text is shown there.]' : 'The user sees only what you send with send_message: reply to them there now with send_message.]');
 
@@ -197,7 +191,8 @@ export class Bot {
     l.up = true;
     if (failures) this.log(`${kind}: up after ${failures + 1} tries${l.channel.handle ? ` (${l.channel.handle})` : ''}`);
     if (l.channel.owned) {
-      await l.channel.setCommands(COMMANDS).catch(e => this.log(`commands: ${e.message}`));
+      // No command menu (the user's choice): /new, /stop and /status work typed. A list registered before goes.
+      await l.channel.clearCommands?.().catch(e => this.log(`commands: ${e.message}`));
       if (!this.config.channels[kind]?.owner) {
         l.pairCode = randomBytes(4).toString('hex');
         this.log(`${kind} unowned: send "/start ${l.pairCode}" to ${l.channel.handle ?? 'the bot'} to claim it`);

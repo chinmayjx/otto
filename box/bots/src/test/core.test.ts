@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { type Channel, type Command, type Id, type Incoming, Stale, type TurnEvent } from '../channel.js';
+import { type Channel, type Id, type Incoming, Stale, type TurnEvent } from '../channel.js';
 import type { BotConfig } from '../config.js';
 import { Bot } from '../core.js';
 import type { Agent, AgentEvents, AgentOptions, Provider } from '../provider.js';
@@ -21,7 +21,7 @@ class FakeChannel implements Channel {
   handle: string | null = null;
   sent: { chat: Id; text?: string; file?: string }[] = [];
   typings = 0;
-  commands: Command[] = [];
+  cleared = 0;
   deliver!: (m: Incoming) => void;
   /** How many starts fail before one works, as Telegram's getMe does while its API is down. */
   failures = 0;
@@ -43,7 +43,7 @@ class FakeChannel implements Channel {
   }
   async sendFile(chat: Id, file: string) { this.sent.push({ chat, file }); }
   async typing() { this.typings++; }
-  async setCommands(c: Command[]) { this.commands = c; }
+  async clearCommands() { this.cleared++; }
   texts() { return this.sent.map(s => s.text); }
 }
 
@@ -106,7 +106,7 @@ test('an unowned bot pairs with whoever sends its code, and then answers only th
   assert.equal(s.owned, false);
   assert.match(s.pair.code, /^[0-9a-f]{8}$/);
   assert.equal(s.pair.link, `https://fake/${s.pair.code}`);
-  assert.equal(t.channel.commands.map(c => c.command).join(), 'new,stop,status');
+  assert.equal(t.channel.cleared, 1, 'no command menu: a list from before is cleared');
 
   await t.msg('/start wrong', 1);
   await t.msg('hello', 1);
@@ -265,7 +265,7 @@ test('two channels: messages tagged, replies by channel, each channel answered, 
   const t = setup({ owner: 42, voice: true });
   await t.bot.start();
   assert.match(t.agent().options.instructions, /- speaker \(Fake\)/);
-  assert.equal(t.speaker.commands.length, 0, 'commands only where they can be typed');
+  assert.equal(t.speaker.cleared, 0, 'nothing to clear where commands can\'t be typed');
   assert.equal(status(t.dir).owned, true, 'the unowned channel needs no pairing');
 
   await t.said('small talk', true);
