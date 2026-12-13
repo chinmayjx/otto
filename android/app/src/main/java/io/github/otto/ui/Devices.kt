@@ -364,14 +364,20 @@ class DevicesModel(private val ctx: Context) {
     /** The machines whose chats are listed: online ones that have chats. */
     private fun chatMachines(ds: List<DeviceItem>) = ds.filter { it.online && it.isMachine && it.hasChats && "claude" in it.agents }.map { it.name }
 
-    /** Every listed machine's chats (all those known, before the machines are). */
+    /**
+     * Every listed machine's chats (all those known, before the machines are). Not the ones that run only on their
+     * machine (no link: a terminal's Claude, a script's run): they can't be opened from here, so they aren't listed.
+     */
     private fun merged(): List<ChatItem> {
         val on = chatMachines(devices).toSet()
-        return got.filterKeys { devices.isEmpty() || it in on }.values.flatten()
+        return got.filterKeys { devices.isEmpty() || it in on }.values.flatten().filter { it.url != null }
     }
 
-    /** Working chats first, then the other live ones, then the rest; newest first in each. */
-    private val rank = compareBy<ChatItem>({ if (it.state == "busy") 0 else if (it.running) 1 else 2 }, { -it.lastActive })
+    /**
+     * By when each was last active, newest first, and by nothing else: whether a chat is live is a status on its row,
+     * not a place in the list (a tap makes any chat live, and some agents bring every chat up with their server).
+     */
+    private val rank = compareByDescending<ChatItem> { it.lastActive }
     private fun sorted(list: List<ChatItem>) = list.sortedWith(rank)
 
     private val prefs get() = ctx.getSharedPreferences("device-sheet", Context.MODE_PRIVATE)
@@ -637,7 +643,7 @@ class DevicesModel(private val ctx: Context) {
     fun key(c: ChatItem) = "${c.device}/${c.id}"
 
     /**
-     * Live ones first, then the newest; once shown, a chat keeps its place (until Chats comes back into view, or is pulled
+     * The most recently active first; once shown, a chat keeps its place (until Chats comes back into view, or is pulled
      * to refresh: resort()). New ones come in at the top, except older
      * ones than any shown (a next page), which go at the end.
      */
@@ -646,7 +652,7 @@ class DevicesModel(private val ctx: Context) {
         if (order.isEmpty()) { order = fresh.map(::key); return fresh }
         val at = order.withIndex().associate { it.value to it.index }
         val oldest = fresh.filter { key(it) in at }.minOfOrNull { it.lastActive } ?: Double.MAX_VALUE
-        val (older, newer) = fresh.filter { key(it) !in at }.partition { !it.running && it.lastActive < oldest }
+        val (older, newer) = fresh.filter { key(it) !in at }.partition { it.lastActive < oldest }
         val sorted = newer + fresh.filter { key(it) in at }.sortedBy { at[key(it)] } + older
         order = sorted.map(::key)
         return sorted
@@ -690,7 +696,8 @@ class DevicesModel(private val ctx: Context) {
 }
 
 /**
- * The Chats section: every machine's chats in one list (pinned ones first, then live ones, then the newest), each with
+ * The Chats section: every machine's chats in one list (pinned ones first, then by when each was last active: Today,
+ * Yesterday, Earlier; live or working is a label on the row), each with
  * its machine and agent. A claude.ai chat opens at its link (https://claude.ai/code/<session>), in whichever app the
  * phone gives such links to; one that's asleep (its Remote Control server stopped, or its Claude gone) is brought back
  * first, and says "starting…" meanwhile. A chat that runs only on its machine has no link, and says so. New chats: ask
@@ -724,11 +731,11 @@ fun ChatsScreen(model: DevicesModel) {
     val pinned = model.pins.map { (k, saved) -> model.chats.firstOrNull { model.key(it) == k } ?: saved }
         .filter { mine(it) && (it.device in known || known.isEmpty()) }
     val pinnedKeys = model.pins.keys
-    val rest0 = list.filter { model.key(it) !in pinnedKeys }
-    val live = rest0.filter { it.url != null && it.running }
-    val rest = rest0.filter { it !in live }
-    val startOfYesterday = java.time.LocalDate.now().minusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val recent = rest.filter { it.lastActive >= startOfYesterday }
+    val rest = list.filter { model.key(it) !in pinnedKeys }
+    val startOfToday = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val startOfYesterday = startOfToday - 24 * 3600_000L
+    val today = rest.filter { it.lastActive >= startOfToday }
+    val yesterday = rest.filter { it.lastActive >= startOfYesterday && it.lastActive < startOfToday }
     val earlier = rest.filter { it.lastActive < startOfYesterday }
     // A search: what the machines found, with the chats here whose name or folder match, for the same words
     val results = if (!searchingNow) emptyList() else {
@@ -740,7 +747,7 @@ fun ChatsScreen(model: DevicesModel) {
         val keys = theirs.map { model.key(it) }.toSet()
         // A machine's find carries the chat's state as of the search; the list's is newer
         (theirs.map { f -> model.chats.firstOrNull { model.key(it) == model.key(f) }?.copy(match = f.match, snippet = f.snippet) ?: f } +
-            here.filter { model.key(it) !in keys }).filter(mine).sortedByDescending { it.lastActive }
+            here.filter { model.key(it) !in keys }).filter { mine(it) && it.url != null }.sortedByDescending { it.lastActive }
     }
     Box(Modifier.fillMaxSize()) {
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
@@ -788,9 +795,9 @@ fun ChatsScreen(model: DevicesModel) {
                     model.chatsNote?.let { n ->
                         item(key = "note") { Text(n, fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) }
                     }
-                    for ((title, rows) in listOf("Pinned" to pinned, "Live" to live, "Today & yesterday" to recent, "Earlier" to earlier)) {
+                    for ((title, rows) in listOf("Pinned" to pinned, "Today" to today, "Yesterday" to yesterday, "Earlier" to earlier)) {
                         if (rows.isEmpty()) continue
-                        item(key = "h:$title") { SectionHeader(title, if (title == "Live") "${rows.size}" else null) }
+                        item(key = "h:$title") { SectionHeader(title, null) }
                         item(key = "g:$title") { Group(rows, model, machine == null, null, onLong) }
                     }
                     // The end of the list in view: the next page of older chats (again once it's in, if still in view)

@@ -174,7 +174,7 @@ class OverlayService : Service(), Screen.Host {
      * drag up or down moves it along the edge. A swipe in (leftwards) opens the tray (Tray) beside it, and the same
      * finger goes on onto Chats, the assistant (VoiceService), the lens (Lens) or Turn off and lifts there to pick one.
      * A long press does what the user set (HandleSettings): opens Chats, calls the assistant (or, during a call, hangs
-     * up), opens the lens, or nothing (it's a tap). With the lens or the tray open, a tap closes it.
+     * up), opens the assistant's Telegram chat, opens the lens, or nothing (it's a tap). With the lens or the tray open, a tap closes it.
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun addRightHandle() {
@@ -289,6 +289,11 @@ class OverlayService : Service(), Screen.Host {
         when (HandleSettings.longPress(this)) {
             HandleSettings.CHATS -> chats()
             HandleSettings.LENS -> lens()
+            HandleSettings.TELEGRAM -> {
+                val screen = screen
+                if (screen == null || screen.isClosed) ScreenActivity.current?.leave() // brought up for this touch, not shown
+                HandleSettings.telegram(this)?.let { Links.openTelegram(this, it) }
+            }
             HandleSettings.ASSISTANT -> {
                 val screen = screen
                 if (screen == null || screen.isClosed) ScreenActivity.current?.leave() // brought up for this touch, not shown

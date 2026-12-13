@@ -43,8 +43,9 @@ object Notifications {
     /**
      * Something the assistant said with no call on (the box's device command "notify"): a notification that pops
      * up, its whole text when expanded. Throws when notifications are off, so the assistant knows it wasn't seen.
+     * With [telegram] (the assistant bot's username), a tap opens its Telegram chat (Links.telegramIntent).
      */
-    fun message(ctx: Context, title: String, text: String) {
+    fun message(ctx: Context, title: String, text: String, telegram: String? = null) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (!nm.areNotificationsEnabled()) throw IllegalStateException("notifications are off for Otto on the phone")
         if (nm.getNotificationChannel(MESSAGES) == null) {
@@ -58,6 +59,10 @@ object Notifications {
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setAutoCancel(true)
+            .apply {
+                if (telegram != null) setContentIntent(PendingIntent.getActivity(ctx, next, Links.telegramIntent(ctx, telegram),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            }
             .build())
     }
 

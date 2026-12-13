@@ -164,7 +164,7 @@ class MainActivity : AppCompatActivity() {
         if (!OverlayService.running || Pairing.load(this) == null) return
         Thread {
             try {
-                assistant = VoiceLink.assistant()
+                assistant = VoiceLink.assistant().also { HandleSettings.setTelegram(this, if (it.isNull("telegram")) null else it.optString("telegram")) }
                 assistantError = null
             } catch (e: Exception) {
                 assistantError = e.message ?: "can't reach the box"
@@ -192,11 +192,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun pickLongPress() {
         val now = HandleSettings.longPress(this)
+        val choices = HandleSettings.choices(this)
         MaterialAlertDialogBuilder(this)
             .setTitle("Long press on the handle")
-            .setSingleChoiceItems(HandleSettings.CHOICES.map { it.second }.toTypedArray(), HandleSettings.CHOICES.indexOfFirst { it.first == now }) { d, i ->
+            .setSingleChoiceItems(choices.map { it.second }.toTypedArray(), choices.indexOfFirst { it.first == now }) { d, i ->
                 d.dismiss()
-                HandleSettings.setLongPress(this, HandleSettings.CHOICES[i].first)
+                HandleSettings.setLongPress(this, choices[i].first)
                 render()
             }
             .setNegativeButton("Cancel", null)
