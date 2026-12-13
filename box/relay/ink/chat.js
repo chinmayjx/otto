@@ -158,7 +158,7 @@
   function artJump(a) {
     try { a = decodeURIComponent(a); } catch (e) {}
     a = a.toLowerCase();
-    var ps = artflow.getElementsByTagName('p');
+    var ps = artflow.getElementsByTagName('*'); // headings (p) and the doc's own <a id> targets (span)
     for (var i = 0; i < ps.length; i++) {
       if (ps[i].getAttribute('data-a') !== a) continue;
       var y = ps[i].getBoundingClientRect().top - artflow.getBoundingClientRect().top;
