@@ -39,7 +39,7 @@
 //                                     hub's pages, delivered as theirs (cli/src/sessions.ts deliverAsUser)
 //   POST /sessions/stop               {chat, agent?}: its running turn stopped, the chat kept: {id, name, title,
 //                                     agent, stopped, detail}; nothing running is stopped: false (cli/src/sessions.ts
-//                                     stopSession). The CLI refuses agents; the app and the hub's pages are the user
+//                                     stopSession). The user (the app, the hub's pages) and chats alike
 //   POST /sessions/open               {chat, agent?}: a claude.ai chat brought back (its server started or asked), so it
 //                                     answers; with a provider's agent, that chat (id) made ready by its provider
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
