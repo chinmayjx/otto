@@ -30,7 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HOME } from '../lib.mjs';
-import { changed, envOf, reachable, reconnect } from './claudeai.mjs';
+import { changed, envOf, reconnect } from './claudeai.mjs';
 
 const CLAUDE_DIR = process.env.OTTO_CLAUDE_DIR || path.join(HOME, '.claude');
 const PROJECTS = path.join(CLAUDE_DIR, 'projects');
@@ -48,10 +48,6 @@ const STATE = path.join(process.env.XDG_STATE_HOME || path.join(HOME, '.local/st
 const busyMs = () => Number(process.env.OTTO_SERVER_BUSY_MS) || 6 * 60_000;
 const busyRetryMs = () => Number(process.env.OTTO_SERVER_BUSY_RETRY_MS) || 15_000;
 const BUSY = /already served by a terminal/;
-
-const isDir = cwd => { try { return fs.statSync(cwd).isDirectory(); } catch { return false; } };
-// A server Claude gave up on is restarted for this long after; then it's left for the user.
-const REVIVE_MS = 24 * 3_600_000;
 
 const projectDir = cwd => path.join(PROJECTS, cwd.replace(/[^A-Za-z0-9]/g, '-'));
 const tmuxName = cwd => 'rcf-' + crypto.createHash('sha1').update(cwd).digest('hex').slice(0, 10);
@@ -152,50 +148,31 @@ function liveChats() {
   return live;
 }
 
-/**
- * The devices this machine has had: { env: { cwd, last (its last chat), seen (ms: last seen in a pointer), up (its
- * server ran when last looked), chats (the chats it served then), gaveUp (ms: when its server was found gone with its
- * pointer, which only Claude giving up does: revive()) } }.
- */
+/** The devices this machine has had: { env: { cwd, last (its last chat), seen (ms: last seen in a pointer) } }. */
 function devices() {
   return readJson(STATE) ?? {};
 }
 
-function save(had) {
+/** Writes down the devices seen in pointers now ({ env: { cwd, last } }), when that changes what's recorded. */
+function record(seen) {
+  const had = devices();
+  // The device a folder's pointer held last: the one seen there most lately
+  const newest = cwd => Object.entries(had).filter(([, d]) => d.cwd === cwd).sort((a, b) => b[1].seen - a[1].seen)[0]?.[0];
+  let dirty = false;
+  for (const [env, d] of Object.entries(seen)) {
+    const h = had[env];
+    if (h && h.cwd === d.cwd && (h.last ?? null) === (d.last ?? h.last ?? null) && newest(d.cwd) === env
+      && Date.now() - (h.seen ?? 0) < 86_400_000) continue;
+    had[env] = { cwd: d.cwd, last: d.last ?? h?.last ?? null, seen: Math.max(Date.now(), ...Object.values(had).map(x => (x.seen ?? 0) + 1)) };
+    dirty = true;
+  }
+  if (!dirty) return;
   try {
     fs.mkdirSync(path.dirname(STATE), { recursive: true });
     const tmp = `${STATE}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(had, null, 1));
     fs.renameSync(tmp, STATE);
   } catch {}
-}
-
-/**
- * Writes down what the pointers say now (seen: { env: { cwd, last, running, chats } }), when that changes the record.
- * A device whose server ran and whose pointer is now gone (not replaced by another device's) was given up on by
- * Claude: a server left offline for 10 minutes quits and deletes its pointer (tried 2026-12-13), where a stop, a kill
- * or Ctrl-C leave it.
- */
-function record(seen) {
-  const had = devices(), before = JSON.stringify(had);
-  // The device a folder's pointer held last: the one seen there most lately
-  const newest = cwd => Object.entries(had).filter(([, d]) => d.cwd === cwd).sort((a, b) => b[1].seen - a[1].seen)[0]?.[0];
-  const stamp = () => Math.max(Date.now(), ...Object.values(had).map(x => (x.seen ?? 0) + 1));
-  for (const [env, d] of Object.entries(seen)) {
-    const h = had[env] ?? {};
-    const fresh = h.cwd === d.cwd && newest(d.cwd) === env && Date.now() - (h.seen ?? 0) < 86_400_000;
-    const { gaveUp, ...rest } = h;
-    had[env] = {
-      ...rest, cwd: d.cwd, last: d.last ?? h.last ?? null, seen: fresh ? h.seen : stamp(), up: d.running,
-      chats: d.running && d.chats.length ? d.chats : h.chats ?? [],
-    };
-  }
-  const pointed = new Set(Object.values(seen).map(d => d.cwd));
-  for (const [env, h] of Object.entries(had)) {
-    if (env in seen || !h.up) continue;
-    had[env] = { ...h, up: false, ...(pointed.has(h.cwd) ? {} : { gaveUp: Date.now() }) };
-  }
-  if (JSON.stringify(had) !== before) save(had);
 }
 
 /**
@@ -207,7 +184,8 @@ function record(seen) {
 export function list() {
   let dirs = [];
   try { dirs = fs.readdirSync(PROJECTS); } catch {}
-  const live = liveChats(), out = [], found = new Map();
+  const live = liveChats(), out = [], seen = {}, found = new Map();
+  const isDir = cwd => { try { return fs.statSync(cwd).isDirectory(); } catch { return false; } };
   for (const dir of dirs) {
     const p = readJson(path.join(PROJECTS, dir, 'bridge-pointer.json'));
     if (!p?.environmentId) continue;
@@ -217,8 +195,9 @@ export function list() {
     const cwd = own ?? f.cwd, active = f.active;
     if (!cwd) continue;
     found.set(cwd, f);
-    const running = alive(p.pid, p.procStart), l = live.get(cwd);
+    seen[p.environmentId] = { cwd, last: p.sessionId || null };
     if (!isDir(cwd)) continue;
+    const running = alive(p.pid, p.procStart), l = live.get(cwd);
     out.push({
       cwd, env: p.environmentId, running, ...(running ? { pid: p.pid } : {}),
       chats: l?.chats.length ?? 0, live: l?.chats ?? [],
@@ -227,6 +206,7 @@ export function list() {
       current: true,
     });
   }
+  record(seen);
   // The devices whose pointer is gone or holds another now: stopped (a server's pid is only ever in its pointer, and
   // a folder runs one server at a time), their chats still theirs.
   const listed = new Set(out.map(x => x.env));
@@ -246,7 +226,6 @@ export function list() {
     const live = g.flatMap(x => x.live);
     return { ...main, running: g.some(x => x.running), chats: live.length, live, active: Math.max(...g.map(x => x.active)), folders: g.map(x => x.cwd), current: g.some(x => x.current) };
   });
-  record(Object.fromEntries(merged.filter(x => x.current).map(x => [x.env, { cwd: x.cwd, last: x.last ?? null, running: x.running, chats: x.live }])));
   return merged.sort((a, b) => Number(b.running) - Number(a.running) || b.active - a.active || Number(b.current) - Number(a.current));
 }
 
@@ -471,37 +450,6 @@ export async function open(chat) {
     await sleep(400);
   }
   throw new Error(`the server in ${s.cwd} is up, but the chat's Claude didn't start in ${OPEN_MS / 1000} s`);
-}
-
-/**
- * Restarts the servers Claude gave up on (record()), once claude.ai answers again: each as its own device, bringing
- * back its last chat, and the others it served then asked back (bridge/reconnect). A server stopped on purpose (otto
- * servers stop, Ctrl-C, the machine's restart) keeps its pointer and isn't one of them. For the device daemon, every
- * minute. Returns what it did: [{ env, cwd, how: restarted | left (why) | failed (tried again next time) }].
- */
-export async function revive() {
-  list();
-  const due = Object.entries(devices()).filter(([, d]) => d.gaveUp);
-  if (!due.length || !(await reachable())) return [];
-  const out = [];
-  for (const [env, d] of due) {
-    let how;
-    try {
-      if (!isDir(d.cwd)) throw Object.assign(new Error('its folder is gone'), { final: true });
-      await start(d.cwd, undefined, env);
-      for (const c of d.chats ?? []) if (c !== d.last) await reconnect(env, c).catch(() => {});
-      changed();
-      how = 'restarted';
-    } catch (e) {
-      const why = String(e?.message ?? e);
-      if (!e?.final && !/served by another/.test(why) && Date.now() - d.gaveUp < REVIVE_MS) { out.push({ env, cwd: d.cwd, how: `failed: ${why}` }); continue; }
-      how = `left: ${why}`;
-    }
-    const had = devices();
-    if (had[env]) { delete had[env].gaveUp; save(had); }
-    out.push({ env, cwd: d.cwd, how });
-  }
-  return out;
 }
 
 export const _test = { tmuxName, projectDir, trustRoot };
