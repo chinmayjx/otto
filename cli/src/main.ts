@@ -153,6 +153,13 @@ a command that lists and opens another agent's chats; --device: on that machine)
                                            Claude is up); --trust (Claude Code): a folder it doesn't trust yet is
                                            trusted for it, as its trust question would be; only when the user asked
                                            for that folder (the app's New chat always trusts: the user typed it)
+  otto sessions stop [--device D] [--agent A] <id|name>
+                                           stops the chat's running turn and keeps the chat, as its app's stop
+                                           does (Claude Code: claude.ai's interrupt, or Esc in its tmux pane; Codex:
+                                           turn/interrupt; Antigravity: its step canceled; a provider with a stop
+                                           verb). Nothing running is said, not an error. Only the user stops turns:
+                                           refused when run from an agent's chat. A request the chat owes stays
+                                           open; its reminders wait until the chat works again
   otto sessions open [--device D] [--agent A] <session_…|id>
                                            brings a claude.ai chat back so it answers (its Remote Control server
                                            started, or asked to take it back), then prints its link; --agent: a

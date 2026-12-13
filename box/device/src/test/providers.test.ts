@@ -23,6 +23,7 @@ if (verb === 'list') out({ sessions: [
 ] });
 else if (verb === 'open') rest[0] === 'ses_a' ? out({ url: 'https://oc.example/a' }) : (process.stderr.write('no session ' + rest[0] + '\\n'), process.exit(1));
 else if (verb === 'send') out({ how: 'live', detail: 'sent' });
+else if (verb === 'stop') out({ stopped: rest[0] === 'ses_a', detail: rest[0] === 'ses_a' ? 'cancelled' : 'nothing was running' });
 else if (verb === 'start') out({ id: rest.includes('--name') ? 'ses_named' : 'ses_a', cwd: rest[1], detail: 'a new one', ...(rest.includes('--name') ? { url: 'https://oc.example/named' } : {}) });
 else process.exit(2);
 `);
@@ -108,4 +109,14 @@ test('the agents that can start chats: a provider unless its config says start =
   const was = fs.readFileSync(process.env.OTTO_CONFIG!, 'utf8');
   fs.writeFileSync(process.env.OTTO_CONFIG!, was + 'start = false\n');
   try { assert.deepEqual((await startAgents()).filter(a => a.agent === 'fakecode'), []); } finally { fs.writeFileSync(process.env.OTTO_CONFIG!, was); }
+});
+
+test("stop goes to the provider's stop verb; nothing running is no error", async () => {
+  const r = await ask('POST', '/sessions/stop', { chat: 'Fix the parser', agent: 'fakecode' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { id: 'ses_a', name: null, title: 'Fix the parser', agent: 'fakecode', stopped: true, detail: 'cancelled' });
+  assert.deepEqual(asked().at(-1), { verb: 'stop', rest: ['ses_a'], input: '' });
+  const idle = await ask('POST', '/sessions/stop', { chat: 'ses_b', agent: 'fakecode' });
+  assert.equal(idle.body.stopped, false);
+  assert.equal((await ask('POST', '/sessions/stop', {})).status, 400);
 });

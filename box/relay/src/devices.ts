@@ -34,6 +34,7 @@
 //   GET    /devices/<name>/sessions/messages?chat=…[&agent=][&limit=][&before=|&after=][&full=1]  a page of a chat's
 //                                             history (docs/messages.md), as the device gives it
 //   POST   /devices/<name>/sessions/send      {chat, text}: a message into one of its chats
+//   POST   /devices/<name>/sessions/stop      {chat, agent?}: stops its running turn, keeping the chat: {stopped, detail, …}
 //   POST   /devices/<name>/sessions/open      {chat, agent?}: brings a chat back so it answers (a provider's, with agent): {chat, cwd, url, how}
 //   GET    /devices/<name>/servers            its Remote Control servers: {servers: [{cwd, running, chats, live,
 //                                             active, last, folders}]}
@@ -282,7 +283,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/search|\/start|\/folders|\/messages)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/stop|\/search|\/start|\/folders|\/messages)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -358,7 +359,7 @@ export class Devices implements DeviceCheck {
       let body: unknown;
       try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
       const b = (body ?? {}) as any;
-      const pass = toChat === '/open' ? { chat: b.chat, agent: b.agent }
+      const pass = toChat === '/open' || toChat === '/stop' ? { chat: b.chat, agent: b.agent }
         // trust: a folder the user typed into the app's New chat is one they trust (adapters/claude/servers.mjs); a
         // machine's start (an agent's otto sessions start) trusts only when it says so (--trust)
         : toChat === '/start' ? { agent: b.agent, cwd: b.cwd, text: b.text, empty: b.empty === true, name: b.name, model: b.model, permissionMode: b.permissionMode, trust: caller.kind === 'phone' || b.trust === true }

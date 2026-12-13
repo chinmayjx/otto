@@ -26,6 +26,8 @@ export interface Request {
   last: number; // asked, or last reminded
   sawBusy: boolean; // the chat asked has worked since `last`
   nudges: number;
+  /** The user stopped the chat's turn: no reminder until it's seen working again (otto sessions stop). */
+  stopped?: boolean;
   state: 'open' | 'answered' | 'unanswered';
   closed?: number;
 }
@@ -128,6 +130,16 @@ export async function answer(config: Config, token: string, text: string, by: st
   return r;
 }
 
+/**
+ * The user stopped the turn of chat(s) ids (its listed id, its claude.ai chat): the requests it owes stay open, but the
+ * stopped turn doesn't count as one that went unanswered, and nothing is reminded until the chat works again.
+ */
+export function pauseRequests(ids: string[]) {
+  update(l => {
+    for (const q of l) if (q.state === 'open' && ids.includes(q.to.id)) Object.assign(q, { stopped: true, sawBusy: false, last: Date.now() });
+  });
+}
+
 interface Seen { id: string; chat?: string; state: string; lastActive: number }
 
 /**
@@ -140,9 +152,10 @@ export async function check(config: Config, list: Seen[], deliver: (q: string, t
     const s = list.find(x => x.id === r.to.id || x.chat === r.to.id);
     if (!s) continue;
     if (s.state === 'busy') {
-      if (!r.sawBusy) update(l => { const q = l.find(x => x.token === r.token); if (q) q.sawBusy = true; });
+      if (!r.sawBusy || r.stopped) update(l => { const q = l.find(x => x.token === r.token); if (q) Object.assign(q, { sawBusy: true, stopped: false, last: r.stopped ? Date.now() : q.last }); });
       continue;
     }
+    if (r.stopped) continue;
     const now = Date.now();
     // Its turn is over: it was seen working, or it wrote since and the grace for catching it at work has passed
     const done = r.sawBusy || (s.lastActive > r.last + 2000 && now - r.last > GRACE_MS);

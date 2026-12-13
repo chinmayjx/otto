@@ -68,3 +68,23 @@ test('closed requests are kept a week, then dropped', () => {
   rq.update(() => {});
   assert.equal(rq.findRequest(r.token), null);
 });
+
+test('a stopped turn is not an unanswered one: reminders wait until the chat works again', async () => {
+  const r = rq.openRequest(from, to);
+  const sent: string[] = [];
+  const deliver = async (_q: string, t: string) => { sent.push(t); };
+  const chat = (state: string) => [{ id: 'thread-b', state, lastActive: Date.now() }];
+  await rq.check(config, chat('busy'), deliver);
+  rq.pauseRequests(['thread-b']); // the user stopped its turn
+  await rq.check(config, chat('idle'), deliver);
+  rq.update(l => { const q = l.find(x => x.token === r.token)!; q.last = Date.now() - 60_000; });
+  await rq.check(config, chat('idle'), deliver);
+  assert.equal(sent.length, 0, 'no reminder for the stopped turn, however long it stays idle');
+  assert.equal(rq.findRequest(r.token)?.state, 'open');
+  await rq.check(config, chat('busy'), deliver); // it works again
+  await rq.check(config, chat('idle'), deliver);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /reminder 1 of 3/);
+  rq.closeRequest(r.token, 'answered');
+});
+

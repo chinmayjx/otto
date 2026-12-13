@@ -37,6 +37,9 @@
 //                                     {reply, text, by}: the answer to a request a chat here was asked;
 //                                     {chat, agent, text, user: "Kindle"}: the user's own words, typed on that in the
 //                                     hub's pages, delivered as theirs (cli/src/sessions.ts deliverAsUser)
+//   POST /sessions/stop               {chat, agent?}: its running turn stopped, the chat kept: {id, name, title,
+//                                     agent, stopped, detail}; nothing running is stopped: false (cli/src/sessions.ts
+//                                     stopSession). The CLI refuses agents; the app and the hub's pages are the user
 //   POST /sessions/open               {chat, agent?}: a claude.ai chat brought back (its server started or asked), so it
 //                                     answers; with a provider's agent, that chat (id) made ready by its provider
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
@@ -58,7 +61,7 @@ import http from 'node:http';
 import { listMemories, readLog, searchMemories, showMemory } from '@otto/cli/memory';
 import { loadConfig } from '@otto/cli';
 import { answer as answerRequest, check as checkRequests, openRequests } from '@otto/cli/requests';
-import { chatMessages, deliver, deliverAsUser, deliverAsking, listServers, listSessions, openChat, readMessages, openProvided, searchSessions, startFolders, startServer, startSession, stopServer } from '@otto/cli/sessions';
+import { chatMessages, deliver, deliverAsUser, deliverAsking, listServers, listSessions, openChat, readMessages, openProvided, searchSessions, startFolders, startServer, startSession, stopServer, stopSession } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
 import { attachDesktop } from './desktop.js';
 import { answer } from './rtc.js';
@@ -240,6 +243,13 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
         const r = await run(body.command, body.cwd, Number(body.timeout) || 60, from);
         log(`exec: from ${from}: ${body.command.slice(0, 80)} → ${r.timedOut ? 'timed out' : r.code ?? r.signal} in ${r.ms} ms`);
         return send(200, r);
+      }
+      if (u.pathname === '/sessions/stop') {
+        if (!body.chat) return send(400, 'chat, please');
+        const r = await stopSession(String(body.chat), typeof body.agent === 'string' && body.agent ? body.agent : undefined);
+        stale();
+        log(`chats: ${r.stopped ? 'stopped' : 'nothing to stop in'} ${r.session.id.slice(0, 16)} (${r.detail})`);
+        return send(200, { id: r.session.id, name: r.session.name, title: r.session.title, agent: r.session.agent, stopped: r.stopped, detail: r.detail });
       }
       if (u.pathname === '/sessions/open') {
         const agent = body.agent && body.agent !== 'claude' ? String(body.agent) : null;
