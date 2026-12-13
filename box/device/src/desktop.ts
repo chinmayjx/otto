@@ -175,6 +175,15 @@ export class Session {
     await this.crop.fromApp(fromWs).catch(() => {});
   }
 
+  /**
+   * Whole frames asked for again, now and a moment later. After the Mac is unlocked, Screen Sharing goes on to the
+   * user's desktop without sending it: it answers requests for what changed with nothing, and the viewer keeps
+   * showing the lock screen.
+   */
+  refresh() {
+    for (const ms of [0, 1200, 3500]) setTimeout(() => { if (!this.dead && this.viewer) this.up.write(this.crop.request(false)); }, ms).unref();
+  }
+
   private leave(ws: WebSocket) {
     if (this.viewer !== ws) return;
     this.viewer = null;
@@ -216,6 +225,11 @@ export async function session(c: DesktopConfig, log: (s: string) => void): Promi
     }).finally(() => { opening = null; });
   }
   return opening;
+}
+
+/** The warm session's viewer is sent the whole screen again (the Mac was just unlocked). */
+export function refreshSession() {
+  if (current && !current.dead) current.refresh();
 }
 
 /** Ends the warm session, if any (the device stopping; tests). */

@@ -63,7 +63,7 @@ import { loadConfig } from '@otto/cli';
 import { answer as answerRequest, check as checkRequests, openRequests } from '@otto/cli/requests';
 import { chatMessages, deliver, deliverAsUser, deliverAsking, listServers, listSessions, openChat, readMessages, openProvided, searchSessions, startFolders, startServer, startSession, stopServer, stopSession } from '@otto/cli/sessions';
 import { WebSocketServer } from 'ws';
-import { attachDesktop } from './desktop.js';
+import { attachDesktop, refreshSession } from './desktop.js';
 import { answer } from './rtc.js';
 import { lockState, unlock, verify } from './unlock.js';
 import { run } from './exec.js';
@@ -116,6 +116,7 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
     } catch (e: any) { log(`requests: ${e.message ?? e}`); } finally { checking = false; }
   }, Number(process.env.OTTO_REQUESTS_MS) || 15_000);
   requestTimer.unref();
+  let wasLocked = false;
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const send = (code: number, body: unknown) => {
@@ -160,7 +161,11 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
         if (u.pathname === '/desktop/lock') {
           if (req.method !== 'GET') return send(405, 'GET only');
           res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-          return void res.end(JSON.stringify(await lockState()));
+          const l = await lockState();
+          // Unlocked since the last look (at the Mac itself, its own fingerprint): the viewer still shows the lock screen
+          if (wasLocked && l.locked === false) refreshSession();
+          wasLocked = l.locked === true;
+          return void res.end(JSON.stringify(l));
         }
         if (req.method !== 'POST') return send(405, 'POST only');
         const body = JSON.parse((await read(req)).toString('utf8') || '{}');
@@ -170,6 +175,7 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
         }
         const desk = { vnc: config.desktopVnc, passwordFile: config.desktopPasswordFile, user: config.desktopUser, display: config.desktopDisplay };
         const ok = await unlock(desk, log);
+        if (ok) { wasLocked = false; refreshSession(); }
         log(`desktop: unlocked from the phone: ${ok ? 'unlocked' : 'still locked'}`);
         return ok ? send(200, { unlocked: true }) : send(502, "the password went in, but the Mac is still locked (is it the Mac's login password?)");
       }
