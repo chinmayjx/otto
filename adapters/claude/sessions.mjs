@@ -20,10 +20,10 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { HOME, grepFiles, snippet, titleOf, unheaded } from '../lib.mjs';
-import { archive, chats as claudeChats, createChat, knownChats, nameFor, remember, sessionsOf } from './claudeai.mjs';
+import { archive, chats as claudeChats, createChat, interrupt, knownChats, nameFor, remember, sessionsOf } from './claudeai.mjs';
 import { convert } from './messages.mjs';
 import { lastLine, page, userHeader } from '../transcript.mjs';
 import { adopt, alive, ensure as ensureServer, hasTmux, list as listServers, liveChat, open as openChat } from './servers.mjs';
@@ -372,6 +372,42 @@ export async function send(id, text, o = {}) {
     });
   });
   return { how: 'resumed', detail: `continued in the background in ${cwd} (claude --bg --resume)${said ? `: ${said.split('\n').pop()}` : ''}` };
+}
+
+/**
+ * Stops chat id's running turn and keeps the chat: through claude.ai, as the app's stop button does, so it takes a
+ * chat on Remote Control (the Claude app's). Returns { stopped, detail }; nothing running is stopped: false.
+ */
+export async function stop(id) {
+  const live = running();
+  const r = live.get(id) ?? [...live.values()].find(x => x.bridgeSessionId && id.endsWith(x.bridgeSessionId.replace(/^session_/, '')));
+  if (!r) return { stopped: false, detail: 'nothing was running: its Claude is not running here' };
+  if (r.status !== 'busy') return { stopped: false, detail: 'nothing was running: it was idle' };
+  const chat = /^session_[A-Za-z0-9]+$/.test(id) ? id : r.bridgeSessionId;
+  if (chat) {
+    await interrupt(chat);
+    return { stopped: true, detail: `interrupted its turn (pid ${r.pid}); the chat stays` };
+  }
+  // A chat in a terminal only: Esc, as the user would press it, when that terminal is a tmux pane Otto can type into.
+  // (A SIGINT would end the whole Claude, not the turn.)
+  const pane = (typeof r.tmux === 'string' && r.tmux.match(/(%\d+)$/)?.[1]) || paneOf(r.pid);
+  if (!pane) throw new Error(`session ${id} isn't on Remote Control and isn't in a tmux pane, so Otto can't reach its turn: stop it in its own terminal (Esc)`);
+  execFileSync('tmux', ['send-keys', '-t', pane, 'Escape'], { timeout: 5000 });
+  return { stopped: true, detail: `pressed Esc in its terminal (tmux ${pane}, pid ${r.pid}); the chat stays` };
+}
+
+/** The tmux pane a process runs in (when its record doesn't say: Claude Code writes `tmux` in it): the pane whose shell is it or one of its parents. */
+function paneOf(pid) {
+  let panes;
+  try {
+    panes = new Map(execFileSync('tmux', ['list-panes', '-a', '-F', '#{pane_pid} #{pane_id}'], { encoding: 'utf8', timeout: 3000 })
+      .trim().split('\n').map(l => l.split(' ')).map(([p, pane]) => [Number(p), pane]));
+  } catch { return null; }
+  for (let p = Number(pid), i = 0; p > 1 && i < 30; i++) {
+    if (panes.has(p)) return panes.get(p);
+    try { p = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(p)], { encoding: 'utf8', timeout: 3000 }).trim()); } catch { return null; }
+  }
+  return null;
 }
 
 /**

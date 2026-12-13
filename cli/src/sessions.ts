@@ -17,7 +17,7 @@ import { type Config, OttoError, relay, session } from './lib.js';
 import { ago as since, listDevices } from './devices.js';
 import { readStdin, sender } from './schedules.js';
 import { call, provider, providers, type Provider } from './providers.js';
-import { answer, askHeader, dropRequest, openRequest, type Party } from './requests.js';
+import { answer, askHeader, dropRequest, openRequest, pauseRequests, type Party } from './requests.js';
 
 type Out = (s: string) => void;
 interface Args { _: string[]; [k: string]: any }
@@ -64,7 +64,12 @@ interface Adapter {
   open?(id: string): Promise<{ chat: string; cwd: string; url: string; how: string }>;
   /** A page of a chat's history (docs/messages.md), by the id it's listed under. */
   messages?(id: string, o: PageOptions): Messages | Promise<Messages>;
+  /** Stops a chat's running turn and keeps the chat; nothing running is stopped: false, not an error. */
+  stop?(id: string): Promise<Stopped>;
 }
+
+/** What stopping a chat's turn did: stopped, or nothing was running (detail says which, and how). */
+export interface Stopped { stopped: boolean; detail: string }
 
 /** Which page of a chat's history: the last `limit` items, those before a cursor, or what came after one. */
 export interface PageOptions { before?: string; after?: string; limit?: number; full?: boolean }
@@ -113,6 +118,11 @@ function fromProvider(p: Provider): Adapter {
         .catch((e: any) => { throw new NoHistory(`${p.label} chats have no history in Otto (its provider has no messages verb): ${e.message}`); });
       if (!Array.isArray(r.items)) throw new NoHistory(`${p.label} gave no history for ${id}`);
       return { ...r, state: ['working', 'idle', 'waiting'].includes(r.state) ? r.state : 'not running' };
+    },
+    async stop(id) {
+      const r = await call(p, ['stop', id], '', 30_000)
+        .catch((e: any) => { throw new OttoError(`${p.label} chats can't be stopped from Otto (its provider has no stop verb): ${e.message}`); });
+      return { stopped: r.stopped === true, detail: String(r.detail ?? (r.stopped ? `stopped in ${p.label}` : 'nothing was running')) };
     },
     async start(o) {
       const r = await call(p, ['start', '--cwd', o.cwd, ...(o.name ? ['--name', o.name] : [])], o.text, 90_000);
@@ -306,6 +316,32 @@ export async function deliverAsUser(agent: string, id: string, text: string, cli
   // Claude Code and Codex know what to do with the user's words; any other agent gets them headed as the user's
   if (agent === 'claude' || agent === 'codex') return a.send(id, text, { user: client });
   return a.send(id, `${userHeader(client)}\n\n${text}`);
+}
+
+/**
+ * Stops the running turn of the chat `query` means (on this machine; agent: only that agent's chats) and keeps the
+ * chat. Requests it owes stay open, but aren't reminded of until it works again (requests.ts pauseRequests): a
+ * reminder straight after a stop would only start it again.
+ */
+export async function stopSession(query: string, agent?: string): Promise<Stopped & { session: AgentSession }> {
+  const list = (await listSessions(0)).filter(s => !agent || s.agent === agent);
+  const s = resolve(list, query);
+  const a = await adapter(s.agent);
+  if (!a.stop) throw new OttoError(`${LABELS[s.agent] ?? s.agent} chats can't be stopped from Otto`);
+  const r = await a.stop(s.id);
+  if (r.stopped) pauseRequests([s.id, s.chat].filter((x): x is string => !!x));
+  return { session: s, stopped: r.stopped, detail: r.detail };
+}
+
+/**
+ * Why this caller may not stop chats, or null when it may: only the user's own surfaces stop turns (the app, the
+ * Kindle, their terminal). A command run by an agent, in a chat, has that chat's id (the same that heads its
+ * messages, session()); a terminal the user typed into has none.
+ */
+export function stopRefusal(config: Config): string | null {
+  const me = session(config);
+  const inAgent = me.id !== 'default' || !!(process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || process.env.ANTIGRAVITY_CONVERSATION_ID);
+  return inAgent ? "only the user stops a chat's turn (the app, the Kindle, their terminal); a chat can't stop another's. Ask the user, or send it a message instead" : null;
 }
 
 /** Sends text to the session `query` means, headed with who sent it; where it went, and how. */
@@ -590,6 +626,20 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       } else m = await (a.agent ? readMessages(String(a.agent), query, o) : chatMessages(query, o)).catch((e: any) => { throw e instanceof OttoError ? e : new OttoError(e.message); });
       return out(a.json ? JSON.stringify(m, null, 2) : showMessages(m, query, device && device !== config.device ? device : undefined));
     }
+    case 'stop': {
+      const chat = a._.join(' ').trim();
+      if (!chat) throw new OttoError('which chat? otto sessions stop [--device D] [--agent A] <id|name>');
+      const refused = stopRefusal(config);
+      if (refused) throw new OttoError(refused);
+      const agent = a.agent ? String(a.agent) : undefined;
+      const r = device && device !== config.device
+        ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/stop`, { chat, agent })).json()
+        : await stopSession(chat, agent).then(d => ({ id: d.session.id, name: d.session.name, title: d.session.title, agent: d.session.agent, stopped: d.stopped, detail: d.detail }))
+          .catch((e: any) => { throw e instanceof OttoError ? e : new OttoError(e.message); });
+      if (a.json) return out(JSON.stringify(r));
+      const what = `${[r.name, r.title].filter(Boolean).join(': ') || '(untitled)'} (${String(r.id).startsWith('session_') ? r.id : String(r.id).slice(0, 8)}${device ? ` on ${device}` : ''})`;
+      return out(r.stopped ? `stopped ${what}: ${r.detail}` : `${what}: ${r.detail}`);
+    }
     case 'open': {
       const [chat] = a._;
       if (!chat) throw new OttoError('which chat? otto sessions open [--device D] [--agent A] <session_…|id>');
@@ -616,7 +666,7 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
       return out(`started ${r.agent} chat ${r.id} in ${folder(r.cwd)}${device ? ` on ${device}` : ''} (${r.how})${r.url ? `: ${r.url}` : ''}`);
     }
   }
-  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions messages [--device D] <id|name> [--limit N] [--before C|--after C] [--full] [--json] | otto sessions send [--device D] [--require-response] <id|name> [text] | otto sessions send --reply <token> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--trust] [text] | otto sessions open [--device D] <session_…>');
+  throw new OttoError('otto sessions list [--device D|all] [--all] [--json] | otto sessions search [--device D|all] <words> | otto sessions messages [--device D] <id|name> [--limit N] [--before C|--after C] [--full] [--json] | otto sessions send [--device D] [--require-response] <id|name> [text] | otto sessions send --reply <token> [text] | otto sessions start [--device D] [--agent A] [--cwd DIR] [--name N] [--trust] [text] | otto sessions open [--device D] <session_…> | otto sessions stop [--device D] [--agent A] <id|name>');
 }
 
 /** A device's servers, through the hub. */

@@ -19,6 +19,8 @@
 //   start --cwd DIR [--name N] (text)  {id, url?, name?, cwd?, detail?}: a new chat in DIR (it exists), text its first
 //                                      message; url: where it opens (else the one its row in list has)
 //   open <id>                          {url}: whatever it takes for the chat to answer (its server started), then its link
+//   stop <id>                          {stopped, detail?}: the chat's running turn stopped, the chat kept; stopped:
+//                                      false when nothing was running. Optional: without it Otto can't stop its chats
 //   folders [DIR]                      {dir, folders: [name]}: the folders a new chat can start in, in DIR (default:
 //                                      where its chats start), for a provider whose folders aren't this machine's (a
 //                                      sandbox's). Optional: without it (a usage error), they're the machine's, and

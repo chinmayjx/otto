@@ -104,6 +104,14 @@ export async function createChat({ env, text, title, model, permissionMode }) {
   return s.id;
 }
 
+/**
+ * Interrupts a chat's running turn, as the app's stop button does: an interrupt control request among its events. Its
+ * Claude stops at the next checkpoint and the chat stays (tried 2026-12-13: "[Request interrupted by user]").
+ */
+export async function interrupt(chat) {
+  await api('POST', `/v1/sessions/${chat}/events`, { events: [{ type: 'control_request', request_id: `interrupt-${crypto.randomUUID()}`, request: { subtype: 'interrupt' } }] });
+}
+
 /** Archives a chat (as the app's Archive does): its server stops its Claude. */
 export async function archive(chat) {
   await api('POST', `/v1/sessions/${chat}/archive`, {});

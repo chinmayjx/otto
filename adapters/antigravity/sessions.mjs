@@ -249,6 +249,30 @@ export async function send(id, text) {
   }
   return { how: 'live', detail: own ? `into its agy process (pid ${p.pid})` : "through the machine's Antigravity instance" };
 }
+/**
+ * Stops conversation id's running turn (the language server's CancelCascadeInvocation: its running step is canceled,
+ * the conversation stays), in the agy process that has it open, else the machine's instance. { stopped, detail }.
+ */
+export async function stop(id) {
+  const d = db();
+  let status = '';
+  try { status = d?.prepare('select status from conversation_summaries where conversation_id = ?').get(id)?.status ?? ''; } finally { d?.close(); }
+  if (!/RUNNING/.test(status)) return { stopped: false, detail: 'nothing was running: the conversation is idle' };
+  const procs = running();
+  const own = procs.find(p => !p.serve && p.conversation === id);
+  const p = own ?? procs.find(p => p.serve);
+  if (!p?.port) throw new Error("the chat isn't open in an agy here that Otto can reach");
+  const r = await fetch(`http://127.0.0.1:${p.port}/exa.language_server_pb.LanguageServerService/CancelCascadeInvocation`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-codeium-csrf-token': token() },
+    body: JSON.stringify({ cascadeId: id }), signal: AbortSignal.timeout(15_000),
+  });
+  if (r.status === 401) throw new Error(own
+    ? `the chat runs in an agy Otto didn't start (pid ${p.pid}), whose token Otto doesn't know: stop it there`
+    : `the machine's instance doesn't have Otto's token yet: systemctl --user restart ${UNIT} gives it`);
+  if (!r.ok) throw new Error(`Antigravity said ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  return { stopped: true, detail: `canceled its running step (${own ? `agy ${p.pid}` : "the machine's instance"}); the chat stays` };
+}
+
 /** The agy CLI: on PATH, else where its installer puts it (otto-device's PATH can be a service's). */
 function agyBin() {
   for (const d of [...(process.env.PATH ?? '').split(':'), path.join(HOME, '.local/bin'), '/usr/local/bin', '/opt/homebrew/bin']) {
