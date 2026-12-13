@@ -135,7 +135,7 @@ export class Bot {
       instructions: instructions(links, t => o.provider.toolName(t)),
       tools: { ...o.tools, env: {
         OTTO_BOT_SOCKET: this.socket,
-        OTTO_BOT_CHANNELS: JSON.stringify(links.map(l => ({ kind: l.channel.kind, label: l.channel.label }))),
+        OTTO_BOT_CHANNELS: JSON.stringify(links.map(l => ({ kind: l.channel.kind, label: l.channel.label, ...(l.channel.follow ? { follows: true } : {}) }))),
       } },
       // The agent's `otto` commands (the phone's browser, …) get a session of their own.
       env: { OTTO_SESSION: `bot-${o.name}`, OTTO_SESSION_TITLE: `${o.name} bot` },

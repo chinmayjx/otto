@@ -389,6 +389,8 @@ test('a channel that follows turns gets their events: the messages taken in, tex
   await t.bot.start();
   assert.match(t.agent().options.instructions, /- fake \(Fake\): Markdown shows as is\. On Fake, your text in a turn that a Fake message started is shown there/);
   assert.doesNotMatch(t.agent().options.instructions, /- speaker \(Fake\): Markdown shows as is\. On/, 'only the channel that follows');
+  assert.equal(t.agent().options.tools.env.OTTO_BOT_CHANNELS, '[{"kind":"fake","label":"Fake","follows":true},{"kind":"speaker","label":"Fake"}]',
+    'the tools are told too, so send_message doesn\'t claim to be the only way');
   const e = t.agent().events;
 
   await t.msg('hi');
@@ -424,4 +426,22 @@ test('a channel that follows turns gets their events: the messages taken in, tex
   await t.msg('/stop');
   assert.deepEqual(t.events.at(-1), { type: 'end', turn: 2 });
   t.bot.stop();
+});
+
+test('the send tool says a channel that shows the agent\'s text needs no send of the reply', async () => {
+  const tools = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'tools.js');
+  const describe = async (channels: string) => {
+    const p = spawn(process.execPath, [tools], { env: { ...process.env, OTTO_BOT_SOCKET: '/nowhere', OTTO_BOT_CHANNELS: channels } });
+    let out = '';
+    p.stdout.on('data', d => { out += d; });
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
+    for (let i = 0; i < 100 && !out.includes('\n'); i++) await new Promise(r => setTimeout(r, 20));
+    p.kill();
+    return JSON.parse(out.split('\n')[0]).result.tools[0].description as string;
+  };
+  const shown = await describe('[{"kind":"telegram","label":"Telegram","follows":true},{"kind":"otto_voice","label":"Otto voice"}]');
+  assert.match(shown, /On Telegram, your reply to a message from there is your plain text, shown there as you write it: don't also send it/);
+  assert.doesNotMatch(shown, /^[^.]*\. This is the only way/);
+  const plain = await describe('[{"kind":"telegram","label":"Telegram"}]');
+  assert.match(plain, /This is the only way the user sees anything from you/);
 });
