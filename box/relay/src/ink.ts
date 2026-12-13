@@ -271,13 +271,24 @@ export class Ink {
       if (!d) return send(404, 'that dictation is over\n', 'text/plain');
       return send(200, String(d.version) === u.searchParams.get('v') ? { same: 1 } : d);
     }
-    const c = u.pathname.match(/^\/(api\/chat|c)\/([\w.-]{1,64})\/([\w.-]{1,64})\/([\w.:-]{1,200})(\/send)?$/);
+    const c = u.pathname.match(/^\/(api\/chat|c)\/([\w.-]{1,64})\/([\w.-]{1,64})\/([\w.:-]{1,200})(\/send|\/stop)?$/);
     if (!c) return send(404, 'not found\n', 'text/plain');
     const [, kind, machine, agent, id, sending] = c;
     if (kind === 'c') {
       if (req.method !== 'GET' || sending) return send(404, 'not found\n', 'text/plain');
       const script = `<script>var CHAT = ${JSON.stringify(`/api/chat/${machine}/${agent}/${id}`)};</script>\n<script src="/chat.js?v=${VERSION}"></script>`;
       return send(200, page('Chat', `<div class="list" id="list" style="display:none"></div>\n${chatBody(!!this.dictations)}`, script));
+    }
+    // Stop: the chat's running turn interrupted, the chat kept (the machine's POST /sessions/stop). The user's own, from
+    // their Kindle: agents may not stop chats, and the header shows it's these pages asking
+    if (sending === '/stop') {
+      if (req.method !== 'POST') return send(405, 'POST only\n', 'text/plain');
+      if (!req.headers['x-ink']) return send(403, 'not from the Kindle pages\n', 'text/plain');
+      const r = await this.devices.request(machine, 'POST', '/sessions/stop', { chat: id, agent, user: 'Kindle' }, 30_000);
+      if (r.status === 404 && typeof r.body === 'string' && /not found\s*$/.test(r.body)) return send(501, `${machine}'s Otto can't stop chats yet: update it\n`, 'text/plain');
+      if (r.status !== 200) return send(r.status === 503 ? 503 : 502, `${typeof r.body === 'string' ? r.body.trim() : JSON.stringify(r.body)}\n`, 'text/plain');
+      this.log(`ink: stop ${machine}/${agent}/${id.slice(0, 16)}: ${r.body.stopped ? 'stopped' : 'nothing running'}`);
+      return send(200, { stopped: !!r.body.stopped, detail: r.body.detail ?? '' });
     }
     if (sending) {
       if (req.method !== 'POST') return send(405, 'POST only\n', 'text/plain');
