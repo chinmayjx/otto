@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
 
 /**
  * Keeps the second screen at hand over every app: a handle on the right edge (an overlay window, so it stays
- * above the screen too; a tap fades the screen in and out, a swipe in opens its tray (Chats, the assistant, the lens, turn off), a long
+ * above the screen too; a tap fades the screen in and out, a swipe in opens its tray (Chats, the assistant, its Telegram chat, the lens, turn off), a long
  * press does what the user chose (Chats, the assistant, the lens, or nothing: HandleSettings), and the screen itself
  * (Screen), which lives here and is shown in ScreenActivity while it's in. A foreground service, so Android keeps all of it, the browser's tabs
  * included, while other apps are in front.
@@ -68,6 +68,7 @@ class OverlayService : Service(), Screen.Host {
         addRightHandle()
         Events.add(this, "handle on")
         Tunnel.start(this, "the handle")
+        fetchTelegram()
         // Turned on from Otto's screen (the handle switch): the moment Android asks for log consent. Never ask from
         // the background: Android declines and remembers the decline for a minute.
         if (MainActivity.resumed && checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED) LogReader.restart()
@@ -172,7 +173,7 @@ class OverlayService : Service(), Screen.Host {
      * The one handle, on the right edge, over the screen too: a tap fades the screen in, the next fades it out; a
      * second tap right after the first (DOUBLE_TAP_MS; the first has acted already, it isn't held back) goes to Chats. A
      * drag up or down moves it along the edge. A swipe in (leftwards) opens the tray (Tray) beside it, and the same
-     * finger goes on onto Chats, the assistant (VoiceService), the lens (Lens) or Turn off and lifts there to pick one.
+     * finger goes on onto Chats, the assistant (VoiceService), its Telegram chat, the lens (Lens) or Turn off and lifts there to pick one.
      * A long press does what the user set (HandleSettings): opens Chats, calls the assistant (or, during a call, hangs
      * up), opens the assistant's Telegram chat, opens the lens, or nothing (it's a tap). With the lens or the tray open, a tap closes it.
      */
@@ -284,16 +285,35 @@ class OverlayService : Service(), Screen.Host {
         wm.addView(handle, rightLp)
     }
 
+    /** The assistant's Telegram chat, in Telegram (or t.me in the browser). */
+    private fun telegram(bot: String) {
+        val screen = screen
+        if (screen == null || screen.isClosed) ScreenActivity.current?.leave() // brought up for this touch, not shown
+        Links.openTelegram(this, bot)
+    }
+
+    /** Asks the box which bot is the assistant and whether it's on Telegram, in the background, so the long press
+     * and the tray know its chat without Otto's screen having been opened (which asks too). Right after the handle
+     * comes on the link may not be up yet: a failure tries again a little later, a few times. */
+    private fun fetchTelegram(tries: Int = 4) {
+        if (Pairing.load(this) == null) return
+        Thread {
+            try {
+                val a = VoiceLink.assistant()
+                HandleSettings.setTelegram(this, if (a.isNull("telegram")) null else a.optString("telegram"))
+            } catch (e: Exception) {
+                android.util.Log.w("OverlayService", "assistant: $e")
+                if (tries > 1 && running) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ fetchTelegram(tries - 1) }, 20_000)
+            }
+        }.start()
+    }
+
     /** A long press on the handle, as the user set it (HandleSettings). */
     private fun longPressed() {
         when (HandleSettings.longPress(this)) {
             HandleSettings.CHATS -> chats()
             HandleSettings.LENS -> lens()
-            HandleSettings.TELEGRAM -> {
-                val screen = screen
-                if (screen == null || screen.isClosed) ScreenActivity.current?.leave() // brought up for this touch, not shown
-                HandleSettings.telegram(this)?.let { Links.openTelegram(this, it) }
-            }
+            HandleSettings.TELEGRAM -> HandleSettings.telegram(this)?.let { telegram(it) }
             HandleSettings.ASSISTANT -> {
                 val screen = screen
                 if (screen == null || screen.isClosed) ScreenActivity.current?.leave() // brought up for this touch, not shown
@@ -311,9 +331,11 @@ class OverlayService : Service(), Screen.Host {
         if (screen == null || screen.isClosed) ScreenActivity.current?.leave() // brought up for this touch, not shown
         morphPill(true)
         // Nearest the handle first: what's used most.
-        Tray(this, listOf(
+        Tray(this, listOfNotNull(
             Tray.Item(R.drawable.ccm_tab_chats, "Chats") { chats() },
             Tray.Item(R.drawable.ccm_wave, "Assistant") { VoiceService.start(this) },
+            // The assistant's Telegram chat, when the assistant is on Telegram.
+            HandleSettings.telegram(this)?.let { bot -> Tray.Item(R.drawable.ccm_telegram, "Telegram") { telegram(bot) } },
             Tray.Item(R.drawable.ccm_lens, "Lens") { lens() },
             Tray.Item(R.drawable.ccm_power, "Turn off") { turnOff() },
         ), HANDLE) { morphPill(false) }.show(rightLp.y + (dp(HANDLE_H) - dp(Tray.SLAB_H)) / 2)

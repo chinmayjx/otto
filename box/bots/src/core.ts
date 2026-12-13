@@ -4,13 +4,15 @@
 // is idle it starts one. The agent answers only through the bot's tools (tools.ts), naming the channel, which reach
 // the core over a unix socket only this user can open. A turn that got a message on a channel and sent nothing back
 // there is reminded once, then the user gets a notice on it. Channel- and agent-neutral: those are behind channel.ts
-// and provider.ts.
+// and provider.ts. A channel can also follow the agent's turns (Channel.follow): the core numbers each turn and passes
+// on what happens in it (the messages it takes in, its text blocks, its tool calls, its end), so Telegram can show
+// the reply to its message as it's written.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { type Channel, type Id, type Incoming, Stale } from './channel.js';
+import { type Channel, followingRule, type Id, type Incoming, Stale, type TurnEvent } from './channel.js';
 import type { BotConfig } from './config.js';
 import { writePrivate } from './config.js';
 import type { Agent, Provider } from './provider.js';
@@ -46,8 +48,8 @@ const COMMANDS = [
   { command: 'status', description: 'Session and state' },
 ];
 
-const reminder = (kinds: string[]) => `[From the bot, not the user: you ended your turn without replying on ${kinds.join(' and ')}, `
-  + 'and the user sees only what you send with send_message. Reply to them there now with send_message.]';
+const reminder = (kinds: string[], shown: boolean) => `[From the bot, not the user: you ended your turn without replying on ${kinds.join(' and ')}. `
+  + (shown ? 'Write your reply now: your text is shown there.]' : 'The user sees only what you send with send_message: reply to them there now with send_message.]');
 
 /** One channel of the bot, and where its replies go. */
 interface Link {
@@ -66,12 +68,12 @@ function instructions(links: Link[], tool: (t: string) => string): string {
   const kinds = links.map(l => l.channel.kind);
   return [
     `You are the user's assistant. They reach you from their phone, through ${links.length > 1 ? 'these channels' : 'this channel'}, all one conversation with you:`,
-    ...links.map(l => `- ${l.channel.kind} (${l.channel.label}): ${l.channel.formatting}`),
+    ...links.map(l => `- ${l.channel.kind} (${l.channel.label}): ${l.channel.formatting}${l.channel.follow ? ` On ${l.channel.label}, ${followingRule(l.channel.label)}` : ''}`),
     `Each message from the user comes wrapped as <message channel="${kinds[0]}">…</message>, naming its channel.`,
     `The user sees only what you send with the send_message and send_file tools (${tool('send_message')},`,
-    `${tool('send_file')}), on the channel you name; your plain text is not shown. Every message from the user needs at`,
-    'least one send_message back on the channel it came from. For work that takes more than a moment, send a short',
-    'heads-up first, then the result. New messages can arrive while you work, from any channel: take them into account',
+    `${tool('send_file')}), on the channel you name; your plain text is not shown, except where a channel above says`,
+    'it is. Every message from the user needs a reply on the channel it came from. For work that takes more than a',
+    'moment, give a short heads-up first, then the result. New messages can arrive while you work, from any channel: take them into account',
     'as you go. Attach files you make with send_file. Keep messages short and easy to read on a phone: plain',
     'sentences, short lists.',
     'For anything long or visual (a report, a table, a plan, a page), publish an artifact with `otto artifact publish`',
@@ -107,6 +109,8 @@ export class Bot {
   private typing: NodeJS.Timeout | null = null;
   private stopped = false;
   private steered = false; // context went into a turn since the last message that asked for a reply
+  private turn = 0; // the turn in progress (or the last one), for channels that follow turns
+  private inputs: { text: string; kind: string; chat: Id | null }[] = []; // written to the agent, not yet taken in
 
   constructor(o: BotOptions) {
     this.opts = o;
@@ -131,23 +135,33 @@ export class Bot {
       instructions: instructions(links, t => o.provider.toolName(t)),
       tools: { ...o.tools, env: {
         OTTO_BOT_SOCKET: this.socket,
-        OTTO_BOT_CHANNELS: JSON.stringify(links.map(l => ({ kind: l.channel.kind, label: l.channel.label }))),
+        OTTO_BOT_CHANNELS: JSON.stringify(links.map(l => ({ kind: l.channel.kind, label: l.channel.label, ...(l.channel.follow ? { follows: true } : {}) }))),
       } },
       // The agent's `otto` commands (the phone's browser, …) get a session of their own.
       env: { OTTO_SESSION: `bot-${o.name}`, OTTO_SESSION_TITLE: `${o.name} bot` },
     }, {
       session: id => { this.config = this.opts.save({ session: id }); },
       activity: () => { if (!this.busy) this.begin(); }, // a turn the agent started on its own (a message it took late)
+      taken: text => this.taken(text),
+      text: text => {
+        if (!this.busy) this.begin();
+        for (const [kind, shown] of this.emit({ type: 'text', turn: this.turn, text })) if (shown) this.answered.add(kind);
+      },
+      tool: e => this.emit({ type: 'tool', turn: this.turn, ...e }),
       result: r => this.ended(r),
       exit: (code, err) => {
         const was = this.busy;
         const kinds = [...this.asked];
+        this.inputs = [];
         this.finish();
         this.log(`${this.agentLabel} exited (${code})${was ? ' mid-turn' : ''}`);
         if (was && code !== null && code !== 143) this.say(`⚠️ ${this.agentLabel} stopped (exit ${code}).\n${err.slice(-1500)}`, kinds);
       },
     });
   }
+
+  /** A channel's name for the bot (e.g. Telegram's @username), once it's up. */
+  handle(kind: string): string | null { return this.links.get(kind)?.channel.handle ?? null; }
 
   /** The channels' kinds. */
   get kinds(): string[] { return [...this.links.keys()]; }
@@ -201,6 +215,7 @@ export class Bot {
       l.channel.stop();
     }
     this.agent.stop();
+    this.inputs = [];
     this.finish();
     this.server?.close();
     this.server?.closeAllConnections();
@@ -245,6 +260,7 @@ export class Bot {
       if (text === '/new' || text === '/stop') {
         const was = this.agent.running;
         this.agent.stop();
+        this.inputs = [];
         this.finish();
         if (text === '/new') {
           this.config = this.opts.save({ session: null });
@@ -276,7 +292,7 @@ export class Bot {
     this.steered = !!m.steer;
     if (m.steer) {
       const records = this.records.splice(0);
-      this.agent.write([...records.map(r => r.text), wrap(kind, prompt)].join('\n\n'));
+      this.write([...records.map(r => r.text), wrap(kind, prompt)].join('\n\n'), kind, m.chat);
       for (const r of records) r.delivered?.();
       return m.delivered?.();
     }
@@ -285,9 +301,36 @@ export class Bot {
     this.asked.add(kind);
     this.ping();
     const records = this.records.splice(0);
-    this.agent.write([...records.map(r => r.text), wrap(kind, prompt)].join('\n\n'));
+    this.write([...records.map(r => r.text), wrap(kind, prompt)].join('\n\n'), kind, m.chat);
     for (const r of records) r.delivered?.();
     m.delivered?.();
+  }
+
+  /** A message to the agent, from a channel's chat or the bot ("bot"), kept until the agent takes it in. */
+  private write(text: string, kind: string, chat: Id | null) {
+    this.inputs.push({ text, kind, chat });
+    if (this.inputs.length > 50) this.inputs.shift(); // never taken (a provider that doesn't echo them)
+    this.agent.write(text);
+  }
+
+  /** The agent took a message into its conversation: into the turn in progress, or starting one. */
+  private taken(text: string) {
+    if (!this.busy) this.begin();
+    const i = this.inputs.findIndex(x => x.text === text);
+    if (i < 0) return;
+    const [x] = this.inputs.splice(i, 1);
+    const label = this.links.get(x.kind)?.channel.label ?? x.kind;
+    this.emit({ type: 'input', turn: this.turn, kind: x.kind, label, chat: x.chat });
+  }
+
+  /** A turn's event to every channel that follows turns: what each made of it. */
+  private emit(e: TurnEvent): [string, boolean][] {
+    const out: [string, boolean][] = [];
+    for (const [kind, l] of this.links) {
+      if (!l.channel.follow) continue;
+      try { out.push([kind, l.channel.follow(e) === true]); } catch (err: any) { this.log(`${kind} follow: ${err.message}`); }
+    }
+    return out;
   }
 
   /** Something for the record, from a channel (or one the bot had: a voice call's lines left from before a restart):
@@ -300,6 +343,8 @@ export class Bot {
 
   private begin() {
     this.busy = true;
+    this.turn++;
+    this.emit({ type: 'start', turn: this.turn });
     this.asked.clear();
     this.answered.clear();
     this.reminded = false;
@@ -316,6 +361,7 @@ export class Bot {
   }
 
   private finish() {
+    if (this.busy) this.emit({ type: 'end', turn: this.turn });
     this.busy = false;
     if (this.typing) clearInterval(this.typing);
     this.typing = null;
@@ -339,7 +385,7 @@ export class Bot {
     if (!missing.length) return this.finish();
     if (!this.reminded) {
       this.reminded = true;
-      return this.agent.write(reminder(missing));
+      return this.write(reminder(missing, missing.every(k => !!this.links.get(k)?.channel.follow)), 'bot', null);
     }
     this.finish();
     const last = r.text.trim();

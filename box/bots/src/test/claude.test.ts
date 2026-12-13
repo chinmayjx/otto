@@ -80,6 +80,7 @@ test('claude: the command line', async () => {
   assert.equal(after('--input-format'), 'stream-json');
   assert.equal(after('--output-format'), 'stream-json');
   assert.ok(a.includes('--verbose'));
+  assert.ok(a.includes('--replay-user-messages'), 'each message echoed when taken in, for the turn it went into');
   assert.equal(after('--permission-mode'), 'acceptEdits');
   assert.equal(after('--append-system-prompt'), 'BE BRIEF');
   assert.equal(after('--model'), 'opus');
@@ -105,4 +106,45 @@ test('telegram: long text in parts at paragraph breaks', () => {
   assert.deepEqual(parts(`${para}\n\n${para}`), [para, para]);
   assert.equal(parts('y'.repeat(9000)).length, 3);
   assert.deepEqual(parts('short'), ['short']);
+});
+
+// Echoes each message as taken in, then a tool call, its result, a text block and the end.
+const TURN = `#!/usr/bin/env node
+require('node:readline').createInterface({ input: process.stdin }).on('line', l => {
+  const m = JSON.parse(l);
+  const out = e => console.log(JSON.stringify({ session_id: 's', ...e }));
+  out({ type: 'user', isReplay: true, message: { role: 'user', content: m.message.content } });
+  out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'ls', description: 'List' } }] } });
+  out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'a' }] } });
+  out({ type: 'assistant', message: { content: [{ type: 'thinking' }, { type: 'text', text: 'Found a.' }] } });
+  out({ type: 'result', result: 'Found a.' });
+});
+`;
+
+test('claude: messages taken in, text blocks and tool calls, as they come', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-claude-test-'));
+  const bin = path.join(dir, 'claude.cjs');
+  fs.writeFileSync(bin, TURN, { mode: 0o755 });
+  process.env.CLAUDE_BIN = bin;
+  const seen: unknown[] = [];
+  const agent = claude.create({
+    cwd: dir, session: () => null, permissionMode: 'auto', instructions: '',
+    tools: { command: 'node', args: [], env: {} }, env: {},
+  }, {
+    session() {}, activity() {}, exit() {},
+    taken: t => seen.push(['taken', t]),
+    text: t => seen.push(['text', t]),
+    tool: e => seen.push(['tool', e]),
+    result: () => seen.push(['result']),
+  });
+  agent.write('<message channel="telegram">\nhi\n</message>');
+  for (let i = 0; i < 100 && seen.length < 5; i++) await new Promise(r => setTimeout(r, 20));
+  agent.stop();
+  assert.deepEqual(seen, [
+    ['taken', '<message channel="telegram">\nhi\n</message>'],
+    ['tool', { id: 'tu1', name: 'Bash', phase: 'start', detail: 'List' }],
+    ['tool', { id: 'tu1', name: '', phase: 'end' }],
+    ['text', 'Found a.'],
+    ['result'],
+  ]);
 });

@@ -5,12 +5,15 @@
 //
 //   send_message(channel, text)          a message to the user on one of the bot's channels, in Markdown
 //   send_file(channel, path, caption?)   a file from the box, as a photo when it's an image
-// The channels come in OTTO_BOT_CHANNELS ([{kind, label}]); with one channel, `channel` may be left out.
+// The channels come in OTTO_BOT_CHANNELS ([{kind, label, follows?}]); with one channel, `channel` may be left out. A
+// channel that follows the agent's turns (Telegram) shows the reply to its messages as the agent writes it, so the
+// tool's description says not to send those with it as well.
 import http from 'node:http';
 import readline from 'node:readline';
 
 const SOCK = process.env.OTTO_BOT_SOCKET;
-const CHANNELS: { kind: string; label: string }[] = JSON.parse(process.env.OTTO_BOT_CHANNELS || '[]');
+const CHANNELS: { kind: string; label: string; follows?: boolean }[] = JSON.parse(process.env.OTTO_BOT_CHANNELS || '[]');
+const SHOWN = CHANNELS.filter(c => c.follows).map(c => c.label).join(' and ');
 const ON = CHANNELS.length ? CHANNELS.map(c => `${c.kind} (${c.label})`).join(', ') : 'their chat app';
 const channel = {
   type: 'string',
@@ -22,8 +25,14 @@ const required = (...r: string[]) => (CHANNELS.length > 1 ? ['channel', ...r] : 
 const TOOLS = [
   {
     name: 'send_message',
-    description: `Send a message to the user on one of their channels: ${ON}. This is the only way the user sees anything from you: your `
-      + 'plain final text is not shown. Send a short heads-up before long work, then the result; several messages '
+    description: `Send a message to the user on one of their channels: ${ON}. `
+      + (SHOWN
+        ? `On ${SHOWN}, your reply to a message from there is your plain text, shown there as you write it: don't also `
+          + 'send it with this tool, or the user gets it twice. Use this tool there only for anything else (news of your '
+          + 'own, a file, a reply that a message from another channel cut off). Everywhere else this is the only way '
+          + 'the user sees anything from you: your plain text is not shown there. '
+        : 'This is the only way the user sees anything from you: your plain final text is not shown. ')
+      + 'Send a short heads-up before long work, then the result; several messages '
       + 'in a turn are fine. Follow the channel\'s own rules: Markdown for a chat, plain speakable sentences for a voice.',
     inputSchema: {
       type: 'object',
