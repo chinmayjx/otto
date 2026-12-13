@@ -46,13 +46,17 @@ if [ -n "$COPY" ]; then
       mkdir -p "$APP/Contents/MacOS"
       cp "$BASE/current/runtime/node" "$APP/Contents/MacOS/Otto.new"
       chmod 755 "$APP/Contents/MacOS/Otto.new"
+      # Its own identity, not Node's: macOS keeps the local network permission by the program's Mach-O UUID, and a plain
+      # copy of Node shares it with every other node on the Mac ("node" and "Otto" became two entries for one program, and
+      # Otto was cut off from the LAN with its switch on). So the copy gets a UUID of its own before it's signed.
+      "$BASE/current/runtime/node" -e 'const fs=require("fs"),f=process.argv[1],b=fs.readFileSync(f);if(b.readUInt32LE(0)!==0xfeedfacf)process.exit(0);let o=32;for(let i=b.readUInt32LE(16);i>0;i--){if(b.readUInt32LE(o)===0x1b)require("crypto").randomFillSync(b,o+8,16);o+=b.readUInt32LE(o+4)}fs.writeFileSync(f,b)' "$APP/Contents/MacOS/Otto.new"
       mv -f "$APP/Contents/MacOS/Otto.new" "$APP/Contents/MacOS/Otto"
       cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>io.github.otto</string>
+  <key>CFBundleIdentifier</key><string>io.github.otto.mac</string>
   <key>CFBundleName</key><string>Otto</string>
   <key>CFBundleDisplayName</key><string>Otto</string>
   <key>CFBundleExecutable</key><string>Otto</string>
@@ -64,7 +68,7 @@ if [ -n "$COPY" ]; then
 </dict>
 </plist>
 PLIST
-      codesign --force --sign - --identifier io.github.otto "$APP" 2>/dev/null
+      codesign --force --sign - --identifier io.github.otto.mac "$APP" 2>/dev/null
       echo "Otto.app: made with node $NODEV"
     fi
   fi
