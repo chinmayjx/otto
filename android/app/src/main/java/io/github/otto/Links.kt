@@ -68,12 +68,16 @@ object Links {
      * build this link (the handle's long press; the assistant's notifications).
      */
     fun openTelegram(ctx: Context, username: String) {
+        val view = telegramIntent(ctx, username)
+        if (view.scheme == "tg") ctx.startActivity(view) else openElsewhere(ctx, view.dataString!!)
+    }
+
+    /** That link as an intent (a notification's tap): tg:// when an app takes it (the manifest's <queries>), else t.me. */
+    fun telegramIntent(ctx: Context, username: String): Intent {
         val name = Uri.encode(username.removePrefix("@"))
-        try {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=$name")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: android.content.ActivityNotFoundException) {
-            openElsewhere(ctx, "https://t.me/$name")
-        }
+        val app = Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=$name")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (app.resolveActivity(ctx.packageManager) != null) return app
+        return Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/$name")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     /**

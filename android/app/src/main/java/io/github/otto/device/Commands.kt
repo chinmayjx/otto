@@ -89,9 +89,10 @@ class Commands(private val ctx: Context) {
         else -> throw Unknown(cmd)
     }
 
-    /** A notification from the assistant: {title?, text}. */
+    /** A notification from the assistant: {title?, text, telegram?: the bot's username, for a tap to open its chat}. */
     private fun notify(a: JSONObject): String {
-        io.github.otto.Notifications.message(ctx, a.optString("title").ifEmpty { "Otto" }, a.getString("text"))
+        val telegram = a.optString("telegram").removePrefix("@").takeIf { it.matches(Regex("[A-Za-z0-9_]{3,64}")) }
+        io.github.otto.Notifications.message(ctx, a.optString("title").ifEmpty { "Otto" }, a.getString("text"), telegram)
         return "shown"
     }
 
