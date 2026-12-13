@@ -18,6 +18,9 @@ const DEEPGRAM = `wss://api.deepgram.com/v1/listen?model=nova-3&encoding=linear1
   + '&interim_results=true&smart_format=true&endpointing=400';
 /** How long finishing waits for the last phrase's text. */
 const FLUSH_MS = 6000;
+/** How long finishing waits for OpenAI's speech detection to end a phrase it's in (on the silence added at the end)
+ * before committing the buffer itself. */
+const END_PHRASE_MS = 2500;
 
 export interface TranscribeOptions {
   /** "codex" mints the session's key from the Codex sign-in; anything else uses apiKey. */
@@ -152,6 +155,12 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
   const text = new Map<string, string>();
   const done = new Set<string>();
   let settle: (() => void) | null = null;
+  // OpenAI's speech detection: in a phrase (speech started, not yet stopped), and a phrase it has stopped but not yet
+  // committed. Committing the buffer by hand in the middle of a phrase transcribes only part of it, often wrongly: the
+  // end goes on the silence added at the end instead (finish()).
+  let speaking = false;
+  let stopping = false;
+  const idle = () => !order.length && !speaking && !stopping;
   const draft = () => on.draft(order.filter(id => !done.has(id)).map(id => text.get(id) ?? '').join(' ').trim());
   const flush = () => {
     while (order.length && done.has(order[0])) {
@@ -162,7 +171,7 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
       if (t) on.final(t);
     }
     draft();
-    if (!order.length) settle?.();
+    if (idle()) settle?.();
   };
   const track = (id: string) => { if (id && !text.has(id)) { order.push(id); text.set(id, ''); } };
 
@@ -170,7 +179,15 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
     let e: any;
     try { e = JSON.parse(String(d)); } catch { return; }
     switch (e.type) {
+      case 'input_audio_buffer.speech_started':
+        speaking = true;
+        break;
+      case 'input_audio_buffer.speech_stopped':
+        speaking = false;
+        stopping = true;
+        break;
       case 'input_audio_buffer.committed':
+        stopping = false;
         track(e.item_id);
         break;
       case 'conversation.item.input_audio_transcription.delta':
@@ -193,7 +210,8 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
       case 'error':
         // Committing an empty buffer (the user stopped in a silence) is no error of theirs.
         if (/empty|too small/i.test(String(e.error?.message ?? '')) || e.error?.code === 'input_audio_buffer_commit_empty') {
-          if (!order.length) settle?.();
+          stopping = false;
+          if (idle()) settle?.();
           break;
         }
         o.log(`transcribe: OpenAI: ${e.error?.code ?? ''} ${redact(String(e.error?.message ?? '')).slice(0, 200)}`);
@@ -209,12 +227,23 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
     append(pcm) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: pcm.toString('base64') }));
     },
+    // The audio may end mid-phrase (stop the moment the last word is said). Then silence is added, as long as the
+    // pause that ends a phrase and a little more, so the speech detection ends the phrase itself and it's
+    // transcribed whole; the buffer is committed by hand only if that hasn't happened in a while, or when no phrase
+    // is under way (whatever the detection didn't take as speech).
     finish() {
       return new Promise<void>(resolve => {
         const t = setTimeout(() => resolve(), FLUSH_MS);
-        settle = () => { clearTimeout(t); resolve(); };
+        let ended: NodeJS.Timeout | null = null;
+        settle = () => { clearTimeout(t); if (ended) clearTimeout(ended); resolve(); };
         if (ws.readyState !== WebSocket.OPEN) return settle();
-        ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+        const commit = () => ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+        if (!speaking && !stopping) return commit();
+        if (speaking) {
+          const pad = Buffer.alloc(Math.round((h.silenceMs + 400) * RATE / 1000) * 2);
+          ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: pad.toString('base64') }));
+        }
+        ended = setTimeout(() => { if (speaking) commit(); }, END_PHRASE_MS);
       });
     },
     close() { ws.close(); },
