@@ -46,7 +46,7 @@ const HOLD_MS = 75_000;
 const ARTS = 40, MAX_DOC = 2_000_000;
 /** PDF and office pages shown as images: at most this many, this wide (the Kindle's text column; box/device/src/pages.ts). */
 const MAX_PAGES = 80, PAGE_W = 718;
-const VERSION = '12';
+const VERSION = '13';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
@@ -90,9 +90,27 @@ export const slug = (h: string) => h.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').toL
 /** Paragraphs, bullets, numbered lists, headings, code blocks, tables (cards when too wide). Everything escaped first. */
 export function markdown(text: string): string {
   const out: string[] = [], seen = new Map<string, number>(), lines = text.replace(/\r/g, '').split('\n');
-  let para: string[] = [], items: string[] = [], kind: string | null = null;
+  let para: string[] = [];
+  let items: { ind: number, kind: string, text: string }[] = [];
   const flushPara = () => { if (para.length) out.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; };
-  const flushList = () => { if (items.length) out.push(`<${kind}>${items.map(x => `<li>${inline(x)}</li>`).join('')}</${kind}>`); items = []; kind = null; };
+  // A list, nested as it was indented: a deeper item opens a list inside the one before it
+  const flushList = () => {
+    if (!items.length) return;
+    let h = '';
+    const open: { ind: number, kind: string }[] = [];
+    for (const it of items) {
+      while (open.length > 1 && it.ind < open[open.length - 1].ind) h += `</li></${open.pop()!.kind}>`;
+      const top = open[open.length - 1];
+      if (!top || it.ind > top.ind) { open.push({ ind: it.ind, kind: it.kind }); h += `<${it.kind}>`; } else {
+        h += '</li>';
+        if (top.kind !== it.kind) { h += `</${top.kind}><${it.kind}>`; top.kind = it.kind; }
+      }
+      h += `<li>${inline(it.text)}`;
+    }
+    while (open.length) h += `</li></${open.pop()!.kind}>`;
+    out.push(h);
+    items = [];
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i], s = line.trim();
     let m: RegExpExecArray | null;
@@ -133,10 +151,9 @@ export function markdown(text: string): string {
     } else if (/^[-*]\s/.test(s) || /^\d+[.)]\s/.test(s)) {
       flushPara();
       const k = /^[-*]/.test(s) ? 'ul' : 'ol';
-      if (kind && kind !== k) flushList();
-      kind = k;
-      items.push(s.replace(/^([-*]|\d+[.)])\s+/, '')); // nested bullets are flattened, their text kept
-    } else if (items.length && line.startsWith(' ')) items[items.length - 1] += ' ' + s;
+      const ind = (/^\s*/.exec(line)![0]).replace(/\t/g, '    ').length;
+      items.push({ ind, kind: k, text: s.replace(/^([-*]|\d+[.)])\s+/, '') });
+    } else if (items.length && line.startsWith(' ')) items[items.length - 1].text += ' ' + s;
     else { flushList(); para.push(s); }
   }
   flushPara(); flushList();

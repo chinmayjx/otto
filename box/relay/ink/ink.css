@@ -24,7 +24,8 @@ textarea:focus, button:focus, input:focus { outline: none; }
 .msg p { margin: 0 0 16px; }
 .msg.me { padding-left: 14px; border-left: 4px solid #000; }
 .msg.queued { color: #888; border-left-color: #aaa; }
-.msg ul { margin: 0 0 16px; padding-left: 26px; }
+.msg ul, .msg ol { margin: 0 0 16px; padding-left: 26px; }
+.msg li ul, .msg li ol { margin: 0; } /* nested: indented under its item, no gap */
 code { font-family: "Courier New", monospace; font-size: 19px; }
 
 /* Reply box: the only thing at the bottom of a chat. Grows as you type. */
