@@ -28,6 +28,7 @@ let api: http.Server;
 const calls: string[] = [];
 const made: { url: string; body: any }[] = [];
 const sleepers: ChildProcess[] = [];
+let offline = false;
 
 before(async () => {
   fs.mkdirSync(folder, { recursive: true });
@@ -62,6 +63,7 @@ exec sleep 600
   fs.mkdirSync(claudeDir, { recursive: true });
   fs.writeFileSync(path.join(claudeDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 't0k' } }));
   api = http.createServer((req, res) => {
+    if (offline) return void req.socket.destroy();
     calls.push(`${req.method} ${req.url} ${req.headers.authorization}`);
     const json = (b: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
     if (req.url?.startsWith('/v1/sessions?')) return json({ data: [
@@ -258,4 +260,44 @@ test("Claude's 'already served' refusal after a stop is waited through, as the s
   assert.equal(fs.readFileSync(path.join(root, 'busy'), 'utf8'), '', 'refused twice, then taken');
   assert.equal(up.env, 'env_3', 'the folder\'s known device, not a new one');
   await servers.stopServer(kept);
+});
+
+const lost = path.join(root, 'work', 'lost');
+const procStart = (pid: number) => { try { const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return st.slice(st.lastIndexOf(') ') + 2).split(' ')[19]; } catch { return ''; } };
+
+test("a server Claude gave up on offline (gone with its pointer) is started again as itself once claude.ai answers, its chats asked back; one stopped on purpose isn't", { skip: !hasTmux && 'no tmux' }, async () => {
+  fs.mkdirSync(lost, { recursive: true });
+  fs.mkdirSync(path.dirname(pointer(lost)), { recursive: true });
+  fs.writeFileSync(pointer(lost), JSON.stringify({ sessionId: 'session_08Lost', environmentId: 'env_8', source: 'standalone', dir: lost }));
+  const up = await servers.startServer(lost);
+  assert.equal(up.env, 'env_8');
+  // A second chat it serves (its own Claude: a sleep)
+  const child = spawn('sleep', ['600'], { stdio: 'ignore', detached: true });
+  sleepers.push(child);
+  fs.writeFileSync(path.join(claudeDir, 'sessions', `${child.pid}.json`),
+    JSON.stringify({ pid: child.pid, procStart: procStart(child.pid!), sessionId: 'u-9', bridgeSessionId: 'session_06Second', cwd: lost, status: 'idle' }));
+  await servers.listServers(); // seen up, with both chats
+  // Claude gives up: its server and chats quit, its pointer deleted
+  tmux('kill-session', '-t', `=rcf-${crypto.createHash('sha1').update(lost).digest('hex').slice(0, 10)}`);
+  child.kill();
+  fs.rmSync(pointer(lost));
+  const { reviveServers } = servers as any;
+  offline = true;
+  try {
+    assert.deepEqual(await reviveServers(), [], 'nothing while claude.ai is out of reach');
+    assert.ok(!fs.existsSync(pointer(lost)));
+  } finally { offline = false; }
+  const before = calls.length;
+  const done = await reviveServers();
+  assert.deepEqual(done.map((d: any) => [d.env, d.cwd, d.how]), [['env_8', lost, 'restarted']]);
+  const now = (await servers.listServers()).find(x => x.cwd === lost);
+  assert.deepEqual([now?.env, now?.running], ['env_8', true], 'as its own device');
+  assert.equal(JSON.parse(fs.readFileSync(pointer(lost), 'utf8')).sessionId, 'session_08Lost', 'its last chat brought back');
+  assert.ok(calls.slice(before).some(c => c.startsWith('POST /v1/environments/env_8/bridge/reconnect')), 'its other chat asked back');
+  assert.deepEqual(await reviveServers(), [], 'once only');
+  // Stopped on purpose: its pointer stays, and it's left stopped
+  await servers.stopServer(lost);
+  await servers.listServers();
+  assert.deepEqual(await reviveServers(), []);
+  assert.equal((await servers.listServers()).find(x => x.cwd === lost)?.running, false);
 });

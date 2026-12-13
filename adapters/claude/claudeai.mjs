@@ -118,6 +118,11 @@ export async function archive(chat) {
   changed();
 }
 
+/** Whether claude.ai's API answers at all (any HTTP answer): the network is back. */
+export async function reachable() {
+  try { await fetch(API + '/v1/environments', { signal: AbortSignal.timeout(8000) }); return true; } catch { return false; }
+}
+
 /** Asks claude.ai again on the next chats() (a chat was brought back). */
 export function changed() { cache.at = 0; cache.dirty = true; }
 

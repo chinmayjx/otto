@@ -502,6 +502,14 @@ export async function openProvided(agent: string, id: string): Promise<{ chat: s
   return { chat: id, cwd: r.cwd ?? '', url: String(r.url), how: String(r.how ?? 'opened') };
 }
 
+/**
+ * Restarts the servers Claude gave up on (its server quits after ~10 minutes offline, deleting its pointer) once
+ * claude.ai answers again, each as its own device with the chats it served: for the device daemon, every minute.
+ */
+export async function reviveServers(): Promise<{ env: string; cwd: string; how: string }[]> {
+  return (await (servers() as Promise<any>)).revive();
+}
+
 /** Stops one, and its chats' Claudes with it. */
 export async function stopServer(cwd: string): Promise<Server> { return (await servers()).stop(home(cwd)); }
 

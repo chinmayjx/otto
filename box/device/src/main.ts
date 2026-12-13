@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chatsServer } from './chats.js';
-import { startAgents } from '@otto/cli/sessions';
+import { reviveServers, startAgents } from '@otto/cli/sessions';
 import { configPath, loadConfig } from './config.js';
 import { exposedFile } from '@otto/cli/expose';
 import { servePort } from './ports.js';
@@ -98,6 +98,15 @@ if (config.chats) {
       if (link.state === 'linked') link.sendInfo();
     }).catch(() => {});
   }, 5 * 60_000).unref();
+  // Claude's servers that quit while the machine was offline: started again, as themselves, once it's back
+  let reviving = false;
+  setInterval(() => {
+    if (reviving) return;
+    reviving = true;
+    void reviveServers().then(done => {
+      for (const d of done) console.log(`servers: ${d.cwd} (${d.env}), which Claude gave up on offline: ${d.how}`);
+    }).catch(e => console.log(`servers: reviving: ${e?.message ?? e}`)).finally(() => { reviving = false; });
+  }, 60_000).unref();
 }
 if (config.localPort) proxy(config, link);
 
