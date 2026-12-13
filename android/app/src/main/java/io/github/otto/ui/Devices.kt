@@ -176,6 +176,13 @@ data class ChatItem(
     /** A search found it: by its name or folder ("title"), or by what was said in it ("text"); around the words. */
     val match: String? = null,
     val snippet: String? = null,
+    /**
+     * A pinned chat its machine doesn't list now (pinned(): its saved copy): why, in plain words ("pop-os is offline",
+     * "Not in pop-os's list right now"). Its saved state isn't shown: opening it asks the machine to bring it back.
+     */
+    val missing: String? = null,
+    /** The machine is offline (with missing). */
+    val offline: Boolean = false,
 ) {
     /** Where it opens: the link its machine gives (Codex, Antigravity), else a claude.ai chat's; none for a chat that
      * runs only on its machine. */
@@ -682,6 +689,23 @@ class DevicesModel(private val ctx: Context) {
 
     fun isOpening(c: ChatItem) = key(c) in opening
 
+    /**
+     * A pinned chat its machine doesn't list now, as its saved copy: never as it was then (Working, Live), but not
+     * running, with why (ChatItem.missing). Opening it then asks its machine to bring it back. The pin stays: it shows
+     * as listed again once its machine lists it.
+     */
+    fun unlisted(saved: ChatItem): ChatItem {
+        val d = devices.firstOrNull { it.name == saved.device }
+        val name = title(saved.device)
+        val offline = d != null && !d.online
+        val why = when {
+            offline -> "$name is offline"
+            !fetched -> null
+            else -> "Not in $name's list right now"
+        }
+        return saved.copy(state = "not running", missing = why, offline = offline)
+    }
+
     /** Pulled to refresh: every machine asked now, claude.ai's titles and archives too (what that changes is pushed as well). */
     fun pull() {
         pulled = true
@@ -728,7 +752,7 @@ fun ChatsScreen(model: DevicesModel) {
     val list = model.chats.filter(mine)
     // Pinned: each one as listed now, else as it was last seen (an older chat than the list reaches)
     val known = machines.map { it.first }.toSet()
-    val pinned = model.pins.map { (k, saved) -> model.chats.firstOrNull { model.key(it) == k } ?: saved }
+    val pinned = model.pins.map { (k, saved) -> model.chats.firstOrNull { model.key(it) == k } ?: model.unlisted(saved) }
         .filter { mine(it) && (it.device in known || known.isEmpty()) }
     val pinnedKeys = model.pins.keys
     val rest = list.filter { model.key(it) !in pinnedKeys }
@@ -1081,6 +1105,7 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean, query
     Column(Modifier.fillMaxWidth()
         .combinedClickable(onLongClick = onLong) {
             if (c.url == null) toast(ctx, "This chat has no link: it runs only on ${model.title(c.device)}")
+            else if (c.offline) toast(ctx, "Can't open it: ${c.missing}")
             else model.open(c, go = { ops.openUrl(it) }, onError = { toast(ctx, "Couldn't open it: $it") })
         }
         .alpha(if (c.url == null) 0.7f else 1f)
@@ -1088,6 +1113,11 @@ private fun ChatRow(c: ChatItem, model: DevicesModel, showDevice: Boolean, query
         Text(scheduled ?: c.label, fontSize = 15.sp, fontWeight = if (awake) FontWeight.SemiBold else FontWeight.Normal,
             color = if (awake) cs.onSurface else cs.onSurface.copy(alpha = 0.82f),
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+        // A pinned chat its machine doesn't list now: why
+        if (c.missing != null) {
+            Spacer(Modifier.height(3.dp))
+            Text(c.missing, fontSize = 12.5.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         // A search's find: what was said around the words, the words in bold
         if (query != null && c.snippet != null) {
             Spacer(Modifier.height(4.dp))
@@ -1157,6 +1187,8 @@ private fun StatusPill(c: ChatItem, opening: Boolean) {
         opening -> Tag("Waking", cs.primary, cs.primary.copy(alpha = 0.16f)) {
             CircularProgressIndicator(Modifier.size(9.dp), strokeWidth = 1.5.dp, color = cs.primary)
         }
+        c.offline -> Tag("Offline", cs.onSurfaceVariant.copy(alpha = 0.8f), null)
+        c.missing != null -> Tag("Not found", cs.onSurfaceVariant.copy(alpha = 0.8f), null)
         c.url == null -> Tag("Local only", cs.onSurfaceVariant.copy(alpha = 0.8f), null)
         c.state == "busy" -> {
             val pulse by rememberInfiniteTransition(label = "busy").animateFloat(1f, 0.3f,

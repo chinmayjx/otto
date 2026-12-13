@@ -41,6 +41,8 @@ before(async () => {
 [ "$1" = remote-control ] || exit 2
 f="${claudeDir}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')/bridge-pointer.json"
 [ -n "$FAKE_FAIL" ] && { echo "Error: not signed in"; exit 1; }
+# Claude's refusal for minutes after a server in the folder stopped: as many times as the file has lines.
+if [ -s "${root}/busy" ]; then sed -i '1d' "${root}/busy"; echo "This folder is already served by a terminal \`claude remote-control\` on this device. Stop it first."; exit 1; fi
 # A slow start (a Mac's first run of Claude after a restart): the run is counted, and takes 3 s to come up.
 [ -f "${root}/slow" ] && { echo run >> "${root}/slow"; sleep 3; }
 # A folder named "untrusted" asks Claude's trust question until ~/.claude.json says it's trusted.
@@ -64,8 +66,10 @@ exec sleep 600
     const json = (b: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
     if (req.url?.startsWith('/v1/sessions?')) return json({ data: [
       { id: 'session_01Last', title: 'Ship it', environment_id: 'env_1', session_status: 'idle', updated_at: new Date().toISOString() },
+      { id: 'session_03Old', title: 'Pinned one', environment_id: 'env_3', updated_at: new Date().toISOString() },
       { id: 'session_09Other', title: 'Elsewhere', environment_id: 'env_9', updated_at: new Date().toISOString() }] });
     if (req.url === '/v1/sessions/session_01Last') return json({ environment_id: 'env_1' });
+    if (req.url === '/v1/sessions/session_03Old') return json({ environment_id: 'env_3' });
     if (req.method === 'POST' && (req.url === '/v1/sessions' || req.url?.includes('/dust/generate_title_and_branch'))) {
       let body = '';
       req.on('data', c => body += c);
@@ -90,7 +94,8 @@ exec sleep 600
   await new Promise<void>(r => api.listen(0, '127.0.0.1', r));
   Object.assign(process.env, {
     OTTO_CLAUDE_DIR: claudeDir, OTTO_CLAUDE_JSON: path.join(root, 'claude.json'), CLAUDE_BIN: fake,
-    OTTO_TMUX_SOCKET: sock, OTTO_SERVER_START_MS: '5000', OTTO_CHAT_OPEN_MS: '5000',
+    OTTO_TMUX_SOCKET: sock, OTTO_SERVER_START_MS: '5000', OTTO_CHAT_OPEN_MS: '5000', OTTO_SERVER_BUSY_RETRY_MS: '200',
+    XDG_STATE_HOME: path.join(root, 'state'),
     OTTO_CLAUDE_API: `http://127.0.0.1:${(api.address() as any).port}`,
   });
   servers = await import('@otto/cli/sessions');
@@ -206,4 +211,51 @@ test("a folder Claude doesn't trust: refused, unless the start says to trust it,
   assert.equal(json.projects[untrusted].hasTrustDialogAccepted, true);
   assert.equal(json.oauthAccount.organizationUuid, 'org-1', 'the rest of the file is kept');
   await servers.stopServer(untrusted);
+});
+
+const kept = path.join(root, 'work', 'kept');
+const record = () => JSON.parse(fs.readFileSync(path.join(root, 'state', 'otto', 'claude-servers.json'), 'utf8'));
+
+test("a server stopped and its pointer gone: its chats still listed, and waking one starts it as the same device", { skip: !hasTmux && 'no tmux' }, async () => {
+  fs.mkdirSync(kept, { recursive: true });
+  fs.mkdirSync(path.dirname(pointer(kept)), { recursive: true });
+  fs.writeFileSync(pointer(kept), JSON.stringify({ sessionId: 'session_03Old', environmentId: 'env_3', source: 'standalone', dir: kept }));
+  assert.ok((await servers.listServers()).some(s => s.env === 'env_3'));
+  assert.equal(record().env_3.cwd, kept, 'the device is written down when seen');
+  fs.rmSync(pointer(kept));
+  const rows = await servers.listServers();
+  const s = rows.find(x => x.env === 'env_3');
+  assert.deepEqual([s?.cwd, s?.running, s?.last], [kept, false, 'session_03Old'], 'listed from the record, as stopped');
+  const c = (await servers.listSessions(0)).find(x => x.id === 'session_03Old');
+  assert.deepEqual([c?.title, c?.server, c?.cwd], ['Pinned one', 'stopped', kept], 'its chats are still listed');
+  const up = await servers.openChat('session_03Old');
+  assert.equal(up.how, 'started');
+  assert.equal(JSON.parse(fs.readFileSync(pointer(kept), 'utf8')).environmentId, 'env_3', 'woken as its own device, not a new one');
+  await servers.stopServer(kept);
+});
+
+test("a new chat in a folder whose pointer holds a newer device: the old device's chats stay listed; a new chat goes to the folder's current one", { skip: !hasTmux && 'no tmux' }, async () => {
+  // The pointer overwritten by another device (as a server made where the pointer was missing would)
+  fs.writeFileSync(pointer(kept), JSON.stringify({ sessionId: 'session_04Newer', environmentId: 'env_4', source: 'standalone', dir: kept }));
+  const rows = (await servers.listServers()).filter(x => x.cwd === kept);
+  assert.deepEqual(rows.map(x => x.env).sort(), ['env_3', 'env_4']);
+  assert.equal((await servers.listSessions(0)).find(x => x.id === 'session_03Old')?.server, 'stopped');
+  const r = await servers.startSession({ agent: 'claude', cwd: kept, text: 'go' });
+  assert.equal(made.at(-1)!.body.environment_id, 'env_4');
+  assert.equal(r.how, 'server started');
+  // env_3's chat can't be woken while env_4 serves the folder: said plainly
+  await assert.rejects(servers.openChat('session_03Old'), /served by another of its Remote Control devices now \(env_4\)/);
+  await servers.stopServer(kept);
+  fs.writeFileSync(pointer(kept), JSON.stringify({ sessionId: 'session_03Old', environmentId: 'env_3', source: 'standalone', dir: kept }));
+});
+
+test("Claude's 'already served' refusal after a stop is waited through, as the same device", { skip: !hasTmux && 'no tmux' }, async () => {
+  await servers.listServers(); // seen back on env_3 (as the 2 s watch would)
+  fs.rmSync(pointer(kept));
+  fs.writeFileSync(path.join(root, 'busy'), 'x\nx\n');
+  const up = await servers.startServer(kept);
+  assert.equal(up.running, true);
+  assert.equal(fs.readFileSync(path.join(root, 'busy'), 'utf8'), '', 'refused twice, then taken');
+  assert.equal(up.env, 'env_3', 'the folder\'s known device, not a new one');
+  await servers.stopServer(kept);
 });
