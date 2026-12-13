@@ -73,6 +73,7 @@ table.md th { font-family: Helvetica, Arial, sans-serif; font-size: 16px; }
 .split .bar button { height: 38px; border: 0; padding: 0 14px; font-family: Helvetica, Arial, sans-serif; font-weight: bold; font-size: 17px; background: transparent; }
 #artback { float: left; }
 #artx { float: right; font-size: 26px; font-weight: normal; }
+#arttop { float: right; }
 .split.home #artback { display: none; }
 .split.home #arttitle { padding-left: 20px; }
 #arttitle { display: block; overflow: hidden; text-overflow: ellipsis; padding-left: 4px; }

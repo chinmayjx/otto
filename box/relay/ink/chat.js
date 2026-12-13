@@ -153,12 +153,27 @@
     layout(false);
   }
   document.getElementById('artx').onclick = hideArt;
+  document.getElementById('arttop').onclick = function () { artpage.scrollTop = 0; };
+  // A doc's own #links (its index): the heading carrying that anchor comes to the top of the pane
+  function artJump(a) {
+    try { a = decodeURIComponent(a); } catch (e) {}
+    a = a.toLowerCase();
+    var ps = artflow.getElementsByTagName('p');
+    for (var i = 0; i < ps.length; i++) {
+      if (ps[i].getAttribute('data-a') !== a) continue;
+      var y = ps[i].getBoundingClientRect().top - artflow.getBoundingClientRect().top;
+      artpage.scrollTop = Math.max(0, Math.min(artEnd, Math.round(y) - 8));
+      return;
+    }
+    toast('No such section here.');
+  }
   document.getElementById('artback').onclick = function () { showArt('home'); };
   artpage.onclick = function (e) {
     e = e || window.event;
     var t = e.target || e.srcElement;
     while (t && t !== artpage && t.tagName !== 'A') t = t.parentNode; // a list row's tag or date
     if (t && t.tagName === 'A' && artLink(t)) return false;
+    if (t && t.tagName === 'A' && (t.getAttribute('href') || '').charAt(0) === '#') { artJump(t.getAttribute('href').slice(1)); return false; }
     if (t && t.tagName === 'A') return;
     var dir = e.clientX < window.innerWidth * 0.3 ? -1 : 1;
     artpage.scrollTop = Math.max(0, Math.min(artEnd, artpage.scrollTop + dir * artStep));

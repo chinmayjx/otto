@@ -9,7 +9,10 @@ test('Markdown: escaped first, then bold, code, links, lists, code blocks', () =
   assert.equal(markdown('- one\n- two\n\n1. first'), '<ul><li>one</li><li>two</li></ul><ol><li>first</li></ol>');
   assert.equal(markdown('```js\n<script>\n```'), '<pre>&lt;script&gt;</pre>');
   assert.equal(markdown('[site](https://example.com/a"b) [local](javascript:alert(1))'), '<p><a href="https://example.com/a&quot;b">site</a> <u>local</u>)</p>');
-  assert.equal(markdown('## Title'), '<p><b>Title</b></p>');
+  assert.equal(markdown('## Title'), '<p data-a="title"><b>Title</b></p>');
+  // anchors as GitHub makes them, repeats numbered; #links kept, other schemes not
+  assert.equal(markdown('## 1. Where PII is *protected*?\n\n## Where PII is protected'), '<p data-a="1-where-pii-is-protected"><b>1. Where PII is *protected*?</b></p><p data-a="where-pii-is-protected"><b>Where PII is protected</b></p>');
+  assert.equal(markdown('[Go](#the-parts) [x](javascript:alert(1))'), '<p><a href="#the-parts">Go</a> <u>x</u>)</p>');
 });
 
 test('Markdown tables: a table when narrow, a card per row when wide', () => {
