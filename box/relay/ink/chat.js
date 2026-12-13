@@ -63,8 +63,12 @@
   text.oninput = grow;
   text.onkeyup = grow;
 
+  // While the agent works and the box is empty, Send is Stop: it interrupts the turn (the chat is kept). With
+  // something typed it sends as usual, which the agent reads mid-turn.
+  var stopping = false;
+  function stopMode() { return state === 'working' && !text.value && !sending; }
   function label() {
-    var t = sending ? '…' : 'Send';
+    var t = sending || stopping ? '…' : stopMode() ? 'Stop' : 'Send';
     if (sendb.innerHTML !== t) sendb.innerHTML = t;
     // ☰ (back to the chats) and the chat's name only while the box is empty, so a draft gets the box's full width.
     var menu = !text.value;
@@ -230,6 +234,21 @@
   page.addEventListener('scroll', function () { touched = new Date().getTime(); });
 
   sendb.onclick = function () {
+    if (stopMode()) {
+      if (stopping) return;
+      stopping = true;
+      label();
+      request('POST', CHAT + '/stop', {}, function (code, body) {
+        stopping = false;
+        if (code === 200) {
+          if (!JSON.parse(body).stopped) toast('Nothing was running.');
+          changed = new Date().getTime();
+          later(1500);
+        } else toast('Not stopped: ' + why(code, body));
+        label();
+      });
+      return;
+    }
     var t = text.value.replace(/^\s+|\s+$/g, '');
     if (sending || !t) return;
     sending = true;
