@@ -390,13 +390,13 @@ export async function stop(id) {
   }
   // A chat in a terminal only: Esc, as the user would press it, when that terminal is a tmux pane Otto can type into.
   // (A SIGINT would end the whole Claude, not the turn.)
-  const pane = paneOf(r.pid);
+  const pane = (typeof r.tmux === 'string' && r.tmux.match(/(%\d+)$/)?.[1]) || paneOf(r.pid);
   if (!pane) throw new Error(`session ${id} isn't on Remote Control and isn't in a tmux pane, so Otto can't reach its turn: stop it in its own terminal (Esc)`);
   execFileSync('tmux', ['send-keys', '-t', pane, 'Escape'], { timeout: 5000 });
   return { stopped: true, detail: `pressed Esc in its terminal (tmux ${pane}, pid ${r.pid}); the chat stays` };
 }
 
-/** The tmux pane a process runs in: the pane whose shell is it or one of its parents. */
+/** The tmux pane a process runs in (when its record doesn't say: Claude Code writes `tmux` in it): the pane whose shell is it or one of its parents. */
 function paneOf(pid) {
   let panes;
   try {
