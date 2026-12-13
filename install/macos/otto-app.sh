@@ -4,7 +4,7 @@
 # macOS asks for permissions (files in Desktop, Documents and Downloads; the local network; ...) on behalf of the
 # program that does the thing. Run by plain node, Otto's requests came from "node", and a grant to node is a grant to
 # every Node script on the Mac. Otto.app holds a copy of Node as Contents/MacOS/Otto, with Otto's bundle id
-# (io.github.otto), signed ad hoc. Otto's own files stay outside it (the checkout, $OTTO), so updating Otto changes
+# (io.github.otto.mac) and a Mach-O UUID of its own, signed ad hoc. Otto's own files stay outside it (the checkout, $OTTO), so updating Otto changes
 # nothing in the app and macOS keeps what it was granted. After a Node upgrade, run this again (macOS asks once more).
 #
 # Then the background service (the LaunchAgent io.github.otto.device) and the otto command run through Otto.app.
@@ -23,13 +23,18 @@ NODEV="$("$NODE" --version | sed 's/^v//')"
 
 # The app: Node under Otto's name
 mkdir -p "$APP/Contents/MacOS"
-cp "$NODE" "$EXE.new" && chmod 755 "$EXE.new" && mv "$EXE.new" "$EXE"
+cp "$NODE" "$EXE.new" && chmod 755 "$EXE.new"
+# Its own identity, not Node's: macOS keeps the local network permission by the program's Mach-O UUID, and a plain
+# copy of Node shares it with every other node on the Mac ("node" and "Otto" became two entries for one program, and
+# Otto was cut off from the LAN with its switch on). So the copy gets a UUID of its own before it's signed.
+"$NODE" -e 'const fs=require("fs"),f=process.argv[1],b=fs.readFileSync(f);if(b.readUInt32LE(0)!==0xfeedfacf)process.exit(0);let o=32;for(let i=b.readUInt32LE(16);i>0;i--){if(b.readUInt32LE(o)===0x1b)require("crypto").randomFillSync(b,o+8,16);o+=b.readUInt32LE(o+4)}fs.writeFileSync(f,b)' "$EXE.new"
+mv "$EXE.new" "$EXE"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>io.github.otto</string>
+  <key>CFBundleIdentifier</key><string>io.github.otto.mac</string>
   <key>CFBundleName</key><string>Otto</string>
   <key>CFBundleDisplayName</key><string>Otto</string>
   <key>CFBundleExecutable</key><string>Otto</string>
@@ -41,7 +46,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
-codesign --force --sign - --identifier io.github.otto "$APP"
+codesign --force --sign - --identifier io.github.otto.mac "$APP"
 codesign --verify "$APP"
 
 # The otto command, through the app
