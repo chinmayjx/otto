@@ -1,6 +1,7 @@
 // One chat on the Kindle: pages like a book (tap the left third for back, anywhere else for next; swiping scrolls
 // too), new messages polled from the hub, a reply box that grows. ES5 only: the Kindle's browser is old.
-// CHAT is this chat's API path (/api/chat/<machine>/<agent>/<id>).
+// CHAT is this chat's API path (/api/chat/<machine>/<agent>/<id>), or '' on the list. The list and the chat are two
+// panes of this one page: ☰ and a tap on a chat swap them in place, with no page load.
 (function () {
   var LINE = 32;
   var KEEP = 3; // lines of the previous page kept at the top of the next one, so you don't lose your place
@@ -14,6 +15,8 @@
   var hint = document.getElementById('hint');
   var h = 0, step = 0, end = 0;
   var cursor = '', state = '', title = '', sending = false, timer = null;
+  // The chat in the chat pane (its API path). Opening another swaps it in place: gen tells a late answer for the one before to go.
+  var chat = CHAT, gen = 0;
   var offline = false; // the last check failed, and the toast said so
   var inflight = false, again = false; // one check at a time: two at once would both add the same messages
   var statusEl = null, statusMsg = '';
@@ -63,8 +66,12 @@
   text.oninput = grow;
   text.onkeyup = grow;
 
+  // While the agent works and the box is empty, Send is Stop: it interrupts the turn (the chat is kept). With
+  // something typed it sends as usual, which the agent reads mid-turn.
+  var stopping = false;
+  function stopMode() { return state === 'working' && !text.value && !sending; }
   function label() {
-    var t = sending ? '…' : 'Send';
+    var t = sending || stopping ? '…' : stopMode() ? 'Stop' : 'Send';
     if (sendb.innerHTML !== t) sendb.innerHTML = t;
     // ☰ (back to the chats) and the chat's name only while the box is empty, so a draft gets the box's full width.
     var menu = !text.value;
@@ -171,6 +178,7 @@
   function poll() {
     clearTimeout(timer);
     timer = null;
+    if (view !== 'chat') return;
     if (inflight) { again = true; return; }
     if (new Date().getTime() - touched > PAUSE_MS) {
       paused = true;
@@ -178,9 +186,11 @@
       return;
     }
     inflight = true;
-    var url = CHAT + (cursor ? '?after=' + encodeURIComponent(cursor) + '&state=' + encodeURIComponent(state) + '&title=' + encodeURIComponent(title) : '');
+    var g = gen;
+    var url = chat + (cursor ? '?after=' + encodeURIComponent(cursor) + '&state=' + encodeURIComponent(state) + '&title=' + encodeURIComponent(title) : '');
     request('GET', url, null, function (code, body) {
       inflight = false;
+      if (g !== gen) { again = false; poll(); return; } // switched chats meanwhile
       if (code === 200) {
         var d = JSON.parse(body);
         if (!d.same) {
@@ -219,7 +229,7 @@
     if (paused) {
       paused = false;
       changed = touched;
-      poll();
+      if (view === 'list') listPoll(); else poll();
     } else if (timer && delay() > 8000) {
       changed = touched;
       poll();
@@ -230,6 +240,21 @@
   page.addEventListener('scroll', function () { touched = new Date().getTime(); });
 
   sendb.onclick = function () {
+    if (stopMode()) {
+      if (stopping) return;
+      stopping = true;
+      label();
+      request('POST', chat + '/stop', {}, function (code, body) {
+        stopping = false;
+        if (code === 200) {
+          if (!JSON.parse(body).stopped) toast('Nothing was running.');
+          changed = new Date().getTime();
+          later(1500);
+        } else toast('Not stopped: ' + why(code, body));
+        label();
+      });
+      return;
+    }
     var t = text.value.replace(/^\s+|\s+$/g, '');
     if (sending || !t) return;
     sending = true;
@@ -248,8 +273,10 @@
     draft('');
     grow();
     layout();
-    request('POST', CHAT + '/send', {text: t}, function (code, body) {
+    var g = gen, to = chat;
+    request('POST', to + '/send', {text: t}, function (code, body) {
       sending = false;
+      if (g !== gen) { if (code !== 200) toast('Not sent to the chat you left: ' + why(code, body)); label(); return; }
       if (code === 200) {
         changed = new Date().getTime();
         later(1500);
@@ -334,7 +361,9 @@
   }
   function loadOlder() {
     olderEl.firstChild.innerHTML = 'Loading&hellip;';
-    request('GET', CHAT + '?before=' + encodeURIComponent(older), null, function (code, body) {
+    var g = gen;
+    request('GET', chat + '?before=' + encodeURIComponent(older), null, function (code, body) {
+      if (g !== gen) return;
       if (code !== 200) { olderEl.firstChild.innerHTML = 'Earlier messages'; return toast('Couldn\'t load earlier messages: ' + why(code, body)); }
       var d = JSON.parse(body), at = olderEl.nextSibling, before = flow.offsetHeight, top = page.scrollTop;
       add(d.items, at);
@@ -347,16 +376,102 @@
   // The draft is kept, so leaving the chat never loses what you typed.
   function draft(value) {
     try {
-      if (value === undefined) return localStorage.getItem('draft:' + CHAT) || '';
-      if (value) localStorage.setItem('draft:' + CHAT, value); else localStorage.removeItem('draft:' + CHAT);
+      if (!chat) return '';
+      if (value === undefined) return localStorage.getItem('draft:' + chat) || '';
+      if (value) localStorage.setItem('draft:' + chat, value); else localStorage.removeItem('draft:' + chat);
     } catch (e) {}
     return '';
   }
   text.onblur = function () { draft(text.value); };
 
+  // Two panes in one page: the chat list and a chat. ☰ shows the list, a chat in it opens in place; neither
+  // reloads the page, and only the pane on screen asks the hub for anything.
+  var listEl = document.getElementById('list');
+  var view = chat ? 'chat' : 'list';
+  var lpage = typeof PAGE === 'number' ? PAGE : 1, stamp = typeof STAMP === 'string' ? STAMP : '', ltimer = null, lbusy = false;
+  function listPoll() {
+    clearTimeout(ltimer);
+    ltimer = null;
+    if (view !== 'list' || lbusy) return;
+    if (new Date().getTime() - touched > PAUSE_MS) { paused = true; return; }
+    lbusy = true;
+    var p = lpage;
+    request('GET', '/api/list?p=' + p + '&stamp=' + encodeURIComponent(stamp), null, function (code, body) {
+      lbusy = false;
+      if (code === 200 && p === lpage) {
+        var d = JSON.parse(body);
+        if (!d.same) { stamp = d.stamp; listEl.innerHTML = d.html; }
+      } else if (code !== 200 && !listEl.innerHTML) listEl.innerHTML = '<div class="chat"><div class="last">Couldn\'t list the chats: ' + why(code, body).replace(/</g, '&lt;') + '</div></div>';
+      if (view === 'list') ltimer = setTimeout(listPoll, p === lpage ? 10000 : 0);
+    });
+  }
+  function showList() {
+    if (mic) { if (mic.id) request('POST', '/api/mic/' + mic.id + '/stop', {}, function () {}); micEnd(''); }
+    if (chat) draft(text.value);
+    view = 'list';
+    clearTimeout(timer); timer = null; // the chat waits, unasked, until it's on screen again
+    hideToast();
+    page.style.display = reply.style.display = 'none';
+    listEl.style.display = 'block';
+    document.title = 'Chats';
+    if (window.history && history.replaceState) history.replaceState(null, '', lpage > 1 ? '/?p=' + lpage : '/');
+    listPoll(); // a stamp makes it a few bytes when nothing changed
+  }
+  function showChat(c) {
+    clearTimeout(ltimer); ltimer = null;
+    view = 'chat';
+    listEl.style.display = 'none';
+    page.style.display = reply.style.display = '';
+    if (c.api !== chat) return openChat(c);
+    document.title = title || 'Chat';
+    if (window.history && history.replaceState) history.replaceState(null, '', c.path);
+    layout(false);
+    changed = touched = new Date().getTime();
+    paused = false;
+    poll();
+  }
+  menub.onclick = function () { showList(); return false; };
+  listEl.onclick = function (e) {
+    e = e || window.event;
+    var a = e.target || e.srcElement;
+    while (a && a !== listEl && a.tagName !== 'A') a = a.parentNode;
+    if (!a || a.tagName !== 'A') return;
+    var href = a.getAttribute('href') || '', m;
+    if (/^\/c\//.test(href)) {
+      var name = a.getElementsByTagName('div')[0];
+      showChat({path: href, api: '/api/chat/' + href.slice(3), title: name ? name.textContent || name.innerText : 'Chat'});
+      return false;
+    }
+    if ((m = /^\/(?:\?p=(\d+))?$/.exec(href))) {
+      lpage = Number(m[1] || 1);
+      stamp = '';
+      listEl.scrollTop = 0;
+      if (window.history && history.replaceState) history.replaceState(null, '', href);
+      listPoll();
+      return false;
+    }
+  };
+  function openChat(c) {
+    chat = c.api;
+    gen++;
+    cursor = ''; state = ''; title = ''; sending = false; inflight = false; again = false;
+    queued = []; seen = {}; older = null; olderEl = null; statusEl = null; statusMsg = '';
+    flow.innerHTML = '<p class="note">Loading&hellip;</p>';
+    text.value = draft();
+    document.title = c.title;
+    setHint('hintname', c.title);
+    setHint('hintctx', '');
+    if (window.history && history.replaceState) history.replaceState(null, '', c.path);
+    grow();
+    layout();
+    changed = touched = new Date().getTime();
+    paused = false;
+    poll();
+  }
+
   if (!text.value) text.value = draft();
   window.onresize = function () { layout(false); };
   grow();
   layout();
-  poll();
+  if (view === 'list') { page.style.display = reply.style.display = 'none'; ltimer = setTimeout(listPoll, 10000); } else poll();
 })();
