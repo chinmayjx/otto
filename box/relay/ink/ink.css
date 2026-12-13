@@ -66,6 +66,7 @@ table.md th { font-family: Helvetica, Arial, sans-serif; font-size: 16px; }
 .rowcard { border-left: 3px solid #000; padding-left: 12px; font-size: 19px; line-height: 28px; }
 /* ☰ in the empty reply box: back to the chats */
 .reply td.box { position: relative; }
+.list { z-index: 2; background: #fff; }
 .reply textarea.withmenu { padding-left: 56px; }
 .reply #menub { position: absolute; left: 4px; top: 50%; margin-top: -24px; width: 48px; height: 48px; line-height: 48px; text-align: center; font-size: 26px; text-decoration: none; font-family: Helvetica, Arial, sans-serif; }
 /* The list's page numbers, like a search engine's results */

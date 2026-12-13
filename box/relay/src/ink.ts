@@ -42,7 +42,7 @@ const PER_PAGE = 10;
 const OPENING = 30; // items asked for when a chat opens, and per "Earlier messages"
 /** How long a list poll keeps the machines watching: a little over the Kindle's slowest poll. */
 const HOLD_MS = 75_000;
-const VERSION = '5';
+const VERSION = '6';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
@@ -247,8 +247,9 @@ export class Ink {
     if (req.method === 'GET' && u.pathname === '/') {
       const p = Number(u.searchParams.get('p')) || 1;
       const { stamp, rows, offline } = await this.chats();
-      const script = `<script>var STAMP = ${JSON.stringify(stamp)}, PAGE = ${p};</script>\n<script>${LIST_JS}</script>`;
-      return send(200, page('Chats', `<div class="list" id="list">${this.listHtml(rows, offline, p)}</div>`, script));
+      // One page for both panes (chat.js): the list shown, the chat pane empty until a chat in it is tapped
+      const script = `<script>var CHAT = '', STAMP = ${JSON.stringify(stamp)}, PAGE = ${p};</script>\n<script src="/chat.js?v=${VERSION}"></script>`;
+      return send(200, page('Chats', `<div class="list" id="list">${this.listHtml(rows, offline, p)}</div>\n${chatBody(!!this.dictations)}`, script));
     }
     if (req.method === 'GET' && u.pathname === '/api/list') {
       const { stamp, rows, offline } = await this.chats();
@@ -276,7 +277,7 @@ export class Ink {
     if (kind === 'c') {
       if (req.method !== 'GET' || sending) return send(404, 'not found\n', 'text/plain');
       const script = `<script>var CHAT = ${JSON.stringify(`/api/chat/${machine}/${agent}/${id}`)};</script>\n<script src="/chat.js?v=${VERSION}"></script>`;
-      return send(200, page('Chat', chatBody(!!this.dictations), script));
+      return send(200, page('Chat', `<div class="list" id="list" style="display:none"></div>\n${chatBody(!!this.dictations)}`, script));
     }
     if (sending) {
       if (req.method !== 'POST') return send(405, 'POST only\n', 'text/plain');
@@ -320,32 +321,9 @@ function read(req: http.IncomingMessage): Promise<Buffer> {
 }
 
 const chatBody = (mic: boolean) => `<div class="page" id="page"><div class="flow" id="flow"><p class="note">Loading&hellip;</p></div></div>
+
 <div class="reply" id="reply"><table><tr>
   <td class="box"><textarea id="text" rows="1"></textarea><div id="hint"><b id="hintname">Loading&hellip;</b><span id="hintctx"></span></div><a id="menub" href="/">&#9776;</a></td>${mic ? '\n  <td class="send mic"><button id="micb">Mic</button></td>' : ''}
   <td class="send"><button id="sendb">Send</button></td>
 </tr></table></div>`;
 
-// The list page's script (ES5): asks every 10 s whether the list changed, and redraws only when it did. Stops after
-// 10 minutes without a touch, until the next one.
-const LIST_JS = `(function () {
-  var list = document.getElementById('list'), touched = new Date().getTime(), paused = false, timer = null;
-  function poll() {
-    timer = null;
-    if (new Date().getTime() - touched > 600000) { paused = true; return; }
-    var x = new XMLHttpRequest();
-    x.open('GET', '/api/list?p=' + PAGE + '&stamp=' + encodeURIComponent(STAMP), true);
-    x.onreadystatechange = function () {
-      if (x.readyState !== 4) return;
-      if (x.status === 200) {
-        var d = JSON.parse(x.responseText);
-        if (!d.same) { STAMP = d.stamp; list.innerHTML = d.html; }
-      }
-      timer = setTimeout(poll, 10000);
-    };
-    x.send(null);
-  }
-  function touch() { touched = new Date().getTime(); if (paused) { paused = false; poll(); } }
-  document.addEventListener('click', touch, true);
-  list.addEventListener('scroll', touch);
-  timer = setTimeout(poll, 10000);
-})();`;
