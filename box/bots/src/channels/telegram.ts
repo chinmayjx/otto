@@ -104,6 +104,8 @@ export class Telegram implements Channel {
     return false;
   }
 
+  following(): boolean { return this.live !== null; }
+
   /** "Finished" on the phone, for a reply that went on for a while after it started: its first message notified,
    * its edits didn't. */
   private finished(live: Live) {
