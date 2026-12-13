@@ -1,5 +1,5 @@
-import { icon, mountain } from './icons.js?v=21';
-import { samples, preview, thumbnail } from './samples.js?v=21';
+import { icon, mountain } from './icons.js?v=22';
+import { samples, preview, thumbnail } from './samples.js?v=22';
 
 const shared = ['Chats', 'Artifacts', 'Browser', 'Schedules'];
 const machineViews = ['Desktop', 'Files', 'Terminal', 'Status'];
@@ -40,7 +40,7 @@ const byline = (chat, time) => `<div class="byline" data-agent="${chat.agent}">
 function nextStep(chat, ran) {
   const {id, host} = chat;
   if (id === 'site') return `<p>${samples.site.detail}</p>
-    <button class="deep-link" data-section="Desktop" data-machine="${host}">
+    <button class="deep-link" data-section="Desktop" data-machine="${host}" data-window="captcha">
       ${icon('Desktop')}Open ${host} desktop${icon('open')}</button>`;
   if (id === 'api') return `<p>${ran ? 'The larger test finished. No errors in 5,000 requests.' : samples.api.detail}</p>
     <button class="deep-link" data-action="review">
@@ -93,16 +93,30 @@ export function versionList(id) {
     `<button data-version="${v}">Version ${v}${v === count ? ' · Latest' : ''}</button>`);
 }
 
+export const desktopWindows = [
+  {id: 'captcha', app: 'Chrome', title: 'trails.example', glyph: 'Browser'},
+  {id: 'emulator', app: 'Android Emulator', title: 'Trail guide', glyph: 'phone'},
+  {id: 'permission', app: 'Keychain', title: 'Allow access', glyph: 'lock'},
+];
+
+export function desktopWindowList(active) {
+  return items(desktopWindows, w => `<button class="win-item" data-window="${w.id}" aria-pressed="${w.id === active}">
+    ${icon(w.glyph)}<span><strong>${w.app}</strong><small>${w.title}</small></span></button>`);
+}
+
 export function titleBar(state) {
-  const {section, host, artifact, version, consoleTab} = state;
+  const {section, artifact, version, consoleTab, desktopWin} = state;
   if (artifact) return `<button class="title-block" data-action="versions"><strong>${samples[artifact].title}</strong>
     <small>${samples[artifact].public ? 'Public · ' : ''}v${version} ${icon('down')}</small></button>${action('home','All artifacts','home')}${dots}`;
   switch (section) {
     case 'Browser': return `<span class="address">trails.example</span>
       <span class="tab-count" aria-hidden="true">1</span>${dots}`;
     case 'Files': return action('up','Up one folder','up') + action('home','Home folder','home') + action('hidden','Show hidden files','eye');
-    case 'Terminal':
-    case 'Desktop': return `<button class="address" data-action="windows">${section === 'Terminal' ? consoleTab : host+' desktop'} ${icon('down')}</button>`;
+    case 'Terminal': return `<button class="address" data-action="windows"><span>${consoleTab}</span>${icon('down')}</button>`;
+    case 'Desktop': {
+      const win = desktopWindows.find(w => w.id === desktopWin) || desktopWindows[0];
+      return `<button class="address" data-action="windows" aria-label="Switch desktop window, ${win.app}"><span>${win.app}</span>${icon('down')}</button>`;
+    }
     default: return '';
   }
 }
@@ -111,7 +125,40 @@ function filesFor(host, chats) {
   return chats.filter(c => c.host === host && samples[c.id]);
 }
 
-function desktop() {
+function desktop(win) {
+  if (win === 'emulator') {
+    return `<div class="desk">
+      <div class="emu-window" role="img" aria-label="Android Emulator running the Trail guide debug build in offline mode">
+        <div class="window-bar"><i></i><span>Pixel 9 · API 35</span></div>
+        <div class="emu-screen">
+          <div class="emu-top"><b>${mountain} Trail guide</b><span>Offline</span></div>
+          <svg class="emu-map" viewBox="0 0 220 142" aria-hidden="true">
+            <rect width="220" height="142" fill="#e9f0e4" stroke="none"/>
+            <path d="M-10 38Q52 14 114 36T230 26M-10 74Q62 48 128 70T230 58M-10 112Q70 86 142 108T230 96" stroke="#c8dac2" stroke-width="1.5"/>
+            <path d="M24 128Q66 106 88 84T144 58T186 24" stroke="#85a892" stroke-width="12" opacity=".28"/>
+            <path d="M32 116Q62 84 96 80T148 54T182 32" stroke="#c64a22" stroke-width="3" stroke-dasharray="5 5"/>
+            <circle cx="32" cy="116" r="5" fill="#17735c" stroke="#fff" stroke-width="2"/>
+            <circle cx="182" cy="32" r="6" fill="#c64a22" stroke="#fff" stroke-width="2"/>
+          </svg>
+          <div class="emu-card">
+            <small>SAVED ROUTE</small>
+            <strong>Pine Valley loop</strong>
+            <p>6.2 km · 2 hr 10m · 310 m</p>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+  if (win === 'permission') {
+    return `<div class="desk desk-dialog">
+      <div class="os-dialog" role="img" aria-label="Operating system dialog asking permission for git to use a saved GitHub key">
+        <span class="os-badge">${icon('lock')}</span>
+        <strong>Allow Keychain access?</strong>
+        <p>“git” wants to use your saved <b>github.com</b> key to push this branch.</p>
+        <div class="os-actions"><span>Deny</span><span class="primary">Allow</span></div>
+      </div>
+    </div>`;
+  }
   return `<div class="desk">
     <div class="map-window" role="img" aria-label="A desktop browser waiting for a CAPTCHA before downloading the Pine Valley trail map">
       <div class="window-bar"><i></i><span>trails.example</span>${dots}</div>
@@ -202,7 +249,7 @@ export function content(state, chats) {
       if (consoleTab === 'otto') return benchmark(state.ran);
       return `<div class="shell"><pre><b>~/${files[0].folder}</b> $ ${consoleTab === 'logs' ? 'tail build.log\n'+buildLog : building ? 'npm run build\n'+buildLog : 'npm test\n\n✓ Route search   8/8\n✓ Offline maps  10/10\n✓ Trail sync     6/6\n\n24 passed · 0 failed'}\n\n$ ▍</pre>
       ${consoleTab !== 'logs' ? `<button data-action="build">${building ? 'Run sample tests' : 'Run sample build'}</button>` : ''}</div>`;
-    case 'Desktop': return desktop();
+    case 'Desktop': return desktop(state.desktopWin);
     case 'Status': return machineStatus(host, chats.filter(c => c.host === host).length);
     case 'Schedules': return `<div class="cards"><h3>Schedules</h3>
       <section><small>Every weekday · 09:00</small>Summarize overnight test failures.<small>Cloud · Codex</small></section>

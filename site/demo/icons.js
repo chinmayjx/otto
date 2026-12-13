@@ -21,6 +21,8 @@ const paths = {
   send: 'M12 20V4m-7 7 7-7 7 7',
   close: 'M6 6l12 12M6 18 18 6',
   file: 'M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h4',
+  phone: 'M7 2.5h10a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2Zm4 15.5h2',
+  lock: 'M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Zm2 0V8a4 4 0 1 1 8 0v3',
 };
 
 export const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;

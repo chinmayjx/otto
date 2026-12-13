@@ -1,4 +1,4 @@
-import { icon, mountain } from './icons.js?v=21';
+import { icon, mountain } from './icons.js?v=22';
 
 // Local examples shared by the chat, artifact viewer and project folder.
 export const samples = {

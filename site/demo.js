@@ -25,13 +25,13 @@ function load() {
   if (loading) return loading;
   const css = document.createElement('link');
   css.rel = 'stylesheet';
-  css.href = new URL('./demo/app.css?v=21', import.meta.url);
+  css.href = new URL('./demo/app.css?v=22', import.meta.url);
   const styles = new Promise((resolve, reject) => {
     css.onload = resolve;
     css.onerror = reject;
     document.head.append(css);
   });
-  loading = Promise.all([import('./demo/app.js?v=21'), styles])
+  loading = Promise.all([import('./demo/app.js?v=22'), styles])
     .then(([app]) => {
       app.init(phone);
       caption.textContent = 'Interactive demo';

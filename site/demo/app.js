@@ -1,9 +1,9 @@
-import { icon } from './icons.js?v=21';
-import { samples, routes } from './samples.js?v=21';
+import { icon } from './icons.js?v=22';
+import { samples, routes } from './samples.js?v=22';
 import {
   machines, agents, switcher, newChat, conversation,
-  titleBar, content, versionList, text,
-} from './views.js?v=21';
+  titleBar, content, versionList, desktopWindowList, text,
+} from './views.js?v=22';
 
 export function init(phone) {
   const $ = selector => phone.querySelector(selector);
@@ -51,7 +51,7 @@ export function init(phone) {
   // leaves its view, search, scroll position and selected version intact.
   const state = {
     section: 'Chats', host: '', artifact: '', version: 1, route: 0, browserRoute: 0,
-    folder: '', showHidden: false, file: '', consoleTab: 'main', building: false, ran: false,
+    folder: '', showHidden: false, file: '', consoleTab: 'main', desktopWin: 'captcha', building: false, ran: false,
   };
   const focus = el => el?.focus({preventScroll: true});
 
@@ -257,7 +257,11 @@ export function init(phone) {
     }
     if (data.chat) return openChat(data.chat);
     if (menu) closeSheet();
-    if (data.section) return select(data.section, data.machine);
+    if (data.section) {
+      if (data.window) state.desktopWin = data.window;
+      return select(data.section, data.machine);
+    }
+    if (data.window) state.desktopWin = data.window;
     if (data.artifact) return openArtifact(data.artifact);
     if (data.version) return openArtifact(state.artifact, Number(data.version));
     if (data.folder) state.folder = data.folder;
@@ -283,8 +287,7 @@ export function init(phone) {
       }
       case 'versions': return openSheet('options', 'Versions', versionList(state.artifact), b);
       case 'windows': return openSheet('options', 'Windows', state.section === 'Desktop'
-        ? `<button data-section="Terminal" data-machine="${state.host}">Terminal</button>
-           <button data-section="Files" data-machine="${state.host}">Files</button>`
+        ? desktopWindowList(state.desktopWin)
         : '<button data-console="main">main</button><button data-console="logs">logs</button>' +
           (state.host === 'Cloud' ? '<button data-console="otto">otto</button>' : ''), b);
       case 'up': if (state.file) state.file = ''; else state.folder = ''; break;
