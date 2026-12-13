@@ -182,9 +182,9 @@
   // While the agent works and the box is empty, Send is Stop: it interrupts the turn (the chat is kept). With
   // something typed it sends as usual, which the agent reads mid-turn.
   var stopping = false;
-  function stopMode() { return state === 'working' && !text.value && !sending; }
+  function stopMode() { return state === 'working' && !text.value && !sending && !mic; }
   function label() {
-    var t = sending || stopping ? '…' : stopMode() ? 'Stop' : 'Send';
+    var t = sending || stopping || (mic && mic.send) ? '…' : stopMode() ? 'Stop' : 'Send';
     if (sendb.innerHTML !== t) sendb.innerHTML = t;
     // ☰ (back to the chats) and the chat's name only while the box is empty, so a draft gets the box's full width.
     var menu = !text.value;
@@ -369,12 +369,23 @@
       });
       return;
     }
+    // Send while dictating stops the mic, waits for its last words, then sends: one press instead of two
+    if (mic) {
+      if (mic.send) return;
+      var m = mic;
+      m.send = true;
+      micStop(m);
+      label();
+      // a hub that never says done still sends what is there
+      setTimeout(function () { if (mic === m) micEnd(''); }, 8000);
+      return;
+    }
+    sendNow();
+  };
+  function sendNow() {
     var t = text.value.replace(/^\s+|\s+$/g, '');
-    if (sending || !t) return;
+    if (sending || !t) return label();
     sending = true;
-    // A dictation still going would write what it heard back into the box: sending ends it, and anything it
-    // hears after is dropped (its late answers see mic changed and go)
-    if (mic) { if (mic.id && !mic.stopping) request('POST', '/api/mic/' + mic.id + '/stop', {}, function () {}); micEnd(''); }
     // Shown at once, greyed, below the chat; it goes when the chat itself brings the message back.
     var q = document.createElement('div');
     q.className = 'msg me queued';
@@ -403,21 +414,29 @@
       }
       label();
     });
-  };
+  }
 
   // The mic: the phone listens and the hub writes it down (a dictation, polled); what's heard goes into the reply
   // box after what's there, to be read, fixed and sent like anything typed. Mic starts one, Stop ends it.
   var micb = document.getElementById('micb');
-  var mic = null; // the dictation under way: {id, v, base (the box before it), stopping}
+  var mic = null; // the dictation under way: {id, v, base (the box before it), stopping, send (Send pressed: send when it ends)}
   function micLabel(t, on) {
     if (micb.innerHTML !== t) micb.innerHTML = t;
     if (micb.className !== (on ? 'on' : '')) micb.className = on ? 'on' : '';
   }
   function micEnd(msg) {
+    var send = mic && mic.send;
     mic = null;
     micLabel('Mic', false);
     draft(text.value);
     if (msg) toast(msg);
+    if (send) sendNow(); else label();
+  }
+  function micStop(m) {
+    if (m.stopping && m.id) return;
+    m.stopping = true;
+    micLabel('&hellip;', false);
+    if (m.id) request('POST', '/api/mic/' + m.id + '/stop', {}, function () {}); // else once it has one
   }
   function micShow(d) {
     var said = d.text + (d.draft ? (d.text ? ' ' : '') + d.draft : '');
@@ -443,9 +462,7 @@
     touched = new Date().getTime();
     if (mic) {
       if (mic.stopping || !mic.id) return;
-      mic.stopping = true;
-      micLabel('&hellip;', false);
-      return request('POST', '/api/mic/' + mic.id + '/stop', {}, function () {});
+      return micStop(mic);
     }
     var m = mic = {id: '', v: 0, base: text.value.replace(/\s+$/, ''), stopping: false};
     micLabel('&hellip;', false);
@@ -454,6 +471,7 @@
       if (code !== 200) return micEnd('No mic: ' + why(code, body));
       var d = JSON.parse(body);
       m.id = d.id;
+      if (m.stopping) request('POST', '/api/mic/' + m.id + '/stop', {}, function () {}); // Send pressed while it started
       micShow(d);
       if (mic === m) setTimeout(micPoll, 700);
     });
@@ -520,7 +538,7 @@
     });
   }
   function showList() {
-    if (mic) { if (mic.id) request('POST', '/api/mic/' + mic.id + '/stop', {}, function () {}); micEnd(''); }
+    if (mic) { if (mic.id) request('POST', '/api/mic/' + mic.id + '/stop', {}, function () {}); mic.send = false; micEnd(''); } // leaving drops a pending Send; the text stays in the draft
     if (chat) draft(text.value);
     if (art) hideArt();
     view = 'list';
