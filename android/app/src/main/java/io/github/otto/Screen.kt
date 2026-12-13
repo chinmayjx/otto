@@ -343,8 +343,9 @@ class Screen(private val ctx: Context, private val host: Host) : ServiceConnecti
         tabBlock.addView(tabCount, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(17)).apply { marginStart = dp(8) })
         tabChevron = icon(R.drawable.ccm_chevron_down, BrowserService.MUTED)
         tabBlock.addView(tabChevron, LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(6) })
-        // The browser's address and a viewer's tab open on a tap (as the finger lifts), so a pull down on them reloads.
-        onPress(tabBlock, tapOnly = { viewer != null || tab == BROWSER }) {
+        // It opens on a tap (as the finger lifts), so a pull down on it reloads: the browser's address, a viewer's tab,
+        // and the desktop's and the terminal's windows (no dragging onto one of those: their page had no way to reload).
+        onPress(tabBlock, tapOnly = { true }) {
             when {
                 viewer != null -> viewerBar?.onLabel?.invoke()
                 tab == TERMINAL -> terminalMenu()
