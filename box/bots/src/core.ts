@@ -113,6 +113,7 @@ export class Bot {
   private steered = false; // context went into a turn since the last message that asked for a reply
   private turn = 0; // the turn in progress (or the last one), for channels that follow turns
   private inputs: { text: string; kind: string; chat: Id | null }[] = []; // written to the agent, not yet taken in
+  private shown = new Map<string, string[]>(); // the turn's text each following channel showed, for its log
 
   constructor(o: BotOptions) {
     this.opts = o;
@@ -147,7 +148,11 @@ export class Bot {
       taken: text => this.taken(text),
       text: text => {
         if (!this.busy) this.begin();
-        for (const [kind, shown] of this.emit({ type: 'text', turn: this.turn, text })) if (shown) this.answered.add(kind);
+        for (const [kind, shown] of this.emit({ type: 'text', turn: this.turn, text })) {
+          if (!shown) continue;
+          this.answered.add(kind);
+          this.shown.set(kind, [...this.shown.get(kind) ?? [], text.trim()]);
+        }
       },
       tool: e => this.emit({ type: 'tool', turn: this.turn, ...e }),
       result: r => this.ended(r),
@@ -365,6 +370,9 @@ export class Bot {
 
   private finish() {
     if (this.busy) this.emit({ type: 'end', turn: this.turn });
+    // What a following channel showed goes in its log as one message, as the user saw it.
+    for (const [kind, blocks] of this.shown) this.opts.channelLog?.(kind, { dir: 'out', by: `bot ${this.name} (as written)`, text: blocks.join('\n\n') });
+    this.shown.clear();
     this.busy = false;
     if (this.typing) clearInterval(this.typing);
     this.typing = null;
@@ -454,6 +462,11 @@ export class Bot {
           const m = JSON.parse(body);
           l = this.target(m.channel);
           if (l.chat === null) throw new Error('no chat yet');
+          // A channel showing this turn as it's written has the reply already: sent again, it would come twice.
+          if (m.kind === 'message' && l.channel.following?.()) {
+            return res.writeHead(400).end(`your reply in this turn is already shown on ${l.channel.label} as you write it, `
+              + `so this wasn't sent (it would have reached the user twice). Write your answer as plain text instead.`);
+          }
           if (m.kind === 'message') await l.channel.send(l.chat, String(m.text ?? ''), { reply: true });
           else if (m.kind === 'file') await l.channel.sendFile(l.chat, String(m.path ?? ''), m.caption);
           else throw new Error('unknown kind');

@@ -16,6 +16,7 @@ import type { Agent, AgentEvents, AgentOptions, Provider } from '../provider.js'
 class FakeChannel implements Channel {
   constructor(public kind = 'fake', public owned = true) {}
   follow?: (e: TurnEvent) => boolean;
+  following?: () => boolean;
   label = 'Fake';
   formatting = 'Markdown shows as is.';
   handle: string | null = null;
@@ -67,6 +68,7 @@ function setup({ owner, voice, follow, ...config }: Partial<BotConfig> & { owner
   const provider: Provider = { label: 'Agent', toolName: t => `x_${t}`, create: (o, e) => (agent = new FakeAgent(o, e)) };
   let file: BotConfig = { channels: { fake: { token: 't', ...(owner !== undefined ? { owner } : {}) }, ...(voice ? { speaker: {} } : {}) }, ...config };
   const logs: string[] = [];
+  const logged: { kind: string; dir: string; by: string; text?: string }[] = [];
   const bot = new Bot({
     name: 'test', config: file, channels: voice ? [channel, speaker] : [channel], provider, stateDir: dir, tools: { command: 'node', args: [] },
     save: patch => {
@@ -75,10 +77,11 @@ function setup({ owner, voice, follow, ...config }: Partial<BotConfig> & { owner
       return (file = { ...file, ...patch, channels });
     },
     log: m => logs.push(m), typingEvery: 20, retry: { first: 10, max: 20 },
+    channelLog: (kind, e) => logged.push({ kind, ...e }),
   });
   const msg = (text: string, from: Id = 42, attachments: Incoming['attachments'] = []) => bot.onMessage('fake', { chat: 7, from, text, attachments });
   const said = (text: string, record = false) => bot.onMessage('speaker', { chat: 'user', from: 'user', text, attachments: [], record });
-  return { dir, channel, speaker, bot, msg, said, logs, events, agent: () => agent, file: () => file };
+  return { dir, channel, speaker, bot, msg, said, logs, logged, events, agent: () => agent, file: () => file };
 }
 
 /** A message as the agent gets it. */
@@ -413,11 +416,20 @@ test('a channel that follows turns gets their events: the messages taken in, tex
   assert.equal(t.channel.sent.length, 0, 'the shown text was the reply on the channel: no reminder, no notice for it');
   assert.match(t.agent().writes.at(-1)!, /without replying on speaker/);
 
+  // While the channel shows the turn, a send there is refused (it would come twice); the shown text is logged.
+  t.channel.following = () => true;
+  const refused = await tool(t.dir, { kind: 'message', channel: 'fake', text: 'Hello.' });
+  assert.equal(refused.status, 400);
+  assert.match(refused.text, /already shown on Fake as you write it, so this wasn't sent/);
+  assert.equal(t.channel.sent.length, 0);
+  t.channel.following = undefined;
   // The reminder is the bot's own input; once answered, the turn ends.
   e.taken!(t.agent().writes.at(-1)!);
   assert.equal((await tool(t.dir, { kind: 'message', channel: 'speaker', text: 'ok' })).status, 200);
   e.result({ error: false, text: '' });
   assert.deepEqual(t.events.slice(6), [{ type: 'input', turn: 1, kind: 'bot', label: 'bot', chat: null }, { type: 'end', turn: 1 }]);
+  assert.deepEqual(t.logged.filter(x => x.by.endsWith('(as written)')), [{ kind: 'fake', dir: 'out', by: 'bot test (as written)', text: 'Hello.' }],
+    'what the channel showed, in its log as one message');
 
   // A message taken in while idle starts the next turn.
   await t.msg('again');
@@ -440,7 +452,7 @@ test('the send tool says a channel that shows the agent\'s text needs no send of
     return JSON.parse(out.split('\n')[0]).result.tools[0].description as string;
   };
   const shown = await describe('[{"kind":"telegram","label":"Telegram","follows":true},{"kind":"otto_voice","label":"Otto voice"}]');
-  assert.match(shown, /On Telegram, your reply to a message from there is your plain text, shown there as you write it: don't also send it/);
+  assert.match(shown, /On Telegram, your reply to a message from there is your plain text, shown there as you write it, and this tool is refused there while you answer one/);
   assert.doesNotMatch(shown, /^[^.]*\. This is the only way/);
   const plain = await describe('[{"kind":"telegram","label":"Telegram"}]');
   assert.match(plain, /This is the only way the user sees anything from you/);

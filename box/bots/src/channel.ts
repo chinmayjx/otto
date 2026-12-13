@@ -51,10 +51,10 @@ export type TurnEvent =
 
 /** How a channel that follows turns tells the agent so: its text there is shown as it's written. */
 export const followingRule = (label: string) =>
-  `your text in a turn that a ${label} message started is shown there as you write it, so reply to ${label} messages `
-  + `with plain text, not send_message (send_message there is for anything else: news of your own, a file). If a `
-  + `message from another channel cuts in, ${label} stops showing your text; if you still owe the ${label} reply, `
-  + 'finish it there with send_message.';
+  `your text in a turn that a ${label} message started is shown there as you write it, so answer ${label} messages `
+  + `with plain text: that is your reply, and send_message on ${label} is refused until the turn ends (files still go `
+  + `with send_file). If a message from another channel cuts in, ${label} stops showing your text; if you still owe `
+  + `the ${label} reply, finish it there with send_message.`;
 
 export interface Command { command: string; description: string }
 
@@ -92,4 +92,7 @@ export interface Channel {
    * true for a text event it shows, which counts as the agent's reply on this channel. A channel that has this
    * gets `followingRule` in its part of the agent's instructions. */
   follow?(e: TurnEvent): boolean | void;
+  /** Whether it's showing the turn in progress as it's written (its reply to its own message). Then the agent's
+   * send_message on this channel is refused: that text would reach the user twice. */
+  following?(): boolean;
 }

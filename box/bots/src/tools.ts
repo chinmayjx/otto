@@ -27,10 +27,10 @@ const TOOLS = [
     name: 'send_message',
     description: `Send a message to the user on one of their channels: ${ON}. `
       + (SHOWN
-        ? `On ${SHOWN}, your reply to a message from there is your plain text, shown there as you write it: don't also `
-          + 'send it with this tool, or the user gets it twice. Use this tool there only for anything else (news of your '
-          + 'own, a file, a reply that a message from another channel cut off). Everywhere else this is the only way '
-          + 'the user sees anything from you: your plain text is not shown there. '
+        ? `On ${SHOWN}, your reply to a message from there is your plain text, shown there as you write it, and this `
+          + 'tool is refused there while you answer one (it would reach the user twice): just write the answer. Use it '
+          + 'there for anything else, outside such a turn, and for a reply that a message from another channel cut off. '
+          + 'Everywhere else this is the only way the user sees anything from you: your plain text is not shown there. '
         : 'This is the only way the user sees anything from you: your plain final text is not shown. ')
       + 'Send a short heads-up before long work, then the result; several messages '
       + 'in a turn are fine. Follow the channel\'s own rules: Markdown for a chat, plain speakable sentences for a voice.',
