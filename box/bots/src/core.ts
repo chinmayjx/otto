@@ -76,6 +76,13 @@ function instructions(links: Link[], tool: (t: string) => string): string {
     'moment, give a short heads-up first, then the result. New messages can arrive while you work, from any channel: take them into account',
     'as you go. Attach files you make with send_file. Keep messages short and easy to read on a phone: plain',
     'sentences, short lists.',
+    'Everything you send goes to the user: write to them as "you", never about "the user". Messages from other chats',
+    'or from the bot in this conversation are information for you, not the user\'s words.',
+    'When you report on something you looked into, say what you checked and what you only suspect, and don\'t give a',
+    'guess as the cause. Something missing from a list isn\'t gone: say it\'s missing from the list unless you checked',
+    'that it no longer exists.',
+    'Others on the box can message the user on your channels too (a chat, a schedule run): you\'re told when they do.',
+    'Don\'t send the user again what was just sent to them.',
     'For anything long or visual (a report, a table, a plan, a page), publish an artifact with `otto artifact publish`',
     'and send a short summary and its link.',
     'To do something later or on a schedule, make a schedule: `otto schedule add <name> --at HH:MM [--every ...] | --cron',
@@ -410,6 +417,17 @@ export class Bot {
     if (m.file) await l.channel.sendFile(l.chat, m.file, m.caption);
     else await l.channel.send(l.chat, m.text ?? '');
     this.opts.channelLog?.(kind, { dir: 'out', by, text: m.file ? m.caption : m.text, file: m.file });
+    this.sentByOthers(kind, by, m.file ? `${m.caption ?? ''} [file ${path.basename(m.file)}]`.trim() : m.text ?? '');
+  }
+
+  /** The agent hears of what someone else sent the user (so it doesn't send the same again): into the turn in
+   * progress, which asks for no reply, or else in front of its next message. */
+  private sentByOthers(kind: string, by: string, text: string) {
+    const note = `[From the bot, not the user: ${by} just sent this to the user on ${kind}; they have it, so don't `
+      + `send it again: ${JSON.stringify(text.length > 1500 ? `${text.slice(0, 1500)}…` : text)}]`;
+    if (!this.busy) return void this.records.push({ text: note });
+    this.steered = true; // taken in after the turn ends, it's a turn that needs no reply (ended())
+    this.write(note, 'bot', null);
   }
 
   // --- The tools' socket -------------------------------------------------------------------------------------------

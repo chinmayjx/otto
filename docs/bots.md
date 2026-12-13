@@ -64,8 +64,8 @@ otto send notify "Done."                           # a phone notification
 otto send telegram --bot other "…"                 # when several bots have Telegram
 ```
 
-It goes through otto-bots (`POST /send` on its local server), which holds the tokens. Nothing goes into the bot's
-conversation: each channel keeps its own log of everything sent and received on it, and who did it (`bot otto`,
+It goes through otto-bots (`POST /send` on its local server), which holds the tokens. The bot is told it was sent
+(in its turn in progress, else before your next message), so it doesn't send you the same again. Each channel keeps its own log of everything sent and received on it, and who did it (`bot otto`,
 `schedule morning (run r…)`, `session …`, `user`), in `~/.local/state/otto/channels/<channel>.jsonl`.
 `otto channel log telegram [--since 2h]` reads it; the bots are told to look there when you reply to a message they
 don't remember sending.

@@ -445,3 +445,26 @@ test('the send tool says a channel that shows the agent\'s text needs no send of
   const plain = await describe('[{"kind":"telegram","label":"Telegram"}]');
   assert.match(plain, /This is the only way the user sees anything from you/);
 });
+
+test('what others send the user on a channel, the agent is told of: into a turn, or before its next message', async () => {
+  const t = setup({ owner: 42 });
+  await t.bot.start();
+  // Idle: it waits for the next message.
+  await t.bot.deliver('fake', { text: 'The build is green.' }, 'session build');
+  assert.deepEqual(t.channel.texts(), ['The build is green.']);
+  assert.equal(t.agent().writes.length, 0, 'no turn of its own');
+  await t.msg('anything new?');
+  assert.match(t.agent().writes[0], /^\[From the bot, not the user: session build just sent this to the user on fake; they have it, so don't send it again: "The build is green\."\]\n\n<message channel="fake">/);
+
+  // During a turn: written into it, as a steer that needs no reply.
+  await t.bot.deliver('fake', { file: '/tmp/report.pdf', caption: 'Weekly' }, 'schedule weekly');
+  assert.match(t.agent().writes[1], /schedule weekly just sent this .*"Weekly \[file report\.pdf\]"/);
+  assert.equal((await tool(t.dir, { kind: 'message', text: 'Nothing new.' })).status, 200);
+  t.agent().events.result({ error: false, text: '' });
+  // The note taken after the turn ended is a turn of its own, which needs no reply: no reminder.
+  t.agent().events.activity();
+  t.agent().events.result({ error: false, text: '' });
+  assert.equal(t.agent().writes.length, 2, 'no reminder');
+  assert.deepEqual(t.channel.texts().slice(-1), ['Nothing new.']);
+  t.bot.stop();
+});
