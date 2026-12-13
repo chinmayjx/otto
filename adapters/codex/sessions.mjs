@@ -336,6 +336,21 @@ function connect(sock, timeoutMs = 60_000) {
  * it before its next step, as when you type while it works), else a new turn with it. { how, detail }. That is how the
  * user's own typing arrives too, so o.user (their words, typed on a Kindle say) needs nothing more: the text as it is.
  */
+/** Stops thread id's running turn (turn/interrupt), keeping the thread. Returns { stopped, detail }. */
+export async function stop(id) {
+  await wake();
+  const c = await connect(SOCKET);
+  try {
+    await c.call('initialize', { clientInfo: { name: 'otto', title: 'Otto', version: '1' } });
+    c.notify('initialized');
+    const r = await c.call('thread/resume', { threadId: id });
+    const running = (r?.thread?.turns ?? []).findLast(t => t.status === 'inProgress');
+    if (!running) return { stopped: false, detail: 'nothing was running: no turn in progress' };
+    await c.call('turn/interrupt', { threadId: id, turnId: running.id });
+    return { stopped: true, detail: "interrupted Codex's running turn; the chat stays" };
+  } finally { c.close(); }
+}
+
 export async function send(id, text, _o = {}) {
   const woke = await wake();
   const c = await connect(SOCKET);

@@ -23,7 +23,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { HOME, grepFiles, snippet, titleOf, unheaded } from '../lib.mjs';
-import { archive, chats as claudeChats, createChat, knownChats, nameFor, remember, sessionsOf } from './claudeai.mjs';
+import { archive, chats as claudeChats, createChat, interrupt, knownChats, nameFor, remember, sessionsOf } from './claudeai.mjs';
 import { convert } from './messages.mjs';
 import { lastLine, page, userHeader } from '../transcript.mjs';
 import { adopt, alive, ensure as ensureServer, hasTmux, list as listServers, liveChat, open as openChat } from './servers.mjs';
@@ -372,6 +372,21 @@ export async function send(id, text, o = {}) {
     });
   });
   return { how: 'resumed', detail: `continued in the background in ${cwd} (claude --bg --resume)${said ? `: ${said.split('\n').pop()}` : ''}` };
+}
+
+/**
+ * Stops chat id's running turn and keeps the chat: through claude.ai, as the app's stop button does, so it takes a
+ * chat on Remote Control (the Claude app's). Returns { stopped, detail }; nothing running is stopped: false.
+ */
+export async function stop(id) {
+  const live = running();
+  const r = live.get(id) ?? [...live.values()].find(x => x.bridgeSessionId && id.endsWith(x.bridgeSessionId.replace(/^session_/, '')));
+  if (!r) return { stopped: false, detail: 'nothing was running: its Claude is not running here' };
+  const chat = /^session_[A-Za-z0-9]+$/.test(id) ? id : r.bridgeSessionId;
+  if (!chat) throw new Error(`session ${id} isn't on Remote Control, so Otto can't reach its turn: stop it in its own terminal (Esc)`);
+  if (r.status !== 'busy') return { stopped: false, detail: 'nothing was running: it was idle' };
+  await interrupt(chat);
+  return { stopped: true, detail: `interrupted its turn (pid ${r.pid}); the chat stays` };
 }
 
 /**
