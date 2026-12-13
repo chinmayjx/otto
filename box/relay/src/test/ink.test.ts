@@ -12,6 +12,9 @@ test('Markdown: escaped first, then bold, code, links, lists, code blocks', () =
   assert.equal(markdown('## Title'), '<p data-a="title"><b>Title</b></p>');
   // anchors as GitHub makes them, repeats numbered; #links kept, other schemes not
   assert.equal(markdown('## 1. Where PII is *protected*?\n\n## Where PII is protected'), '<p data-a="1-where-pii-is-protected"><b>1. Where PII is *protected*?</b></p><p data-a="where-pii-is-protected"><b>Where PII is protected</b></p>');
+  // a doc's own HTML: links kept (still only http and #), targets kept, comments gone, other tags shown as text
+  assert.equal(markdown('<!-- index -->\n- <a href="#today" target="_self">Today</a>\n- <a href="javascript:x()">no</a>\n<!--\nlong\n-->\n<a id="Today"></a>\n## Today\n<b>x</b>'),
+    '<ul><li><a href="#today">Today</a></li><li><u>no</u>)</li></ul><span data-a="today"></span><p data-a="today"><b>Today</b></p><p>&lt;b&gt;x&lt;/b&gt;</p>');
   assert.equal(markdown('[Go](#the-parts) [x](javascript:alert(1))'), '<p><a href="#the-parts">Go</a> <u>x</u>)</p>');
 });
 
