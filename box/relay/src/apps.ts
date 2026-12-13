@@ -9,7 +9,8 @@
 //
 // Dictation's contract is the engine's (otto-bots' WebSocket /transcribe, box/bots transcribe.ts), passed through:
 // binary 16-bit mono PCM at 24 kHz and a {"type":"stop"} in; ready, draft, final, error, then done (always last) out.
-// One stream at a time (a new one ends the one before), ten minutes at most; the app holds no engine key.
+// Streams run side by side, each its own engine session, a few at most (one more is refused with an error, never
+// ended silently); ten minutes each at most; the app holds no engine key.
 import http from 'node:http';
 import type net from 'node:net';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -32,6 +33,8 @@ export interface AppsDeps {
   log?(m: string): void;
   /** For tests: how long one stream may run, and how long the engine has to answer. */
   maxMs?: number; openMs?: number;
+  /** How many streams may run at once (default 3). */
+  maxStreams?: number;
 }
 
 const PLAIN = (code: number, text: string) =>
@@ -42,7 +45,7 @@ const peer = (sock: net.Socket) => String(sock.remoteAddress ?? '').replace(/^::
 
 export class Apps {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
-  private current: (() => void) | null = null;
+  private open = 0; // streams under way
   private log: (m: string) => void;
 
   constructor(private config: AppsConfig, private deps: AppsDeps) {
@@ -91,7 +94,15 @@ export class Apps {
   }
 
   private join(app: WebSocket, mic: 'near' | 'far') {
-    this.current?.();
+    const most = this.deps.maxStreams ?? 3;
+    if (this.open >= most) {
+      app.send(JSON.stringify({ type: 'error', message: `Dictation is busy: ${most} dictations are already going on the hub. Stop one and try again.` }));
+      app.send(JSON.stringify({ type: 'done' }));
+      app.close();
+      this.log(`apps: dictation refused (${this.open} going)`);
+      return;
+    }
+    this.open++;
     const started = Date.now();
     let engine: WebSocket | null = null;
     let over = false, said = false, bytes = 0;
@@ -103,21 +114,20 @@ export class Apps {
       if (over) return;
       over = true;
       for (const t of timers) clearTimeout(t);
-      if (this.current === stop) this.current = null;
+      this.open--;
       if (why) out({ type: 'error', message: why });
       if (!said) out({ type: 'done' });
       app.close();
       engine?.close();
       this.log(`apps: dictation over after ${Math.round((Date.now() - started) / 1000)} s, ${Math.round(bytes / 48_000)} s of audio${why ? ` (${why})` : ''}`);
     };
-    // Ended from here (a newer stream, the time limit): what's being written down still comes in, then done
+    // Ended from here (the time limit): what's being written down still comes in, then done
     const stop = () => {
       if (engine?.readyState === WebSocket.OPEN) {
         engine.send(JSON.stringify({ type: 'stop' }));
         timers.push(setTimeout(() => end(), 8000));
       } else end();
     };
-    this.current = stop;
     timers.push(setTimeout(stop, this.deps.maxMs ?? 10 * 60_000));
     app.on('message', (d, binary) => {
       if (binary) bytes += (d as Buffer).length;

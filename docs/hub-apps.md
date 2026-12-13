@@ -40,12 +40,16 @@ wss://<hub>.<tailnet>.ts.net:8447/dictation/transcribe    on the tailnet
 
 The relay joins the app's WebSocket to the machine that serves `dictation` (the assistant's container: OpenAI on the
 Codex sign-in with the assistant's transcription settings, Deepgram as the fallback), as it does for the Kindle's
-requests. The app holds no engine key and doesn't know the engine. Limits as for the Kindle: one stream at most 10
-minutes; an app may hold one stream at a time.
+requests. The app holds no engine key and doesn't know the engine. A stream runs 10 minutes at most. Streams run side
+by side (a new one never ends one that's going), three at once at most: one more gets an `error` saying dictation is
+busy, then `done`.
 
 - `?mic=near` (the default: the phone in hand) or `?mic=far` (across the room, as for the Kindle) picks the engine's
   hearing for that mic: its speech bar, the pause that ends a phrase, noise reduction (Settings › Voice, per mic).
 - Finals are per phrase, not cumulative (join them with a space); a draft replaces the one before it.
+- Send `stop` the moment the speaker is done: a phrase still under way is ended with silence on the engine's side and
+  written down whole before `done` (no need to keep the mic open or send silence first). A word cut off mid-way may
+  be dropped.
 - Audio sent before `ready` waits for the engine. Audio may come faster than real time (a saved recording replayed:
   17 s took 3.9 s on the real engine); phrases split on silence in the audio, so keep its pauses.
 - Transcribe (v1) uses the tailnet address only, and sends nothing to prove itself: Tailscale does.
@@ -53,7 +57,7 @@ minutes; an app may hold one stream at a time.
 ## How it's built (relay)
 
 - `apps.ts`: the tailnet listener (`[apps] port`) and the dictation stream: the app's socket joined to the engine's pipe
-  (the device that serves `dictation`), messages passed both ways, one stream at a time, ten minutes at most. A
+  (the device that serves `dictation`), messages passed both ways, three streams at most side by side, ten minutes each at most. A
   WebSocket is taken only from `[apps] from` (the host's address, where `tailscale serve` runs: nothing else that can
   reach the port can claim a login), with `Tailscale-User-Login` equal to `[apps] tailnet_owner`, at
   `/dictation/transcribe`.

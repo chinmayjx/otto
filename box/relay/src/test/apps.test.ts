@@ -122,3 +122,43 @@ test('the dictation site off the tailnet: behind the edge\'s login, WebSocket /t
     assert.deepEqual(x.grant('devbox', 5173, 'dictation'), { error: '"dictation" is the hub\'s own: pick another name', code: 403 });
   } finally { server.close(); }
 });
+
+test('streams side by side: a new one doesn\'t end the one going; past the most, a refusal the app can show', async () => {
+  const { server, port } = await listening(new Apps({ ...config, from: ['127.0.0.1'] }, { enginePipe: pipe, log: () => {}, maxStreams: 2 }));
+  const url = `ws://127.0.0.1:${port}/dictation/transcribe`;
+  const headers = { 'tailscale-user-login': 'owner@example.com' };
+  try {
+    // The first stream: open, some audio, no stop yet.
+    const first = new WebSocket(url, { headers });
+    const got: any[] = [];
+    first.on('message', d => got.push(JSON.parse(String(d))));
+    await new Promise(r => first.on('open', r));
+    first.send(Buffer.alloc(4800));
+    for (let i = 0; i < 50 && !got.some(m => m.type === 'draft'); i++) await new Promise(r => setTimeout(r, 20));
+
+    const second = await dictate(url, headers, 2) as { got: any[] };
+    assert.deepEqual(second.got.map(m => m.type), ['ready', 'draft', 'draft', 'final', 'done']);
+    assert.ok(!got.some(m => m.type === 'done'), 'the first is still going');
+
+    // The second is over: a third takes its place; with two going (the most here), a fourth is refused, with a reason.
+    const third = new WebSocket(url, { headers });
+    const refused: any[] = [];
+    third.on('message', d => refused.push(JSON.parse(String(d))));
+    first.send(Buffer.alloc(4800));
+    await new Promise(r => third.on('open', r));
+    const fourth = new WebSocket(url, { headers });
+    const told: any[] = [];
+    fourth.on('message', d => told.push(JSON.parse(String(d))));
+    await new Promise(r => fourth.on('close', r));
+    assert.equal(told[0].type, 'error');
+    assert.match(told[0].message, /Dictation is busy: 2 dictations are already going/);
+    assert.equal(told.at(-1).type, 'done');
+
+    // The first ends when it says so, with all it heard.
+    first.send(JSON.stringify({ type: 'stop' }));
+    await new Promise(r => first.on('close', r));
+    assert.deepEqual(got.slice(-2), [{ type: 'final', text: 'heard 9600 bytes' }, { type: 'done' }]);
+    third.close();
+    assert.ok(refused.every(m => m.type !== 'error'), 'the third had a slot');
+  } finally { server.close(); }
+});
