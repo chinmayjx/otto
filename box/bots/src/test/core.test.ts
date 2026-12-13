@@ -8,13 +8,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { type Channel, type Command, type Id, type Incoming, Stale } from '../channel.js';
+import { type Channel, type Command, type Id, type Incoming, Stale, type TurnEvent } from '../channel.js';
 import type { BotConfig } from '../config.js';
 import { Bot } from '../core.js';
 import type { Agent, AgentEvents, AgentOptions, Provider } from '../provider.js';
 
 class FakeChannel implements Channel {
   constructor(public kind = 'fake', public owned = true) {}
+  follow?: (e: TurnEvent) => boolean;
   label = 'Fake';
   formatting = 'Markdown shows as is.';
   handle: string | null = null;
@@ -55,9 +56,12 @@ class FakeAgent implements Agent {
   stop() { this.running = false; }
 }
 
-function setup({ owner, voice, ...config }: Partial<BotConfig> & { owner?: Id; voice?: boolean } = {}) {
+function setup({ owner, voice, follow, ...config }: Partial<BotConfig> & { owner?: Id; voice?: boolean; follow?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-bots-test-'));
   const channel = new FakeChannel();
+  const events: TurnEvent[] = [];
+  // A channel that follows turns, as Telegram does: it shows text from a turn its own message went into.
+  if (follow) channel.follow = (e: TurnEvent) => { events.push(e); return e.type === 'text'; };
   const speaker = new FakeChannel('speaker', false);
   let agent!: FakeAgent;
   const provider: Provider = { label: 'Agent', toolName: t => `x_${t}`, create: (o, e) => (agent = new FakeAgent(o, e)) };
@@ -74,7 +78,7 @@ function setup({ owner, voice, ...config }: Partial<BotConfig> & { owner?: Id; v
   });
   const msg = (text: string, from: Id = 42, attachments: Incoming['attachments'] = []) => bot.onMessage('fake', { chat: 7, from, text, attachments });
   const said = (text: string, record = false) => bot.onMessage('speaker', { chat: 'user', from: 'user', text, attachments: [], record });
-  return { dir, channel, speaker, bot, msg, said, logs, agent: () => agent, file: () => file };
+  return { dir, channel, speaker, bot, msg, said, logs, events, agent: () => agent, file: () => file };
 }
 
 /** A message as the agent gets it. */
@@ -276,7 +280,7 @@ test('two channels: messages tagged, replies by channel, each channel answered, 
   assert.equal((await tool(t.dir, { kind: 'message', channel: 'speaker', text: 'heard you' })).status, 200);
   assert.deepEqual(t.speaker.texts(), ['heard you']);
   t.agent().events.result({ error: false, text: '' });
-  assert.match(t.agent().writes.at(-1)!, /without replying on fake, and/, 'reminded about the channel left unanswered only');
+  assert.match(t.agent().writes.at(-1)!, /without replying on fake\. The user sees only/, 'reminded about the channel left unanswered only');
   t.agent().events.result({ error: false, text: '' });
   assert.deepEqual(t.channel.texts(), ["⚠️ Otto didn't reply."]);
   assert.deepEqual(t.speaker.texts(), ['heard you']);
@@ -377,5 +381,47 @@ test("a reply the channel holds back comes back to the agent's tool, and counts 
   t.agent().events.result({ error: false, text: '' });
   assert.equal(t.agent().writes.length, 1, 'no reminder: sending nothing more is a fine answer');
   assert.deepEqual(t.speaker.texts(), []);
+  t.bot.stop();
+});
+
+test('a channel that follows turns gets their events: the messages taken in, text, tools, the end', async () => {
+  const t = setup({ owner: 42, voice: true, follow: true });
+  await t.bot.start();
+  assert.match(t.agent().options.instructions, /- fake \(Fake\): Markdown shows as is\. On Fake, your text in a turn that a Fake message started is shown there/);
+  assert.doesNotMatch(t.agent().options.instructions, /- speaker \(Fake\): Markdown shows as is\. On/, 'only the channel that follows');
+  const e = t.agent().events;
+
+  await t.msg('hi');
+  e.taken!(w('hi'));
+  e.tool!({ id: 't1', name: 'Bash', phase: 'start', detail: 'look' });
+  e.tool!({ id: 't1', name: '', phase: 'end' });
+  e.text!('Hello.');
+  e.taken!('something never written'); // not ours: nothing
+  await t.said('and by voice');
+  e.taken!(w('and by voice', 'speaker'));
+  e.result({ error: false, text: 'Hello.' });
+  assert.deepEqual(t.events, [
+    { type: 'start', turn: 1 },
+    { type: 'input', turn: 1, kind: 'fake', label: 'Fake', chat: 7 },
+    { type: 'tool', turn: 1, id: 't1', name: 'Bash', phase: 'start', detail: 'look' },
+    { type: 'tool', turn: 1, id: 't1', name: '', phase: 'end' },
+    { type: 'text', turn: 1, text: 'Hello.' },
+    { type: 'input', turn: 1, kind: 'speaker', label: 'Fake', chat: 'user' },
+  ], 'the voice message went into the same turn; the turn waits for its reply');
+  assert.equal(t.channel.sent.length, 0, 'the shown text was the reply on the channel: no reminder, no notice for it');
+  assert.match(t.agent().writes.at(-1)!, /without replying on speaker/);
+
+  // The reminder is the bot's own input; once answered, the turn ends.
+  e.taken!(t.agent().writes.at(-1)!);
+  assert.equal((await tool(t.dir, { kind: 'message', channel: 'speaker', text: 'ok' })).status, 200);
+  e.result({ error: false, text: '' });
+  assert.deepEqual(t.events.slice(6), [{ type: 'input', turn: 1, kind: 'bot', label: 'bot', chat: null }, { type: 'end', turn: 1 }]);
+
+  // A message taken in while idle starts the next turn.
+  await t.msg('again');
+  e.taken!(w('again'));
+  assert.deepEqual(t.events.slice(8, 10), [{ type: 'start', turn: 2 }, { type: 'input', turn: 2, kind: 'fake', label: 'Fake', chat: 7 }]);
+  await t.msg('/stop');
+  assert.deepEqual(t.events.at(-1), { type: 'end', turn: 2 });
   t.bot.stop();
 });

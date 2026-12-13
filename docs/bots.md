@@ -8,7 +8,7 @@ the turn in progress. Only one account, the owner, can use a bot; it ignores eve
 
 Every message reaches the agent tagged with its channel (`<message channel="telegram">…</message>`), and the agent
 replies with `send_message(channel, text)`, following that channel's rules: Markdown for Telegram, plain speakable
-sentences for the voice.
+sentences for the voice. On Telegram the reply to your message is shown as the agent writes it instead (below).
 
 ## Setup
 
@@ -32,6 +32,17 @@ sentences for the voice.
 - `/new`: a new conversation.
 - `/stop`: stop the agent; the next message resumes the same conversation.
 - `/status`: the session, the folder, and whether it's working.
+
+**The reply as it's written.** A Telegram message's reply is one Telegram message that grows: the agent's first
+block of text arrives as a new message (the notification that it's answering), and each later block, its remarks
+between tools included, is added by editing it (edits don't notify). While a tool has run more than 25 s the last
+line says so (`working: Bash (Run the tests) · 45 s`), until it ends. Past Telegram's 4096 characters it goes on in a
+new message, sent silently. If a message from another channel (a voice call) is taken into the same turn, the
+Telegram message ends with `— interrupted by Otto voice`, and the agent finishes the Telegram reply, if it still
+owes one, with `send_message`. When a reply that went on for more than 10 s ends, the Otto app shows a notification
+that it's done, which opens the bot's chat when tapped. `send_message` on Telegram stays for everything else: news
+of the agent's own, schedules' results, files. Both times are settings of the bot's Telegram channel, in seconds:
+`progressAfter` and `finishedAfter` (0: no notification) in `~/.config/otto/bots/<name>.json`.
 
 Photos and files you send are saved on the box (`~/.local/state/otto/bots/<name>/files`) and handed to the agent by
 path.

@@ -37,7 +37,12 @@ let TIMEZONE: string = otto.schedules?.timezone ?? 'Asia/Kolkata';
 try { checkZone(TIMEZONE); } catch { console.error(`config: [schedules] timezone "${TIMEZONE}" isn't a time zone; using Asia/Kolkata`); TIMEZONE = 'Asia/Kolkata'; }
 
 const CHANNELS: Record<string, (c: BotConfig['channels'][string], log: (m: string) => void, name: string) => Channel> = {
-  telegram: (c, log) => new Telegram(String(c.token), log),
+  // The live reply's settings are the channel's own: progressAfter, finishedAfter (seconds).
+  telegram: (c, log) => new Telegram(String(c.token), log, {
+    progressAfter: typeof c.progressAfter === 'number' ? c.progressAfter : undefined,
+    finishedAfter: typeof c.finishedAfter === 'number' ? c.finishedAfter : undefined,
+    notify: (text, username) => notifyPhone(text, 'otto-bots', { telegram: username }),
+  }),
   [VOICE]: (c, log, name) => new Voice(c, { notify: text => notify(RELAY_PORT, text), log, history: History.in(stateDir(name)),
     // The running config holds the change already: the file gets the same, so a reload sees nothing to restart for.
     save: v => save(name, { ...load(name), channels: { ...load(name).channels, [VOICE]: v } }) }),
@@ -67,7 +72,10 @@ const bots = new Map<string, Running>();
 
 /** The bot with the voice channel, if one is running with it. */
 function assistant() {
-  for (const [name, r] of bots) if (r.voice) return { bot: name, agent: PROVIDERS[r.config.agent ?? 'claude']?.label ?? '?', voice: r.voice };
+  for (const [name, r] of bots) {
+    if (r.voice) return { bot: name, agent: PROVIDERS[r.config.agent ?? 'claude']?.label ?? '?', voice: r.voice,
+      telegram: r.bot?.handle('telegram')?.replace(/^@/, '') ?? null };
+  }
   return null;
 }
 
@@ -160,8 +168,8 @@ async function assign(name: string) {
 }
 
 /** A phone notification, in the notify channel's log too. */
-async function notifyPhone(text: string, by: string) {
-  await notify(RELAY_PORT, text);
+async function notifyPhone(text: string, by: string, o: { telegram?: string } = {}) {
+  await notify(RELAY_PORT, text, o);
   logChannel('notify', { dir: 'out', by, text });
 }
 
