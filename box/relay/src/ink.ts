@@ -46,7 +46,7 @@ const HOLD_MS = 75_000;
 const ARTS = 40, MAX_DOC = 2_000_000;
 /** PDF and office pages shown as images: at most this many, this wide (the Kindle's text column; box/device/src/pages.ts). */
 const MAX_PAGES = 80, PAGE_W = 718;
-const VERSION = '9';
+const VERSION = '12';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
@@ -55,10 +55,13 @@ const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
 
 /** Escaped text with **bold**, `code`, [links](…) and bare https:// links. */
 function inline(text: string): string {
-  let t = esc(text);
+  // HTML a doc writes itself: <a href> becomes a Markdown link (so only http and #links survive), comments and
+  // empty <a id> targets go (the block level keeps those targets); anything else stays escaped, as text
+  let t = esc(text.replace(/<!--.*?-->/g, '').replace(/<a\s+(?:id|name)="[^"]*"\s*><\/a>/gi, '')
+    .replace(/<a\s+[^>]*?href="([^"]*)"[^>]*>([^<\]\n]*)<\/a>/gi, (_m, url, label) => `[${label}](${url})`));
   const kept: string[] = [];
   const keep = (piece: string) => { kept.push(piece); return `\u0000${kept.length - 1}\u0000`; };
-  const a = (url: string, label: string) => (/^https?:\/\//.test(url) ? `<a href="${url.replace(/"/g, '&quot;')}">${label}</a>` : `<u>${label}</u>`);
+  const a = (url: string, label: string) => (/^(https?:\/\/|#[^\s"<>]+$)/.test(url) ? `<a href="${url.replace(/"/g, '&quot;')}">${label}</a>` : `<u>${label}</u>`);
   t = t.replace(/`([^`\n]+)`/g, (_m, c) => keep(`<code>${c}</code>`));
   t = t.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (_m, label, url) => keep(a(url, label)));
   t = t.replace(/https?:\/\/[^\s<>"')\]]+/g, m => keep(a(m, m)));
@@ -80,14 +83,28 @@ function table(rows: string[][], header: boolean): string {
   return body.map(r => `<p class="rowcard"><b>${inline(r[0])}</b>${r.slice(1).map((c, j) => (c ? `<br>${head?.[j + 1] ? inline(head[j + 1]) + ': ' : ''}${inline(c)}` : '')).join('')}</p>`).join('');
 }
 
+/** A heading's anchor as GitHub makes it: plain text, lower case, punctuation gone, spaces as dashes. */
+export const slug = (h: string) => h.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').toLowerCase()
+  .replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
+
 /** Paragraphs, bullets, numbered lists, headings, code blocks, tables (cards when too wide). Everything escaped first. */
 export function markdown(text: string): string {
-  const out: string[] = [], lines = text.replace(/\r/g, '').split('\n');
+  const out: string[] = [], seen = new Map<string, number>(), lines = text.replace(/\r/g, '').split('\n');
   let para: string[] = [], items: string[] = [], kind: string | null = null;
   const flushPara = () => { if (para.length) out.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; };
   const flushList = () => { if (items.length) out.push(`<${kind}>${items.map(x => `<li>${inline(x)}</li>`).join('')}</${kind}>`); items = []; kind = null; };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i], s = line.trim();
+    let m: RegExpExecArray | null;
+    if (s.startsWith('<!--')) { // a comment, over as many lines as it takes: nothing shown
+      for (; i < lines.length && !lines[i].includes('-->'); i++);
+      continue;
+    }
+    if ((m = /^<a\s+(?:id|name)="([^"]+)"\s*><\/a>$/i.exec(s))) { // a doc's own jump target
+      flushPara(); flushList();
+      out.push(`<span data-a="${esc(m[1].toLowerCase())}"></span>`);
+      continue;
+    }
     if (s.startsWith('```')) {
       flushPara(); flushList();
       const block: string[] = [];
@@ -106,7 +123,13 @@ export function markdown(text: string): string {
       out.push(table(rows, header));
     } else if (/^#{1,6}\s/.test(s)) {
       flushPara(); flushList();
-      out.push(`<p><b>${inline(s.replace(/^#+/, '').trim())}</b></p>`);
+      const h = s.replace(/^#+/, '').trim();
+      // data-a, not id (a heading named "text" would clash with the page's own ids): the doc's #links find it
+      let a = slug(h);
+      const n = seen.get(a) || 0;
+      seen.set(a, n + 1);
+      if (n) a += '-' + n;
+      out.push(`<p data-a="${esc(a)}"><b>${inline(h)}</b></p>`);
     } else if (/^[-*]\s/.test(s) || /^\d+[.)]\s/.test(s)) {
       flushPara();
       const k = /^[-*]/.test(s) ? 'ul' : 'ol';
@@ -394,7 +417,7 @@ function read(req: http.IncomingMessage): Promise<Buffer> {
 }
 
 const chatBody = (mic: boolean) => `<div class="page" id="page"><div class="flow" id="flow"><p class="note">Loading&hellip;</p></div></div>
-<div class="split" id="split"><div class="bar"><button id="artback">&#8249; Back</button><button id="artx">&#215;</button><span id="arttitle"></span></div>
+<div class="split" id="split"><div class="bar"><button id="artback">&#8249; Back</button><button id="artx">&#215;</button><button id="arttop">&#8593; Top</button><span id="arttitle"></span></div>
 <div class="artpage" id="artpage"><div class="flow" id="artflow"></div></div></div>
 
 <div class="reply" id="reply"><table><tr>
