@@ -76,4 +76,13 @@ unlocked with Otto's handle showing; otherwise the request fails saying so.
 
 Only one machine on a hub may serve `dictation`: the relay uses the first it finds.
 
-Not there yet: stopping a turn, starting a chat, artifacts.
+## Artifacts
+
+The doc button beside ☰ opens the artifact hub's list in a pane over the chat (the hub asks the machine that
+forwards `artifacts`, as `x-otto-from: kindle`). Markdown and text are paged in the page itself; images come through
+`/artimg/<id>/<n>`. PDFs, and office files through their `preview.pdf`, are shown as page images: `/artpg/<id>/<n>/<page>.png`
+goes to that machine's `/artifact-pages/…`, which fetches the PDF once and renders each page on demand with `pdftoppm`
+(greyscale, 718 px wide, at most 80 pages), cached under `~/.cache/otto/artifact-pages` for 30 days. HTML and other files
+only get a note for now.
+
+Not there yet: starting a chat.

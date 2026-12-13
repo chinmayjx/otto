@@ -69,6 +69,7 @@ import { lockState, unlock, verify } from './unlock.js';
 import { run } from './exec.js';
 import { serveFiles } from './files.js';
 import { serveForward } from './forward.js';
+import { servePages } from './pages.js';
 import { status } from './status.js';
 import { listApps, listWindows, windowAction } from './windows.js';
 import { attachTerminal } from './terminal.js';
@@ -125,6 +126,7 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
     };
     try {
       if (serveForward(req, res, config.forward, log)) return;
+      if (servePages(req, res, config.forward.artifacts, log)) return; // for the hub's Kindle pages (pages.ts)
       if (config.files && serveFiles(req, res)) return;
       if (u.pathname === '/status' && config.status) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
