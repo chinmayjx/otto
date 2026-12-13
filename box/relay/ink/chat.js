@@ -233,6 +233,9 @@
     var t = text.value.replace(/^\s+|\s+$/g, '');
     if (sending || !t) return;
     sending = true;
+    // A dictation still going would write what it heard back into the box: sending ends it, and anything it
+    // hears after is dropped (its late answers see mic changed and go)
+    if (mic) { if (mic.id && !mic.stopping) request('POST', '/api/mic/' + mic.id + '/stop', {}, function () {}); micEnd(''); }
     // Shown at once, greyed, below the chat; it goes when the chat itself brings the message back.
     var q = document.createElement('div');
     q.className = 'msg me queued';
