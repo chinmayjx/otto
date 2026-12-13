@@ -244,7 +244,7 @@
       if (stopping) return;
       stopping = true;
       label();
-      request('POST', CHAT + '/stop', {}, function (code, body) {
+      request('POST', chat + '/stop', {}, function (code, body) {
         stopping = false;
         if (code === 200) {
           if (!JSON.parse(body).stopped) toast('Nothing was running.');
