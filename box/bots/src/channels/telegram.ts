@@ -5,7 +5,7 @@ import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import type { Channel, Command, Id, Incoming, TurnEvent } from '../channel.js';
+import type { Channel, Id, Incoming, TurnEvent } from '../channel.js';
 import { html } from './telegram-html.js';
 import { Live } from './telegram-live.js';
 
@@ -199,7 +199,9 @@ export class Telegram implements Channel {
     await this.call('sendChatAction', { chat_id: chat, action: 'typing' });
   }
 
-  async setCommands(commands: Command[]): Promise<void> {
-    await this.call('setMyCommands', { commands });
+  /** No command list, and the menu button back to Telegram's default, which with no commands shows nothing. */
+  async clearCommands(): Promise<void> {
+    await this.call('deleteMyCommands', {});
+    await this.call('setChatMenuButton', { menu_button: { type: 'default' } });
   }
 }

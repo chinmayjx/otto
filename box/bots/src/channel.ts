@@ -1,5 +1,5 @@
 // A chat channel: where a bot meets its user (Telegram, Otto's voice). A channel only moves messages: it receives
-// them, sends text and files, shows that the bot is working, and lists the bot's commands. Who may talk to the bot,
+// them, sends text and files, shows that the bot is working. Who may talk to the bot,
 // and what happens to a message, is the core's business (core.ts). A bot can have several channels, all of them one
 // conversation: each message reaches the agent tagged with its channel's kind, and the agent names the channel it
 // replies on.
@@ -85,7 +85,9 @@ export interface Channel {
   /** The agent's turn has ended (it's idle until the next message). For a channel that waits on the agent's whole
    * turn, like a voice call keeping its hand-off open. */
   idle?(): void;
-  setCommands(commands: Command[]): Promise<void>;
+  /** Takes away any list of the bot's commands the channel shows (Telegram's Menu button): the commands still work
+   * when typed. */
+  clearCommands?(): Promise<void>;
   /** For a channel that shows the agent's turn as it goes (Telegram): every turn's events, from the core. Returns
    * true for a text event it shows, which counts as the agent's reply on this channel. A channel that has this
    * gets `followingRule` in its part of the agent's instructions. */
