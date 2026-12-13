@@ -7,6 +7,9 @@ import { itemHtml, markdown } from '../ink.js';
 test('Markdown: escaped first, then bold, code, links, lists, code blocks', () => {
   assert.equal(markdown('a <b>&</b> **bold** `x<y`'), '<p>a &lt;b&gt;&amp;&lt;/b&gt; <b>bold</b> <code>x&lt;y</code></p>');
   assert.equal(markdown('- one\n- two\n\n1. first'), '<ul><li>one</li><li>two</li></ul><ol><li>first</li></ol>');
+  // nested as indented, back out by any amount, a numbered list inside bullets
+  assert.equal(markdown('- a\n  - b\n    - c\n  - d\n- e\n  1. f\n  2. g\n- h'),
+    '<ul><li>a<ul><li>b<ul><li>c</li></ul></li><li>d</li></ul></li><li>e<ol><li>f</li><li>g</li></ol></li><li>h</li></ul>');
   assert.equal(markdown('```js\n<script>\n```'), '<pre>&lt;script&gt;</pre>');
   assert.equal(markdown('[site](https://example.com/a"b) [local](javascript:alert(1))'), '<p><a href="https://example.com/a&quot;b">site</a> <u>local</u>)</p>');
   assert.equal(markdown('## Title'), '<p data-a="title"><b>Title</b></p>');
