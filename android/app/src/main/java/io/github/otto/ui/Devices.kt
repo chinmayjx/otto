@@ -364,10 +364,13 @@ class DevicesModel(private val ctx: Context) {
     /** The machines whose chats are listed: online ones that have chats. */
     private fun chatMachines(ds: List<DeviceItem>) = ds.filter { it.online && it.isMachine && it.hasChats && "claude" in it.agents }.map { it.name }
 
-    /** Every listed machine's chats (all those known, before the machines are). */
+    /**
+     * Every listed machine's chats (all those known, before the machines are). Not the ones that run only on their
+     * machine (no link: a terminal's Claude, a script's run): they can't be opened from here, so they aren't listed.
+     */
     private fun merged(): List<ChatItem> {
         val on = chatMachines(devices).toSet()
-        return got.filterKeys { devices.isEmpty() || it in on }.values.flatten()
+        return got.filterKeys { devices.isEmpty() || it in on }.values.flatten().filter { it.url != null }
     }
 
     /**
@@ -744,7 +747,7 @@ fun ChatsScreen(model: DevicesModel) {
         val keys = theirs.map { model.key(it) }.toSet()
         // A machine's find carries the chat's state as of the search; the list's is newer
         (theirs.map { f -> model.chats.firstOrNull { model.key(it) == model.key(f) }?.copy(match = f.match, snippet = f.snippet) ?: f } +
-            here.filter { model.key(it) !in keys }).filter(mine).sortedByDescending { it.lastActive }
+            here.filter { model.key(it) !in keys }).filter { mine(it) && it.url != null }.sortedByDescending { it.lastActive }
     }
     Box(Modifier.fillMaxSize()) {
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
