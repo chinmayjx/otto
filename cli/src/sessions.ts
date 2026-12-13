@@ -333,17 +333,6 @@ export async function stopSession(query: string, agent?: string): Promise<Stoppe
   return { session: s, stopped: r.stopped, detail: r.detail };
 }
 
-/**
- * Why this caller may not stop chats, or null when it may: only the user's own surfaces stop turns (the app, the
- * Kindle, their terminal). A command run by an agent, in a chat, has that chat's id (the same that heads its
- * messages, session()); a terminal the user typed into has none.
- */
-export function stopRefusal(config: Config): string | null {
-  const me = session(config);
-  const inAgent = me.id !== 'default' || !!(process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || process.env.ANTIGRAVITY_CONVERSATION_ID);
-  return inAgent ? "only the user stops a chat's turn (the app, the Kindle, their terminal); a chat can't stop another's. Ask the user, or send it a message instead" : null;
-}
-
 /** Sends text to the session `query` means, headed with who sent it; where it went, and how. */
 export async function sendToSession(config: Config, query: string, text: string) {
   return deliver(query, `${header(sender(config))}\n\n${text}`);
@@ -502,6 +491,14 @@ export async function openProvided(agent: string, id: string): Promise<{ chat: s
   return { chat: id, cwd: r.cwd ?? '', url: String(r.url), how: String(r.how ?? 'opened') };
 }
 
+/**
+ * Restarts the servers Claude gave up on (its server quits after ~10 minutes offline, deleting its pointer) once
+ * claude.ai answers again, each as its own device with the chats it served: for the device daemon, every minute.
+ */
+export async function reviveServers(): Promise<{ env: string; cwd: string; how: string }[]> {
+  return (await (servers() as Promise<any>)).revive();
+}
+
 /** Stops one, and its chats' Claudes with it. */
 export async function stopServer(cwd: string): Promise<Server> { return (await servers()).stop(home(cwd)); }
 
@@ -629,8 +626,12 @@ export async function sessions(config: Config, cmd: string | undefined, a: Args,
     case 'stop': {
       const chat = a._.join(' ').trim();
       if (!chat) throw new OttoError('which chat? otto sessions stop [--device D] [--agent A] <id|name>');
-      const refused = stopRefusal(config);
-      if (refused) throw new OttoError(refused);
+      // Chats may stop each other's turns (the user's call, 2026-12-13); a chat stopping itself would cut off this very
+      // command's turn, so that's refused.
+      const me = session(config).id;
+      if (me !== 'default' && chat === me && (!device || device === config.device)) {
+        throw new OttoError("that's this chat: a chat can't stop its own turn");
+      }
       const agent = a.agent ? String(a.agent) : undefined;
       const r = device && device !== config.device
         ? await (await relay(config, 'POST', `/devices/${encodeURIComponent(device)}/sessions/stop`, { chat, agent })).json()

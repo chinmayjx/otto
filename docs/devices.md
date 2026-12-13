@@ -34,7 +34,7 @@ otto devices                                   # each machine: online or not, si
 otto sessions list --device lenovo             # that machine's chats
 otto sessions list --device all                # every online machine's
 otto sessions send --device lenovo <chat> "…"   # a message into one, live (or continued in the background)
-otto sessions stop --device lenovo <chat>      # stops its running turn, keeps the chat (the user only: refused in a chat)
+otto sessions stop --device lenovo <chat>      # stops its running turn, keeps the chat
 otto sessions start --device lenovo [--agent codex] --cwd ~/code/app "…"   # a new chat there, in the agent's app
                                                # (--trust: a folder Claude Code doesn't trust yet, on the user's say-so)
 otto exec --device lenovo -- 'ls ~/code'        # a command there: its output here, its exit code otto's
@@ -44,8 +44,8 @@ otto exec --device lenovo -- 'ls ~/code'        # a command there: its output he
 context: Claude Code through claude.ai's interrupt (a Remote Control chat; a chat only in a terminal gets Esc in its
 tmux pane, else it's refused), Codex with its app-server's `turn/interrupt`, Antigravity with its language server's
 `CancelCascadeInvocation`, a provider with its `stop` verb. A chat that wasn't working says "nothing was running".
-Only the user's surfaces stop turns (the app, the Kindle pages, a terminal they typed into): run from an agent's chat
-it's refused. A request the stopped chat owes (`--require-response`) stays open; its reminders wait until the chat
+The user (the app, the Kindle pages, a terminal) and chats alike may stop a chat's turn; a chat can't stop its own.
+A request the stopped chat owes (`--require-response`) stays open; its reminders wait until the chat
 works again, so a stop isn't undone by a reminder.
 
 `otto exec` runs `bash -lc '<command>'` on that machine (in its home, or `--cwd`), for 60 s unless `--timeout` says
