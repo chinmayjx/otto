@@ -278,7 +278,8 @@
   function micShow(d) {
     var said = d.text + (d.draft ? (d.text ? ' ' : '') + d.draft : '');
     var t = mic.base + (mic.base && said ? ' ' : '') + said;
-    if (text.value !== t) { text.value = t; grow(); }
+    // The newest words in view: a box past six lines scrolls, and dictation adds at its end
+    if (text.value !== t) { text.value = t; grow(); text.scrollTop = text.scrollHeight; }
     if (d.state === 'listening' && !mic.stopping) micLabel('Stop', true);
     if (d.state === 'failed') return micEnd(d.why || 'Dictation failed');
     if (d.state === 'done') return micEnd(said ? '' : 'Nothing was heard');
