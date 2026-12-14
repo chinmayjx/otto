@@ -98,34 +98,54 @@
     remember();
     artTitle(v === 'home' ? 'Artifacts' : '');
     split.className = v === 'home' ? 'split home' : 'split'; // the list has only × (Back would just hide)
-    artflow.innerHTML = '<p class="note">Loading&hellip;</p>';
     split.style.display = 'block';
     artpage.scrollTop = 0;
+    var hit = artKept(v);
+    if (hit) artRender(v, 200, hit, true); else artflow.innerHTML = '<p class="note">Loading&hellip;</p>';
     label();
     layout(false);
+    // Asked again even when kept (a doc can get a new version): redrawn only if it changed, where you were
     request('GET', v === 'home' ? '/api/arts' : '/api/art/' + v, null, function (code, body) {
       if (art !== v) return; // moved on meanwhile
-      if (code !== 200) {
-        artflow.innerHTML = '<p class="note">Couldn\'t load: ' + why(code, body).replace(/</g, '&lt;') + '</p>';
-      } else if (v === 'home') {
-        artflow.innerHTML = '';
-        var list = JSON.parse(body).arts;
-        for (var i = 0; i < list.length; i++) artflow.appendChild(artRow(list[i]));
-        if (!list.length) artflow.innerHTML = '<p class="note">No artifacts yet.</p>';
-      } else {
-        var d = JSON.parse(body);
-        artTitle(d.title);
-        artflow.innerHTML = '<div class="msg doc">' + d.html + '</div>';
-        // An image without a size in the page moves what's below it once it loads: the pages are counted again then
-        var ims = artflow.getElementsByTagName('img');
-        for (var k = 0; k < ims.length; k++) if (!ims[k].getAttribute('height')) ims[k].onload = function () { layout(false); };
-      }
-      layout(false);
-      if (code === 200) {
-        artpage.scrollTop = Math.min(artPos(v), artEnd);
-        artShown = v;
-      }
+      if (hit && (code !== 200 || body === hit)) return; // what's shown is current, or can't be checked now
+      if (code === 200) artKeep(v, body);
+      artRender(v, code, body, !hit);
     });
+  }
+  // The last few artifacts opened (and the list), as the hub sent them: opening one again shows it at once
+  var ARTS_KEPT = 10, ART_KEPT_MAX = 400000, artKeptList = []; // [{v, body}], newest first; a huge doc isn't kept
+  function artKept(v) {
+    for (var i = 0; i < artKeptList.length; i++) if (artKeptList[i].v === v) return artKeptList[i].body;
+    return null;
+  }
+  function artKeep(v, body) {
+    for (var i = 0; i < artKeptList.length; i++) if (artKeptList[i].v === v) { artKeptList.splice(i, 1); break; }
+    if (body.length > ART_KEPT_MAX) return;
+    artKeptList.unshift({v: v, body: body});
+    if (artKeptList.length > ARTS_KEPT + 1) artKeptList.pop(); // + 1: the list
+  }
+  function artRender(v, code, body, first) {
+    var top = artpage.scrollTop;
+    if (code !== 200) {
+      artflow.innerHTML = '<p class="note">Couldn\'t load: ' + why(code, body).replace(/</g, '&lt;') + '</p>';
+    } else if (v === 'home') {
+      artflow.innerHTML = '';
+      var list = JSON.parse(body).arts;
+      for (var i = 0; i < list.length; i++) artflow.appendChild(artRow(list[i]));
+      if (!list.length) artflow.innerHTML = '<p class="note">No artifacts yet.</p>';
+    } else {
+      var d = JSON.parse(body);
+      artTitle(d.title);
+      artflow.innerHTML = '<div class="msg doc">' + d.html + '</div>';
+      // An image without a size in the page moves what's below it once it loads: the pages are counted again then
+      var ims = artflow.getElementsByTagName('img');
+      for (var k = 0; k < ims.length; k++) if (!ims[k].getAttribute('height')) ims[k].onload = function () { layout(false); };
+    }
+    layout(false);
+    if (code === 200) {
+      artpage.scrollTop = Math.min(first ? artPos(v) : top, artEnd);
+      artShown = v;
+    }
   }
   function artRow(a) {
     var r = document.createElement('a');
@@ -599,19 +619,45 @@
       return false;
     }
   };
+  // The last few chats opened stay on the page, as they were (their messages, where you were): going back to one
+  // shows it at once, and its first check asks only for what came after (usually a few bytes: nothing new).
+  var CHATS_KEPT = 10, kept = {}, keptOrder = []; // by API path; keptOrder newest first
+  function keepChat() {
+    if (!cursor) return; // never loaded: nothing to keep
+    var f = document.createDocumentFragment();
+    while (flow.firstChild) f.appendChild(flow.firstChild);
+    var hc = document.getElementById('hintctx');
+    kept[chat] = {f: f, cursor: cursor, state: state, title: title, seen: seen, older: older, olderEl: olderEl,
+      statusEl: statusEl, statusMsg: statusMsg, queued: queued, top: page.scrollTop, line: hc.getAttribute('data-t') || ''};
+    for (var i = 0; i < keptOrder.length; i++) if (keptOrder[i] === chat) { keptOrder.splice(i, 1); break; }
+    keptOrder.unshift(chat);
+    while (keptOrder.length > CHATS_KEPT) delete kept[keptOrder.pop()];
+  }
   function openChat(c) {
+    keepChat();
     chat = c.api;
     gen++;
-    cursor = ''; state = ''; title = ''; sending = false; inflight = false; again = false;
-    queued = []; seen = {}; older = null; olderEl = null; statusEl = null; statusMsg = '';
-    flow.innerHTML = '<p class="note">Loading&hellip;</p>';
+    var k = kept[chat];
+    delete kept[chat]; // on screen now; kept again when you leave it
+    for (var i = 0; i < keptOrder.length; i++) if (keptOrder[i] === chat) { keptOrder.splice(i, 1); break; }
+    sending = false; inflight = false; again = false;
+    if (k) {
+      cursor = k.cursor; state = k.state; title = k.title; seen = k.seen; older = k.older; olderEl = k.olderEl;
+      statusEl = k.statusEl; statusMsg = k.statusMsg; queued = k.queued;
+      flow.innerHTML = '';
+      flow.appendChild(k.f);
+    } else {
+      cursor = ''; state = ''; title = '';
+      queued = []; seen = {}; older = null; olderEl = null; statusEl = null; statusMsg = '';
+      flow.innerHTML = '<p class="note">Loading&hellip;</p>';
+    }
     text.value = draft();
-    document.title = c.title;
-    setHint('hintname', c.title);
-    setHint('hintctx', '');
+    document.title = title || c.title;
+    setHint('hintname', title || c.title);
+    setHint('hintctx', k ? k.line : '');
     if (window.history && history.replaceState) history.replaceState(null, '', c.path);
     grow();
-    layout();
+    if (k) { layout(false); page.scrollTop = Math.min(k.top, end); label(); } else layout();
     changed = touched = new Date().getTime();
     paused = false;
     poll();
