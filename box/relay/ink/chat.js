@@ -579,6 +579,8 @@
     view = 'list';
     clearTimeout(timer); timer = null; // the chat waits, unasked, until it's on screen again
     hideToast();
+    // where you were, read before the pane hides (a hidden pane forgets it): at the end, or how far down
+    if (page.style.display !== 'none') leftAt = {top: page.scrollTop, end: page.scrollTop >= end - 2};
     page.style.display = reply.style.display = 'none';
     listEl.style.display = 'block';
     document.title = 'Chats';
@@ -593,7 +595,7 @@
     if (c.api !== chat) return openChat(c);
     document.title = title || 'Chat';
     if (window.history && history.replaceState) history.replaceState(null, '', c.path);
-    layout(false);
+    backTo(leftAt);
     changed = touched = new Date().getTime();
     paused = false;
     poll();
@@ -622,13 +624,18 @@
   // The last few chats opened stay on the page, as they were (their messages, where you were): going back to one
   // shows it at once, and its first check asks only for what came after (usually a few bytes: nothing new).
   var CHATS_KEPT = 10, kept = {}, keptOrder = []; // by API path; keptOrder newest first
+  var leftAt = null; // where the chat on the page was scrolled when the list covered it: {top, end}
+  function backTo(at) { // a chat shown again: at its end (and so at what's new) if you were, else where you were
+    layout(false);
+    if (at) page.scrollTop = at.end ? end : Math.min(at.top, end);
+  }
   function keepChat() {
     if (!cursor) return; // never loaded: nothing to keep
     var f = document.createDocumentFragment();
     while (flow.firstChild) f.appendChild(flow.firstChild);
     var hc = document.getElementById('hintctx');
     kept[chat] = {f: f, cursor: cursor, state: state, title: title, seen: seen, older: older, olderEl: olderEl,
-      statusEl: statusEl, statusMsg: statusMsg, queued: queued, top: page.scrollTop, line: hc.getAttribute('data-t') || ''};
+      statusEl: statusEl, statusMsg: statusMsg, queued: queued, at: leftAt, line: hc.getAttribute('data-t') || ''};
     for (var i = 0; i < keptOrder.length; i++) if (keptOrder[i] === chat) { keptOrder.splice(i, 1); break; }
     keptOrder.unshift(chat);
     while (keptOrder.length > CHATS_KEPT) delete kept[keptOrder.pop()];
@@ -657,7 +664,8 @@
     setHint('hintctx', k ? k.line : '');
     if (window.history && history.replaceState) history.replaceState(null, '', c.path);
     grow();
-    if (k) { layout(false); page.scrollTop = Math.min(k.top, end); label(); } else layout();
+    leftAt = null;
+    if (k) { backTo(k.at); label(); } else layout();
     changed = touched = new Date().getTime();
     paused = false;
     poll();
