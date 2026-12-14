@@ -46,7 +46,7 @@ const HOLD_MS = 75_000;
 const ARTS = 40, MAX_DOC = 2_000_000;
 /** PDF and office pages shown as images: at most this many, this wide (the Kindle's text column; box/device/src/pages.ts). */
 const MAX_PAGES = 80, PAGE_W = 718;
-const VERSION = '13';
+const VERSION = '14';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: unknown) => esc(s).replace(/"/g, '&quot;');
