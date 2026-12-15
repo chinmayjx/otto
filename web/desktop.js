@@ -156,9 +156,9 @@ export async function desktop({ device = '', box = '' } = {}) {
       connect();
     }, () => {});
   }
-  // A Mac's lock screen: unlocked with the owner's fingerprint (the app asks for it; the Mac types its own password:
+  // A Mac's lock screen: unlocked by the Unlock button (the app signs for it; the Mac types its own password:
   // box/device/src/unlock.ts). Looked at on each connection, on coming back to the page and every 5 s while it's shown.
-  // The fingerprint is asked for only by the Unlock button, never on its own. A check with no answer changes nothing.
+  // Only the Unlock button unlocks, never a look. A check with no answer changes nothing.
   let unlocking = false, failed = false;
   async function checkLock() {
     if (document.hidden || unlocking || gone) return;
@@ -185,7 +185,6 @@ export async function desktop({ device = '', box = '' } = {}) {
   document.addEventListener('visibilitychange', () => {
     clearTimeout(away);
     if (document.hidden) {
-      // The fingerprint prompt hides the page too while it's up: the stream stays for it.
       away = setTimeout(() => {
         if (gone || !document.hidden || unlocking) return;
         paused = true;

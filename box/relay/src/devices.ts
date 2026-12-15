@@ -45,7 +45,7 @@
 //                                             acts on one (box/device/src/windows.ts); the app only
 //   GET    /devices/<name>/desktop/apps       the apps installed there to start (POST .../windows {op: launch}); the app only
 //   GET    /devices/<name>/desktop/lock       whether its (Mac's) screen is locked; POST .../desktop/unlock with the
-//                                             phone's fingerprint-signed answer (box/device/src/unlock.ts); the app only
+//                                             phone's signed answer (box/device/src/unlock.ts); the app only
 //   any    /devices/<name>/fwd/<service>/…    a service on it, passed through (box/device/src/forward.ts); the app only
 //   WS     /devices/<name>/terminal|desktop   its terminal and its desktop (box/device/src/terminal.ts, desktop.ts): each
 //                                             WebSocket rides a pipe of its own, passed through as it is; web only
@@ -390,7 +390,7 @@ export class Devices implements DeviceCheck {
    * A machine's files and status, for the app: GET /devices/<name>/files/<list|info|raw>?path=… and /status,
    * POST /devices/<name>/rtc (the desktop page's WebRTC offer, answered by the machine), GET and POST
    * .../desktop/windows (its desktop's windows, switched, maximized, closed: box/device/src/windows.ts), GET .../desktop/lock and POST
-   * .../desktop/unlock (a Mac's lock screen, unlocked with the phone's fingerprint: box/device/src/unlock.ts; the machine
+   * .../desktop/unlock (a Mac's lock screen, unlocked from the phone's Unlock button: box/device/src/unlock.ts; the machine
    * is told the phone asks, x-otto-from: phone), and any request to
    * /devices/<name>/fwd/<service>/… (a service on that machine it passes through: on the hub's host, the artifact hub
    * and the devbox panel; box/device/src/forward.ts). Requests
