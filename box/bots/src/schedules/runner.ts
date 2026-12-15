@@ -31,6 +31,8 @@ export interface SchedulerDeps {
   wake?(device: string): Promise<string>;
   /** How long to wait for a woken device to link (ms). */
   wakeWaitMs?: number;
+  /** How often a device is asked how its run is going (ms). */
+  pollMs?: number;
 }
 
 export interface ScheduleView extends Schedule {
@@ -54,6 +56,14 @@ export class Scheduler {
   get timezone() { return this.d.timezone; }
 
   start() {
+    // Runs left going on a device when this last stopped: asked again how they went
+    for (const name of store.names()) {
+      try {
+        const s = store.load(name);
+        const last = store.runs(name).at(-1);
+        if (s?.device && !s.chat && !s.chatName && last?.status === 'running' && !this.going.has(name)) this.dispatch(name, s, last, true);
+      } catch (e: any) { this.log(name, `couldn't pick its run up again: ${e.message}`); }
+    }
     this.tick();
     this.timer = setInterval(() => this.tick(), this.d.every ?? 15_000);
   }
@@ -140,18 +150,21 @@ export class Scheduler {
   }
 
   /**
-   * A schedule aimed at a device: a new chat there (or a message to one), through the relay. A device that's down is
-   * woken when it can be, and waited for; otherwise the run fails and the user is told. The run is "ok" once the
-   * device has the work: what the chat does after is its own (it reaches the user with otto send).
+   * A schedule aimed at a device, through the relay. A device that's down is woken when it can be, and waited for;
+   * otherwise the run fails and the user is told. Then one of:
+   * - no chat named (the usual): the device runs the prompt itself, headless, with no chat in the user's list; this
+   *   side waits for how it went, and the run is what the agent made of it (ok, failed, timeout).
+   * - `chat`: a message to that chat; `chatName`: a new chat of that name. The run is "ok" once the device has the
+   *   work: what the chat does after is its own (it reaches the user with otto send).
    */
-  private dispatch(name: string, s: Schedule, run: Run): Run {
-    store.record(run);
+  private dispatch(name: string, s: Schedule, run: Run, resumed = false): Run {
+    if (!resumed) store.record(run);
     let stopped = false;
     this.going.set(name, { run, handle: { stop: () => { stopped = true; }, done: new Promise(() => {}) } as unknown as Running });
     const device = s.device!;
-    const finish = (status: Run['status'], result: string, session?: string) => {
+    const finish = (status: Run['status'], result: string, session?: string, transcript?: string) => {
       this.going.delete(name);
-      store.record({ ...run, ended: new Date(this.now()).toISOString(), status, result: result.slice(0, 2000), session });
+      store.record({ ...run, ended: new Date(this.now()).toISOString(), status, result: result.slice(0, 2000), session, transcript });
       this.log(name, `run ${run.id} ${status}: ${result.split('\n')[0].slice(0, 160)}`);
     };
     const api = async (method: string, p: string, body?: unknown) => {
@@ -160,6 +173,44 @@ export class Scheduler {
       if (!r.ok) throw new Error(text.trim() || `${p}: HTTP ${r.status}`);
       try { return JSON.parse(text); } catch { return text; }
     };
+    const at = `/devices/${encodeURIComponent(device)}`;
+    const timeoutMs = (s.timeout ?? DEFAULT_TIMEOUT_MIN) * 60_000;
+    // The device is asked how its run went until it ends or its time is up. When this scheduler is stopping (the
+    // assistant updating), the run is left going there and its record left "running": the next start picks it up.
+    const watch = async (note: string) => {
+      const poll = this.d.pollMs ?? 10_000;
+      const until = Date.parse(run.started) + timeoutMs + Math.max(60_000, 3 * poll);
+      let misses = 0;
+      for (;;) {
+        await new Promise(r => setTimeout(r, poll));
+        if (stopped) return;
+        if (this.now() > until) {
+          await api('POST', `${at}/runs/${run.id}/stop`).catch(() => {});
+          finish('timeout', `${note}no end within ${Math.round(timeoutMs / 60_000)} min on ${device}: stopped`);
+          return this.warn(name);
+        }
+        let r: any;
+        try { r = await api('GET', `${at}/runs/${run.id}`); misses = 0; } catch (e: any) {
+          // The device, or the way to it, gone for a moment (the relay restarting): asked again, for a few minutes
+          if (++misses * poll < 5 * 60_000) continue;
+          throw new Error(`${device} stopped answering about the run: ${e.message}`);
+        }
+        if (r.status === 'running') continue;
+        finish(r.status, `${note}${r.result ?? ''}`, r.session, r.transcript ? `${device}:${r.transcript}` : undefined);
+        if (r.status !== 'ok') this.warn(name);
+        return;
+      }
+    };
+    const failed = (e: any) => {
+      finish('failed', String(e.message ?? e));
+      const why = `Schedule "${name}" couldn't run on ${device}: ${e.message}`;
+      (this.d.tell ?? this.d.notify)(why).catch(err => this.log(name, `couldn't tell the user: ${err.message}`));
+    };
+    if (resumed) {
+      this.log(name, `run ${run.id} was going on ${device} when this stopped: asking how it went`);
+      watch('').catch(failed);
+      return run;
+    }
     (async () => {
       let d = await api('GET', `/devices/${encodeURIComponent(device)}`);
       let woke = '';
@@ -175,15 +226,29 @@ export class Scheduler {
         if (d.state !== 'online') throw new Error(`${device} was down; ${woke}, but it didn't come online within ${Math.round((this.d.wakeWaitMs ?? 300_000) / 60_000)} min`);
       }
       const text = `${this.preamble(name, run.id, Date.parse(run.started))}\n\n${s.prompt}`;
-      const r = s.chat
-        ? await api('POST', `/devices/${encodeURIComponent(device)}/sessions/send`, { chat: s.chat, text })
-        : await api('POST', `/devices/${encodeURIComponent(device)}/sessions`, { text, cwd: s.cwd, name: s.chatName || `schedule ${name}`, model: s.model });
-      finish('ok', `${woke ? `woke ${device} (${woke}); ` : ''}${s.chat ? 'sent to' : 'started'} ${r.name ?? r.id} on ${device}: ${r.detail ?? ''}`, r.id);
-    })().catch(e => {
-      finish('failed', String(e.message ?? e));
-      const why = `Schedule "${name}" couldn't run on ${device}: ${e.message}`;
-      (this.d.tell ?? this.d.notify)(why).catch(err => this.log(name, `couldn't tell the user: ${err.message}`));
-    });
+      const note = woke ? `woke ${device} (${woke}); ` : '';
+      if (s.chat || s.chatName) {
+        const r = s.chat
+          ? await api('POST', `${at}/sessions/send`, { chat: s.chat, text })
+          : await api('POST', `${at}/sessions`, { text, cwd: s.cwd, name: s.chatName, model: s.model });
+        return finish('ok', `${note}${s.chat ? 'sent to' : 'started'} ${r.name ?? r.id} on ${device}: ${r.detail ?? ''}`, r.id);
+      }
+      // No chat asked for: the device runs it itself, headless (box/device/src/runs.ts). This side keeps the clock;
+      // the device stops the agent at the same limit.
+      try {
+        await api('POST', `${at}/runs`, {
+          id: run.id, schedule: name, prompt: text, cwd: s.cwd, agent: s.agent, model: s.model, timeoutMs,
+          env: { OTTO_SESSION: `schedule-${name}`, OTTO_SESSION_TITLE: `schedule ${name}`, OTTO_SCHEDULE: name, OTTO_SCHEDULE_RUN: run.id, OTTO_SENDER: `schedule ${name} (run ${run.id})` },
+        });
+      } catch (e: any) {
+        if (!/HTTP 404|not found|GET or POST/i.test(String(e.message))) throw e;
+        // An Otto there from before it took runs: a new chat, as it always was
+        const r = await api('POST', `${at}/sessions`, { text, cwd: s.cwd, name: `schedule ${name}`, model: s.model });
+        return finish('ok', `${note}started ${r.name ?? r.id} on ${device} (its Otto is too old to run without a chat): ${r.detail ?? ''}`, r.id);
+      }
+      this.log(name, `run ${run.id} started on ${device}`);
+      await watch(note);
+    })().catch(failed);
     return run;
   }
 

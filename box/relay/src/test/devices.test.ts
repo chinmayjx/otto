@@ -271,6 +271,34 @@ test('linked: online with its info, and its chats pass through the hub', async (
   assert.match(await off.text(), /alpha is offline/);
 });
 
+test('runs: the scheduler\'s headless runs go to the device, start, state and stop, with who asked', async () => {
+  const got: any[] = [];
+  const d = new FakeDevice((req, res) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      got.push({ method: req.method, url: req.url, from: req.headers['x-otto-from'], body });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'r1', status: 'running' }));
+    });
+  });
+  assert.equal(await d.link('alpha', alpha), 'ok');
+  await wait(200);
+  let r = await fetch(api + '/devices/alpha/runs', { method: 'POST', body: JSON.stringify({ id: 'r1', prompt: 'Report.' }) });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).status, 'running');
+  assert.equal((await fetch(api + '/devices/alpha/runs/r1')).status, 200);
+  assert.equal((await fetch(api + '/devices/alpha/runs/r1/stop', { method: 'POST' })).status, 200);
+  assert.deepEqual(got.map(g => [g.method, g.url, g.from]), [['POST', '/runs', 'hub'], ['GET', '/runs/r1', 'hub'], ['POST', '/runs/r1/stop', 'hub']]);
+  assert.equal(JSON.parse(got[0].body).prompt, 'Report.');
+  assert.equal((await fetch(api + '/devices/alpha/runs')).status, 405);
+  assert.equal((await fetch(api + '/devices/alpha/runs/r1', { method: 'POST' })).status, 405);
+  assert.equal((await fetch(api + '/devices/alpha/runs/..%2Fx')).status, 404);
+  assert.equal(got.length, 3, 'nothing else reached the device');
+  d.close();
+  await wait(300);
+});
+
 test('exec: the command goes to the device, with who asked and a time limit', async () => {
   let got: any = null;
   const d = new FakeDevice((req, res) => {

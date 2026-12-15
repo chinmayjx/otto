@@ -99,8 +99,9 @@ Schedules (a prompt run at a time, as a fresh session on this box; times in [sch
                                            the run sees only its prompt: spell out everything it needs,
                                            including whether and where to tell the user (otto send)
        [--device D [--chat C | --chat-name N] [--no-wake]]
-                                           run it on that machine: a new chat there (or a message to chat C); a
-                                           machine that's down is woken if it can be, else you're told
+                                           run it on that machine, by its own Otto, with no chat (or as a message
+                                           to chat C, or a new chat named N); a machine that's down is woken if
+                                           it can be, else you're told
   otto schedule list | show <name> | edit <name> [flags as for add] | pause <name> | resume <name> | rm <name>
   otto schedule run <name>                 run it now
   otto schedule runs [<name>] [--limit N]  recent runs: when, status, transcript

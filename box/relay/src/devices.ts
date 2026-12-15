@@ -49,6 +49,8 @@
 //   any    /devices/<name>/fwd/<service>/…    a service on it, passed through (box/device/src/forward.ts); the app only
 //   WS     /devices/<name>/terminal|desktop   its terminal and its desktop (box/device/src/terminal.ts, desktop.ts): each
 //                                             WebSocket rides a pipe of its own, passed through as it is; web only
+//   POST   /devices/<name>/runs, GET …/runs/<id>, POST …/runs/<id>/stop   a headless agent run there, for the
+//                                             scheduler (box/device/src/runs.ts); not the app's to ask
 //   POST   /devices/<name>/exec               {command, cwd?, timeout?}: a command run there (box/device/src/exec.ts):
 //                                             {code, signal, timedOut, stdout, stderr, truncated, ms, cwd}. Not from
 //                                             the app: from this machine's CLI (local) and the devices' only
@@ -283,7 +285,7 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/stop|\/search|\/start|\/folders|\/messages)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?)?)?\/?$/);
+    const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/stop|\/search|\/start|\/folders|\/messages)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?|\/runs(?:\/[\w-]{1,40}(?:\/stop)?)?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', 'cache-control': 'no-store' });
@@ -320,6 +322,18 @@ export class Devices implements DeviceCheck {
         try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
         r = await this.request(name, 'POST', sessions, { cwd: body.cwd }, 45_000);
       }
+      send(r.status, r.body);
+      return true;
+    }
+    if (sessions.startsWith('/runs')) {
+      // A headless run on that machine, for the scheduler (beside this relay, or in the assistant's container, itself a
+      // device): a machine's to ask, as a new chat there is, never the app's. The device is told who asks.
+      if (caller.kind === 'phone') return send(403, 'runs are started by the scheduler, not the app'), true;
+      const one = sessions !== '/runs';
+      if (req.method !== (one && !sessions.endsWith('/stop') ? 'GET' : 'POST')) return send(405, one && !sessions.endsWith('/stop') ? 'GET only' : 'POST only'), true;
+      let body: unknown;
+      if (req.method === 'POST') try { body = JSON.parse((await read(req)).toString('utf8') || '{}'); } catch { return send(400, 'the body is not JSON'), true; }
+      r = await this.request(name, req.method, sessions, body, 30_000, { 'x-otto-from': caller.kind === 'device' ? caller.name : 'hub' });
       send(r.status, r.body);
       return true;
     }
