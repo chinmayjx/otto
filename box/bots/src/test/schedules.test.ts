@@ -280,12 +280,4 @@ test('a schedule on a device: a run left going when the scheduler stopped is pic
   assert.equal(store.runs('audit').at(-1)!.result, 'Done.');
   assert.equal(hub.seen.filter(x => x.path === '/devices/lenovo/runs').length, 1, 'not started twice');
   second.stop();
-
-});
-  store.save('legacy', { prompt: 'Hi.', at: '09:00', since: now, device: 'lenovo' });
-  third.runNow('legacy');
-  await until(() => store.runs('legacy').at(-1)?.status === 'ok');
-  assert.equal(old.seen.find(x => x.path === '/devices/lenovo/sessions')!.body.name, 'schedule legacy');
-  assert.match(store.runs('legacy').at(-1)!.result!, /too old to run without a chat/);
-  third.stop();
 });
