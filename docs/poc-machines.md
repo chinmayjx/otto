@@ -722,9 +722,17 @@ on the device, left as written); `timeout` is only for headless runs. Timing (`a
 {"cron": "0 23 * * *", "device": "devbox", "chat": "notes", "prompt": "Time for tonight's summary.", "since": 1765184400000}
 ```
 
+Since 2026-12-16 a device schedule with neither `chat` nor `chatName` is not a chat at all: the scheduler posts it to
+the device's `/runs` (`box/device/src/runs.ts`), the device runs the agent headless (`cli/src/headless.ts`, the same
+`claude -p` the scheduler uses beside itself) and the scheduler asks `GET /runs/<id>` every 10 s until it ends or the
+schedule's timeout passes (then `POST /runs/<id>/stop`). The run's record is the agent's own outcome and last words,
+with the transcript as `<device>:<path>`. A run left going when the scheduler stops is picked up when it starts again.
+`/runs` is for machines the relay names (the scheduler's own box, or the assistant's container as device `hub`), never the app.
+
 On the CLI (`cli/src/schedules.ts`):
 `otto schedule add|edit <name> … [--device D] [--chat C] [--chat-name N] [--no-wake]`; with `--device`, `--cwd`
-isn't resolved here. `list` says `on otto-poc (new chat)` or `on devbox → notes`; `show`
+isn't resolved here. `list` says `on otto-poc` (run there with no chat), `on otto-poc (new chat)` or
+`on devbox → notes`; `show`
 adds `device:` and `wake:` lines; `runs` adds `on otto-poc`, `woke otto-poc`, `told on notify`. Adding or editing one
 whose device the relay doesn't know fails: `no device "x" (otto devices)`.
 

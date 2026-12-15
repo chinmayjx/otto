@@ -44,6 +44,7 @@
 //                                     answers; with a provider's agent, that chat (id) made ready by its provider
 //   GET  /servers                     {servers}: its Remote Control servers (adapters/claude/servers.mjs)
 //   POST /servers/start|stop          {cwd}: starts or stops one; the server's row
+//   POST /runs, GET /runs/<id>, POST /runs/<id>/stop   a headless agent run here, for the hub's scheduler (runs.ts)
 //   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who
 //   GET  /files/…                     this machine's files (files.ts)
 //   GET  /status                      how it's doing (status.ts)
@@ -67,6 +68,7 @@ import { attachDesktop, refreshSession } from './desktop.js';
 import { answer } from './rtc.js';
 import { lockState, unlock, verify } from './unlock.js';
 import { run } from './exec.js';
+import { Runs } from './runs.js';
 import { serveFiles } from './files.js';
 import { serveForward } from './forward.js';
 import { servePages } from './pages.js';
@@ -82,6 +84,7 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
   // Who may run commands here (otto exec): any of the owner's machines, as the relay names it. No per-machine list:
   // the assistant on the hub needs every machine anyway, and it can already start a chat on any of them, so a list
   // only made the machines ask each other's leave. A machine is cut off by revoking its key; exec = false turns it off here.
+  const runs = new Runs(log);
   const takesFrom = (from: string) => !!from;
   // Every chat (since 0), kept: a list is answered from it, filtered, and it's refreshed behind the answer when older
   // than CACHE_MS. Starting, sending to or opening a chat drops it (stale()), so the next list is the new state.
@@ -180,6 +183,22 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
         return ok ? send(200, { unlocked: true }) : send(502, "the password went in, but the Mac is still locked (is it the Mac's login password?)");
       }
       if ((u.pathname.startsWith('/sessions') || u.pathname.startsWith('/servers') || u.pathname.startsWith('/memory')) && !config.chats) return send(404, `${config.name} has no chats`);
+      // Headless runs, for the hub's scheduler (runs.ts): a machine's to ask, as the relay names it, as a new chat is
+      if (u.pathname === '/runs' || u.pathname.startsWith('/runs/')) {
+        if (!config.chats) return send(404, `${config.name} has no agents to run`);
+        const from = String(req.headers['x-otto-from'] ?? '').toLowerCase();
+        if (!takesFrom(from) || from === 'phone') return send(403, `${config.name} takes runs only from a machine the relay names`);
+        const m = u.pathname.match(/^\/runs(?:\/([\w-]{1,40})(\/stop)?)?$/);
+        if (!m) return send(404, 'not found');
+        const [, id, stop] = m;
+        if (!id) {
+          if (req.method !== 'POST') return send(405, 'POST only');
+          try { return send(200, runs.start(JSON.parse((await read(req)).toString('utf8') || '{}'))); } catch (e: any) { return send(e.status ?? 400, e.message); }
+        }
+        if (stop) return req.method === 'POST' ? send(200, { id, stopped: runs.stop(id) }) : send(405, 'POST only');
+        const r = runs.get(id);
+        return req.method !== 'GET' ? send(405, 'GET only') : r ? send(200, r) : send(404, `no run ${id} here`);
+      }
       if (u.pathname === '/servers' && req.method === 'GET') return send(200, { servers: await listServers() });
       if (u.pathname === '/servers/start' || u.pathname === '/servers/stop') {
         if (req.method !== 'POST') return send(405, 'POST only');

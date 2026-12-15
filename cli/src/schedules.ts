@@ -82,7 +82,7 @@ function fields(a: Args): Record<string, unknown> {
 
 function line(config: Config, s: any): string {
   const last = s.running ? 'running now' : s.last ? `last ${s.last.status} ${time(config, s.last.started)}` : 'never run';
-  return `${s.name}  ${s.description}${s.device ? `  on ${s.device}${s.chat ? ` → ${s.chat}` : ''}` : ''}${s.paused ? '  (paused)' : s.next ? `  next ${time(config, s.next)}` : '  (done)'}  ${last}`;
+  return `${s.name}  ${s.description}${s.device ? `  on ${s.device}${s.chat ? ` → ${s.chat}` : s.chatName ? ' (new chat)' : ''}` : ''}${s.paused ? '  (paused)' : s.next ? `  next ${time(config, s.next)}` : '  (done)'}  ${last}`;
 }
 
 function detail(config: Config, s: any): string {
@@ -90,7 +90,8 @@ function detail(config: Config, s: any): string {
     `${s.name}: ${s.description} (${config.timezone})${s.paused ? ', paused' : ''}`,
     `next:    ${s.paused ? 'paused' : s.next ? time(config, s.next) : 'none (done)'}`,
     s.device
-      ? `on:      ${s.device}, ${s.chat ? `a message to ${s.chat}` : `a new chat "${s.chatName || `schedule ${s.name}`}" in ${s.cwd || 'its own folder'}`}${s.wake === false ? ' (not woken when down)' : ''}`
+      ? `on:      ${s.device}, ${s.chat ? `a message to ${s.chat}` : s.chatName ? `a new chat "${s.chatName}" in ${s.cwd || 'its own folder'}`
+        : `run there with no chat (${s.agent ?? 'claude'}${s.model ? `, ${s.model}` : ''}), in ${s.cwd || 'its home folder'}, up to ${s.timeout ?? 30} min`}${s.wake === false ? ' (not woken when down)' : ''}`
       : `agent:   ${s.agent ?? 'claude'}${s.model ? ` (${s.model})` : ''}, in ${s.cwd || '~/code'}, up to ${s.timeout ?? 30} min`,
     `last:    ${s.running ? 'running now' : s.last ? `${s.last.status} ${time(config, s.last.started)} (run ${s.last.id})` : 'never run'}`,
     '', s.prompt.trimEnd(),

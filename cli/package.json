@@ -9,6 +9,7 @@
   "exports": {
     ".": "./dist/lib.js",
     "./sessions": "./dist/sessions.js",
+    "./headless": "./dist/headless.js",
     "./requests": "./dist/requests.js",
     "./memory": "./dist/memory.js",
     "./peer": "./dist/peer.js",

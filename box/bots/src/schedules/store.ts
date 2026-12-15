@@ -18,8 +18,8 @@ export interface Schedule extends When {
   /** Minutes a run may take (default 30). */
   timeout?: number;
   paused?: boolean;
-  /** Run on this device (one of the user's machines on the hub) instead of here: a new chat there, or a message to
-   * `chat`. A new chat is named `chatName` (default "schedule <name>"). */
+  /** Run on this device (one of the user's machines on the hub) instead of here: by that machine itself, headless,
+   * with no chat; or, when one is named, as a message to `chat` or a new chat called `chatName`. */
   device?: string;
   chat?: string;
   chatName?: string;

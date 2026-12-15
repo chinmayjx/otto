@@ -181,3 +181,103 @@ test('the local API: otto send, channel logs, and schedules made, changed, run a
   assert.equal(r.json.entries[0].text, 'why?');
   assert.equal(fs.statSync(path.join(root, 'state/channels/telegram.jsonl')).mode & 0o777, 0o600);
 });
+
+/** A fake relay with one device, "lenovo": it takes runs, and chats. */
+async function fakeRelay(t: { after(f: () => void): void }) {
+  const seen: { method: string; path: string; body: any }[] = [];
+  const runs = new Map<string, any>();
+  const server = http.createServer((req, res) => {
+    let data = '';
+    req.on('data', c => { data += c; });
+    req.on('end', () => {
+      const body = data ? JSON.parse(data) : undefined;
+      const p = req.url!;
+      seen.push({ method: req.method!, path: p, body });
+      const send = (status: number, b: unknown) => { res.writeHead(status); res.end(typeof b === 'string' ? b : JSON.stringify(b)); };
+      if (p === '/devices/lenovo') return send(200, { name: 'lenovo', state: 'online' });
+      if (p === '/devices/lenovo/sessions') return send(200, { id: 'chat1', name: body.name, detail: 'started' });
+      if (p === '/devices/lenovo/sessions/send') return send(200, { id: body.chat, detail: 'sent' });
+      if (p === '/devices/lenovo/runs') { runs.set(body.id, { id: body.id, status: 'running' }); return send(200, runs.get(body.id)); }
+      const m = p.match(/^\/devices\/lenovo\/runs\/([\w-]+)(\/stop)?$/);
+      if (m && m[2]) { runs.set(m[1], { id: m[1], status: 'timeout', result: 'stopped' }); return send(200, { stopped: true }); }
+      if (m && runs.has(m[1])) return send(200, runs.get(m[1]));
+      send(404, 'not found');
+    });
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  return { relay: `http://127.0.0.1:${(server.address() as any).port}`, seen, runs };
+}
+const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await settle(); assert.ok(ok(), 'in time'); };
+
+test('a schedule on a device: run there with no chat, and waited for; a named chat still gets a chat', async t => {
+  const hub = await fakeRelay(t);
+  const notes: string[] = [];
+  let now = Date.parse('2026-12-16T03:30:00Z');
+  const s = new Scheduler({ timezone: IST, log: () => {}, notify: async x => { notes.push(x); }, relay: hub.relay, pollMs: 5, now: () => now });
+  store.save('portfolio', { prompt: 'Report.', at: '09:00', since: now, device: 'lenovo', cwd: '/home/u/code', timeout: 20 });
+  const run = s.runNow('portfolio');
+  await until(() => hub.runs.has(run.id));
+  const asked = hub.seen.find(x => x.path === '/devices/lenovo/runs')!.body;
+  assert.equal(asked.schedule, 'portfolio');
+  assert.equal(asked.cwd, '/home/u/code');
+  assert.equal(asked.timeoutMs, 20 * 60_000);
+  assert.match(asked.prompt, /Scheduled run of "portfolio"[\s\S]*Report\.$/);
+  assert.equal(asked.env.OTTO_SCHEDULE_RUN, run.id);
+  assert.ok(!hub.seen.some(x => x.path.includes('/sessions')), 'no chat');
+  assert.equal(s.view('portfolio')!.running, true);
+  assert.equal(s.runNow('portfolio').status, 'skipped', 'still going there');
+  hub.runs.set(run.id, { id: run.id, status: 'ok', session: 'abc', transcript: '/t.jsonl', result: 'Sent the report.' });
+  await until(() => !s.view('portfolio')!.running);
+  let last = store.runs('portfolio').find(r => r.id === run.id)!;
+  assert.deepEqual([last.status, last.session, last.transcript, last.result], ['ok', 'abc', 'lenovo:/t.jsonl', 'Sent the report.']);
+
+  // Past its time: stopped there, recorded as a timeout
+  now += 60_000;
+  const slow = s.runNow('portfolio');
+  await until(() => hub.runs.has(slow.id));
+  now += 22 * 60_000;
+  await until(() => !s.view('portfolio')!.running);
+  assert.equal(store.runs('portfolio').at(-1)!.status, 'timeout');
+  assert.ok(hub.seen.some(x => x.path === `/devices/lenovo/runs/${slow.id}/stop`));
+
+  // A failure there is a failed run here
+  now += 60_000;
+  const bad = s.runNow('portfolio');
+  await until(() => hub.runs.has(bad.id));
+  hub.runs.set(bad.id, { id: bad.id, status: 'failed', result: 'claude: not signed in' });
+  await until(() => !s.view('portfolio')!.running);
+  last = store.runs('portfolio').at(-1)!;
+  assert.deepEqual([last.status, last.result], ['failed', 'claude: not signed in']);
+
+  // Named chats are chats, as before
+  now += 60_000;
+  store.save('named', { prompt: 'Hello.', at: '09:00', since: now, device: 'lenovo', chatName: 'Morning' });
+  const named = s.runNow('named');
+  await until(() => store.runs('named').at(-1)?.status === 'ok');
+  assert.equal(hub.seen.find(x => x.path === '/devices/lenovo/sessions')!.body.name, 'Morning');
+  assert.ok(!hub.runs.has(named.id));
+  s.stop();
+});
+
+test('a schedule on a device: a run left going when the scheduler stopped is picked up by the next', async t => {
+  const hub = await fakeRelay(t);
+  const now = Date.parse('2026-12-16T03:30:00Z');
+  const deps = { timezone: IST, log: () => {}, notify: async () => {}, relay: hub.relay, pollMs: 5, every: 3_600_000, now: () => now };
+  store.save('audit', { prompt: 'Audit.', at: '09:00', since: now, device: 'lenovo' });
+  const first = new Scheduler(deps);
+  const run = first.runNow('audit');
+  await until(() => hub.runs.has(run.id));
+  first.stop();
+  await settle(); await settle();
+  assert.equal(store.runs('audit').at(-1)!.status, 'running', 'left as it was');
+  assert.ok(!hub.seen.some(x => x.path.endsWith('/stop')), 'and left going there');
+  const second = new Scheduler(deps);
+  second.start();
+  assert.equal(second.view('audit')!.running, true);
+  hub.runs.set(run.id, { id: run.id, status: 'ok', result: 'Done.' });
+  await until(() => !second.view('audit')!.running);
+  assert.equal(store.runs('audit').at(-1)!.result, 'Done.');
+  assert.equal(hub.seen.filter(x => x.path === '/devices/lenovo/runs').length, 1, 'not started twice');
+  second.stop();
+});
