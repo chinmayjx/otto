@@ -92,7 +92,7 @@ const appPost = (path, body) => new Promise(resolve => {
 
 /**
  * A Mac's lock screen (box/device/src/unlock.ts): {locked, enrolled}, or null when there's none to read (not a Mac, an
- * older otto-device there) or no app to ask (a page in a browser has no fingerprint to offer).
+ * older otto-device there) or no app to ask (a page in a browser has no unlock key to sign with).
  */
 export async function deviceLock(device) {
   if (!pipe) return null;
@@ -123,7 +123,7 @@ export async function deviceApps(device) {
 /** A window brought to the front, maximized or closed: {status, text}. */
 export const deviceWindow = (device, op, id) => appPost(`/devices/${encodeURIComponent(device)}/desktop/windows`, JSON.stringify({ op, id }));
 
-/** Unlocks it: the app asks for the owner's fingerprint and sends the signed answer. {status, text}; 499: cancelled. */
+/** Unlocks it: the app signs the Mac's nonce with its unlock key and sends that. {status, text}. */
 export const deviceUnlock = device => new Promise(resolve => {
   const id = nextId++;
   live.set(id, resolve);

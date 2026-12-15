@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Page to app: JSON {op: open, id, path} | {op: text, id, data} | {op: bin, id, b64} | {op: close, id} |
  * {op: get, id, path} | {op: post, id, path, body} | {op: unlock, id, device} | {op: reset}; binary messages as array
- * buffers, the socket's id (4 bytes, big-endian) first. unlock: a Mac's lock screen, with the owner's fingerprint
+ * buffers, the socket's id (4 bytes, big-endian) first. unlock: a Mac's lock screen, signed for by this phone's unlock key
  * (Unlock.kt; box/device/src/unlock.ts), answered as got.
  * App to page: JSON {op: open | close (code, reason) | text (data) | bin (b64) | got (status, text), id}, and
  * binary messages the same way as the page's. Base64 in JSON only on a WebView without array buffers.
@@ -133,8 +133,8 @@ class PageSockets(private val ctx: Context) {
     }
 
     /**
-     * A Mac's lock screen: the nonce it hands out, signed after the owner's fingerprint, sent back. Answered as got:
-     * 200 unlocked (or it wasn't locked), 499 the owner cancelled, the machine's own answer otherwise.
+     * A Mac's lock screen: the nonce it hands out, signed with the phone's unlock key, sent back. Answered as got:
+     * 200 unlocked (or it wasn't locked), the machine's own answer otherwise.
      */
     private fun unlock(id: Int, device: String, reply: JavaScriptReplyProxy) {
         fun got(status: Int, text: String) = post(reply, JSONObject().put("op", "got").put("id", id).put("status", status).put("text", text))
@@ -148,20 +148,10 @@ class PageSockets(private val ctx: Context) {
                 }
                 val nonce = state.optString("nonce")
                 if (!state.optBoolean("locked") || nonce.isEmpty()) return@Thread got(200, "{\"unlocked\":true,\"already\":true}")
-                main.post {
-                    UnlockActivity.sign(ctx, "Unlock $device", "otto-unlock ${device.lowercase()} $nonce") { r ->
-                        val sig = r.getOrElse { e ->
-                            return@sign got(if (e is UnlockActivity.Cancelled) 499 else 500, e.message ?: "no fingerprint")
-                        }
-                        val body = JSONObject().put("nonce", nonce).put("key", UnlockKey.publicKey()).put("sig", sig).toString()
-                        Clips.client().newCall(Request.Builder().url("$at/unlock").post(body.toRequestBody(JSON_TYPE)).build())
-                            .enqueue(object : Callback {
-                                override fun onResponse(call: Call, response: Response) =
-                                    got(response.code, response.use { it.body?.string() ?: "" })
-
-                                override fun onFailure(call: Call, e: IOException) = got(0, e.message ?: "")
-                            })
-                    }
+                val sig = UnlockKey.sign("otto-unlock ${device.lowercase()} $nonce")
+                val body = JSONObject().put("nonce", nonce).put("key", UnlockKey.publicKey()).put("sig", sig).toString()
+                Clips.client().newCall(Request.Builder().url("$at/unlock").post(body.toRequestBody(JSON_TYPE)).build()).execute().use { r ->
+                    got(r.code, r.body?.string() ?: "")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "unlock: $e")

@@ -54,7 +54,7 @@
 //                                     front, maximized, closed; its app quit; an installed app started
 //   GET  /desktop/apps                the apps installed to start (windows.ts)
 //   GET  /desktop/lock                whether the Mac's screen is locked, with a nonce to sign (unlock.ts); the phone's only
-//   POST /desktop/unlock              {nonce, key, sig}: the phone's fingerprint-signed unlock, typed in (unlock.ts)
+//   POST /desktop/unlock              {nonce, key, sig}: the phone's signed unlock, typed in (unlock.ts)
 //   any  /fwd/<name>/…                a service on this machine, passed through ([device.forward.<name>], forward.ts)
 // Errors: 404 when no chat matches, 409 when several do, 502 for what the agent refuses.
 import http from 'node:http';

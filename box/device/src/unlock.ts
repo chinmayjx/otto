@@ -1,16 +1,18 @@
-// Unlocking a Mac's lock screen from the phone, with a fingerprint. The Mac's password stays on the Mac (the one the
-// desktop already logs in with, [device.desktop] password_file); what the phone proves is that its owner is there:
+// Unlocking a Mac's lock screen from the phone, with the desktop page's Unlock button. The Mac's password stays on the
+// Mac (the one the desktop already logs in with, [device.desktop] password_file); what the phone proves is that it's
+// the owner's phone, unlocked (no fingerprint is asked for: the phone's own lock is the proof it's in their hand):
 //
 //   GET  /desktop/lock     {locked, nonce?, enrolled}   whether the Mac's screen is locked; when it is, a one-time
 //                                                       nonce to sign (60 s)
 //   POST /desktop/unlock   {nonce, key, sig}            sig: SHA256withECDSA over "otto-unlock <machine> <nonce>" by
-//                                                       the phone's unlock key, a Keystore key that signs only after
-//                                                       a fingerprint (or the phone's PIN); key: its SPKI, base64
+//                                                       the phone's unlock key, a Keystore key that never leaves
+//                                                       the phone; key: its SPKI, base64
 //
 // Only the phone may ask (x-otto-from: phone, which the hub sets for the app's requests, the app having signed in with
 // its own device key). The first unlock key the phone shows is kept (unlockKeyFile()) and from then on it's the only
-// one: someone holding the phone, unlocked, still can't enroll a key of their own to skip the fingerprint. A new phone
-// (or the phone's keys reset, as adding a fingerprint does) needs the file deleted on the Mac first.
+// one: the hub's word that a request is the phone's isn't enough by itself. A new phone (or Otto reinstalled there, or
+// the app's key made again, as from stable 93's fingerprint key to the one without) needs the file deleted on the Mac
+// first.
 //
 // The unlock types the password into the desktop's session with the Mac (desktop.ts), as a viewer would, then Return,
 // and waits for the Mac to say it's unlocked.
@@ -77,7 +79,7 @@ export function verify(machine: string, body: { nonce?: unknown; key?: unknown; 
   if (!ok) throw status(403, "the phone's signature doesn't check out");
   const enrolled = enrolledKey(file);
   if (enrolled && enrolled !== key) {
-    throw status(409, `${machine} unlocks with another key (the phone's was made again: a fingerprint added, or Otto reinstalled). To use this one, delete ${file.replace(os.homedir(), '~')} on ${machine}, then unlock again`);
+    throw status(409, `${machine} unlocks with another key (the phone's was made again: a new phone, or Otto reinstalled). To use this one, delete ${file.replace(os.homedir(), '~')} on ${machine}, then unlock again`);
   }
   if (!enrolled) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -85,7 +87,12 @@ export function verify(machine: string, body: { nonce?: unknown; key?: unknown; 
   }
 }
 
-/** Types the password at the lock screen, then waits up to waitMs for the Mac to be unlocked. */
+/**
+ * Types the password at the lock screen and waits for the Mac to be unlocked: up to waitMs, then once more, slower.
+ * The first try can miss: the display asleep, its first keys are lost while it wakes, or the field holds what an
+ * earlier try left. So each try wakes the screen, waits for the field, empties it, and only then types; and the Mac is
+ * asked again whether it's locked before the second, so the password is never typed into an unlocked desktop.
+ */
 export async function unlock(c: DesktopConfig, log: (s: string) => void, waitMs = 6000): Promise<boolean> {
   if (!c.passwordFile) throw status(409, 'no password to type: set [device.desktop] password_file');
   const password = fs.readFileSync(expand(c.passwordFile), 'utf8').replace(/\r?\n$/, '');
@@ -98,20 +105,33 @@ export async function unlock(c: DesktopConfig, log: (s: string) => void, waitMs 
     s.up.write(m);
   };
   const tap = (sym: number) => { key(sym, true); key(sym, false); };
-  // A key first, to wake the display and bring up the password field; then the password, as the app types text.
-  tap(SHIFT);
-  await sleep(700);
-  for (const ch of password) tap(keysym(ch.codePointAt(0)!));
-  tap(RETURN);
-  s.keepWarm();
-  for (const until = Date.now() + waitMs; Date.now() < until;) {
-    await sleep(400);
-    if ((await locked()) === false) return true;
+  for (const [n, wake] of WAKE_MS.entries()) {
+    if (n > 0) {
+      if ((await locked()) !== true) return true;
+      log(`unlock: still locked after ${waitMs} ms: trying once more`);
+    }
+    // A key first, to wake the display and bring up the password field; the field emptied; then the password, as
+    // the app types text.
+    tap(SHIFT);
+    await sleep(wake);
+    for (let i = 0; i < CLEAR; i++) tap(BACKSPACE);
+    await sleep(150);
+    for (const ch of password) tap(keysym(ch.codePointAt(0)!));
+    tap(RETURN);
+    s.keepWarm();
+    for (const until = Date.now() + waitMs; Date.now() < until;) {
+      await sleep(400);
+      if ((await locked()) === false) return true;
+    }
   }
   return false;
 }
 
-const SHIFT = 0xffe1, RETURN = 0xff0d;
+// How long each try gives the screen to wake and show the field, by the test's clock when it sets one
+const WAKE_MS = process.env.OTTO_UNLOCK_WAKE_MS ? process.env.OTTO_UNLOCK_WAKE_MS.split(',').map(Number) : [1200, 3000];
+const CLEAR = 48;
+
+const SHIFT = 0xffe1, RETURN = 0xff0d, BACKSPACE = 0xff08;
 
 /** X11 keysym for a character: Latin-1 as itself, the rest as Unicode keysyms (what noVNC sends for them). */
 function keysym(cp: number): number {

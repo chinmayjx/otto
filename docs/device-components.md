@@ -139,12 +139,14 @@ vnc = "127.0.0.1:5901"
   watching, nothing is asked of the Mac, so it sends nothing. One viewer to a session: a second one at the same time
   gets a session of its own.
 
-  The Mac's lock screen unlocks with the phone's fingerprint (`box/device/src/unlock.ts`). The desktop page asks
+  The Mac's lock screen unlocks from the desktop page's Unlock button on the phone (`box/device/src/unlock.ts`); no
+  fingerprint is asked for, the phone's own lock being the proof it's in its owner's hand. The desktop page asks
   `GET /devices/<name>/desktop/lock` (the phone's only: the relay tells the device `x-otto-from: phone`); when the Mac
-  is locked the answer carries a one-time nonce, which the app (`Unlock.kt`) signs with a Keystore key that signs only
-  right after the owner's fingerprint or PIN, and sends to `POST .../desktop/unlock`. The device keeps the first such
+  is locked the answer carries a one-time nonce, which the app (`Unlock.kt`) signs with a Keystore key that never leaves the
+  phone, and sends to `POST .../desktop/unlock`. The device keeps the first such
   key it's shown (`~/.config/otto/unlock-key`, beside the config: `dev-unlock-key` for `dev.toml`) and takes only that
-  one, then types the password it already has at the lock screen, through the warm session. The password never leaves
+  one, then types the password it already has at the lock screen, through the warm session (the screen woken and the
+  field emptied first; a try that leaves the Mac locked is made once more). The password never leaves
   the Mac. A new phone or a reinstalled app makes a new key: delete the file on the Mac, then unlock once.
 
   ```toml
