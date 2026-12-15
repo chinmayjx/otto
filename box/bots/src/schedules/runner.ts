@@ -235,17 +235,10 @@ export class Scheduler {
       }
       // No chat asked for: the device runs it itself, headless (box/device/src/runs.ts). This side keeps the clock;
       // the device stops the agent at the same limit.
-      try {
-        await api('POST', `${at}/runs`, {
-          id: run.id, schedule: name, prompt: text, cwd: s.cwd, agent: s.agent, model: s.model, timeoutMs,
-          env: { OTTO_SESSION: `schedule-${name}`, OTTO_SESSION_TITLE: `schedule ${name}`, OTTO_SCHEDULE: name, OTTO_SCHEDULE_RUN: run.id, OTTO_SENDER: `schedule ${name} (run ${run.id})` },
-        });
-      } catch (e: any) {
-        if (!/HTTP 404|not found|GET or POST/i.test(String(e.message))) throw e;
-        // An Otto there from before it took runs: a new chat, as it always was
-        const r = await api('POST', `${at}/sessions`, { text, cwd: s.cwd, name: `schedule ${name}`, model: s.model });
-        return finish('ok', `${note}started ${r.name ?? r.id} on ${device} (its Otto is too old to run without a chat): ${r.detail ?? ''}`, r.id);
-      }
+      await api('POST', `${at}/runs`, {
+        id: run.id, schedule: name, prompt: text, cwd: s.cwd, agent: s.agent, model: s.model, timeoutMs,
+        env: { OTTO_SESSION: `schedule-${name}`, OTTO_SESSION_TITLE: `schedule ${name}`, OTTO_SCHEDULE: name, OTTO_SCHEDULE_RUN: run.id, OTTO_SENDER: `schedule ${name} (run ${run.id})` },
+      });
       this.log(name, `run ${run.id} started on ${device}`);
       await watch(note);
     })().catch(failed);

@@ -727,8 +727,7 @@ the device's `/runs` (`box/device/src/runs.ts`), the device runs the agent headl
 `claude -p` the scheduler uses beside itself) and the scheduler asks `GET /runs/<id>` every 10 s until it ends or the
 schedule's timeout passes (then `POST /runs/<id>/stop`). The run's record is the agent's own outcome and last words,
 with the transcript as `<device>:<path>`. A run left going when the scheduler stops is picked up when it starts again.
-A device whose Otto answers 404 to `/runs` (older) gets a new chat named `schedule <name>`, as before. `/runs` is
-for machines the relay names (the scheduler's own box, or the assistant's container as device `hub`), never the app.
+`/runs` is for machines the relay names (the scheduler's own box, or the assistant's container as device `hub`), never the app.
 
 On the CLI (`cli/src/schedules.ts`):
 `otto schedule add|edit <name> … [--device D] [--chat C] [--chat-name N] [--no-wake]`; with `--device`, `--cwd`

@@ -182,8 +182,8 @@ test('the local API: otto send, channel logs, and schedules made, changed, run a
   assert.equal(fs.statSync(path.join(root, 'state/channels/telegram.jsonl')).mode & 0o777, 0o600);
 });
 
-/** A fake relay with one device, "lenovo": it takes runs (unless `old`), and chats. */
-async function fakeRelay(t: { after(f: () => void): void }, old = false) {
+/** A fake relay with one device, "lenovo": it takes runs, and chats. */
+async function fakeRelay(t: { after(f: () => void): void }) {
   const seen: { method: string; path: string; body: any }[] = [];
   const runs = new Map<string, any>();
   const server = http.createServer((req, res) => {
@@ -197,7 +197,6 @@ async function fakeRelay(t: { after(f: () => void): void }, old = false) {
       if (p === '/devices/lenovo') return send(200, { name: 'lenovo', state: 'online' });
       if (p === '/devices/lenovo/sessions') return send(200, { id: 'chat1', name: body.name, detail: 'started' });
       if (p === '/devices/lenovo/sessions/send') return send(200, { id: body.chat, detail: 'sent' });
-      if (old) return send(404, 'not found');
       if (p === '/devices/lenovo/runs') { runs.set(body.id, { id: body.id, status: 'running' }); return send(200, runs.get(body.id)); }
       const m = p.match(/^\/devices\/lenovo\/runs\/([\w-]+)(\/stop)?$/);
       if (m && m[2]) { runs.set(m[1], { id: m[1], status: 'timeout', result: 'stopped' }); return send(200, { stopped: true }); }
@@ -261,7 +260,7 @@ test('a schedule on a device: run there with no chat, and waited for; a named ch
   s.stop();
 });
 
-test('a schedule on a device: a run left going when the scheduler stopped is picked up by the next; an old Otto gets a chat', async t => {
+test('a schedule on a device: a run left going when the scheduler stopped is picked up by the next', async t => {
   const hub = await fakeRelay(t);
   const now = Date.parse('2026-12-16T03:30:00Z');
   const deps = { timezone: IST, log: () => {}, notify: async () => {}, relay: hub.relay, pollMs: 5, every: 3_600_000, now: () => now };
@@ -282,8 +281,7 @@ test('a schedule on a device: a run left going when the scheduler stopped is pic
   assert.equal(hub.seen.filter(x => x.path === '/devices/lenovo/runs').length, 1, 'not started twice');
   second.stop();
 
-  const old = await fakeRelay(t, true);
-  const third = new Scheduler({ ...deps, relay: old.relay });
+});
   store.save('legacy', { prompt: 'Hi.', at: '09:00', since: now, device: 'lenovo' });
   third.runNow('legacy');
   await until(() => store.runs('legacy').at(-1)?.status === 'ok');
