@@ -67,7 +67,7 @@ function helper(next = 1) {
   return (cmd: string, args: Record<string, unknown> = {}) => new Promise<any>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`no answer to ${cmd}`)), 30_000);
     waiting.push(r => { clearTimeout(t); resolve(r); });
-    p.stdin!.write(JSON.stringify({ id: 7, cmd, ...args }) + '\n');
+    p.stdin!.write(JSON.stringify({ id: 7, op: cmd, ...args }) + '\n');
   });
 }
 let ask: ReturnType<typeof helper>;
@@ -119,16 +119,16 @@ after(() => {
 test('lists the windows', { skip }, async () => {
   const r = await ask('windows');
   assert.equal(r.id, 7);
-  assert.match(r.text, /^0x[0-9a-f]{8} \S+ "Otto test window" \[\d+,\d+\]\[\d+,\d+\]/m);
+  assert.match(r.text, /^.+ \S+ pid=\d+( front)?\n  w[0-9a-f]+ "Otto test window" \[\d+,\d+\]\[\d+,\d+\]/m);
 });
 
 test('reads a window: what shows, as lines with refs; hidden things, passwords and rows out of view are not', { skip }, async () => {
   const { text } = await ask('ui', { window: 'Otto test' });
-  assert.match(text, /^# window \S+ 0x[0-9a-f]{8} "Otto test window" \[/);
+  assert.match(text, /^# window .+ w[0-9a-f]+ "Otto test window" \[/);
   assert.match(text, /^Button "Press me" \[ref=e\d+\] \[\d+,\d+\]\[\d+,\d+\] click( focused)?$/m);
   assert.match(text, /^Button "Not now" .* disabled$/m);
   assert.match(text, /^TextField "Name" .* value="before" edit/m);
-  assert.match(text, /^TextField "Secret" .*password/m);
+  assert.match(text, /^TextField "Secret" .*value="•••" edit password/m);
   assert.match(text, /^CheckBox "Agree" .* unchecked$/m);
   assert.match(text, /Cell "Row 3"/);
   assert.doesNotMatch(text, /hunter2|"Hidden"|Row 300/);
@@ -165,7 +165,7 @@ test('clicks a row with the mouse, and one out of view once it is scrolled there
   await said('Chose Row 2');
   await ask('click', { text: 'Row 150', window: 'Otto test' });
   await said('Chose Row 150');
-  await ask('scroll', { direction: 'down', amount: 60, window: 'Otto test' });
+  await ask('scroll', { dir: 'down', n: 60, window: 'Otto test' });
   await sleep(300);
   assert.match((await ask('ui', { window: 'Otto test' })).text, /Cell "Row (2|3)\d\d"/);
 });
@@ -187,7 +187,7 @@ test('a ref whose element is gone says so, and is never another element', { skip
 test('says what is wrong with a request', { skip }, async () => {
   assert.equal((await ask('ui', { window: 'no such window' })).status, 404);
   assert.equal((await ask('key', { key: 'nosuchkey' })).status, 400);
-  assert.equal((await ask('tap', { x: 9000, y: 5 })).status, 400);
+  assert.equal((await ask('click', { x: 9000, y: 5 })).status, 400);
   assert.equal((await ask('click', {})).status, 400);
   assert.equal((await ask('fly')).status, 400);
 });
@@ -198,4 +198,10 @@ test('takes a picture of a window', { skip }, async () => {
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
   const [, x1, , x2] = r.text.match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/)!;
   assert.equal(png.readUInt32BE(16), x2 - x1);
+});
+
+test('closes a window', { skip }, async () => {
+  assert.equal((await ask('close')).status, 400);
+  assert.equal((await ask('close', { window: 'Otto test' })).text, 'closed "Otto test window"');
+  assert.equal((await ask('windows')).text, 'no windows');
 });

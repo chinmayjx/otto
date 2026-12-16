@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """What's on a Linux desktop as text, and acting on it: the Linux half of `otto desktop ui|click|type|…`
-(box/device/src/linux.ts runs it; docs/device-components.md).
+(box/device/src/control-linux.ts runs it; docs/device-components.md).
 
   DISPLAY=:1 desktop-control [N]             one JSON request per line on stdin, one answer per line on stdout:
-  {"id": 1, "cmd": "ui", …} -> {"id": 1, "text": "…", "next": N}, or {"id": 1, "error": "…", "status": 404, "next": N}
+  {"id": 1, "op": "ui", …} -> {"id": 1, "text": "…", "next": N}, or {"id": 1, "error": "…", "status": 404, "next": N}
 
 It stays running because a ref (e12) is a live element of an app. Elements come from AT-SPI, the accessibility bus of
 the display's own session, whose address is on the root window (otto-device runs in another session). Acting is the
@@ -21,7 +21,7 @@ import warnings
 
 warnings.simplefilter('ignore', DeprecationWarning)  # libatspi's older names, which every version has
 
-CUT = 200           # characters of a name or value shown
+CUT = 300           # characters of a name or value shown
 TERMINAL_CUT = 6000  # of a terminal's text
 MAX_LINES = 1500    # of a dump
 MAX_NODES = 12000   # looked at for a dump
@@ -167,7 +167,7 @@ def windows():
     m = re.search(r'#\s*(0x[0-9a-f]+)', sh('xprop', '-root', '_NET_ACTIVE_WINDOW', check=False))
     active = int(m[1], 16) if m else 0
     out = []
-    for line in sh('wmctrl', '-lp').splitlines():
+    for line in sh('wmctrl', '-lp', check=False).splitlines():  # it fails when there are none
         m = re.match(r'(0x[0-9a-f]+)\s+(-?\d+)\s+(\d+)\s+\S+\s?(.*)', line)
         if not m:
             continue
@@ -285,13 +285,21 @@ def popups(pid, all_tops, taken, managed):
     return out
 
 
+# As the app's Desktop bar calls them (box/device/src/windows.ts)
+APPS = {'xfce4-terminal': 'Terminal', 'thunar': 'Files', 'xfce4-settings-manager': 'Settings', 'code': 'VS Code',
+        'com.microsoft.vscode': 'VS Code', 'xfdesktop': 'Desktop', 'xfce4-panel': 'Panel'}
+
+
 def app_of(win):
     words = win['class'].split(' ')
-    return words[-1] if words[-1] else win['title']
+    if not words[-1]:
+        return win['title']
+    return next((APPS[w.lower()] for w in words if w.lower() in APPS), None) or \
+        re.sub(r'\b\w', lambda m: m[0].upper(), re.sub(r'[-_]+', ' ', words[-1]))
 
 
 def wid(win):
-    return '0x%08x' % win['id']
+    return 'w%x' % win['id']
 
 
 def pick(args, wins):
@@ -299,10 +307,9 @@ def pick(args, wins):
     w, app = args.get('window'), args.get('app')
     real = [x for x in wins if not x['shell']]
     if w:
-        if re.fullmatch(r'0x[0-9a-fA-F]+', str(w)):
-            hit = [x for x in wins if x['id'] == int(w, 16)]
-        else:
-            q = str(w).lower()
+        q = str(w).lower()
+        hit = [x for x in wins if wid(x) == q]
+        if not hit:
             hit = [x for x in wins if x['title'].lower() == q] or [x for x in wins if q in x['title'].lower()]
         if app:
             hit = [x for x in hit if matches_app(x, app)]
@@ -335,7 +342,7 @@ def matches_app(win, app):
         comm = os.path.basename(os.readlink(f'/proc/{win["pid"]}/exe'))
     except OSError:
         comm = ''
-    return q in flat(win['class']) or (bool(comm) and q in flat(comm)) or (q == 'terminal' and 'terminal' in flat(win['class'])) or (q == 'files' and 'thunar' in flat(win['class']))
+    return str(win['pid']) == str(app) or q in flat(app_of(win)) or q in flat(win['class']) or (bool(comm) and q in flat(comm))
 
 
 # ---- reading elements
@@ -360,6 +367,14 @@ def text(a, last=None):
         return ''
 
 
+def placeholder(a):
+    try:
+        at = a.get_attributes() or {}
+        return (at.get('placeholder') or at.get('placeholder-text') or '').strip()
+    except GLib.Error:
+        return ''
+
+
 def secret(a):
     try:
         return a.get_role() == R.PASSWORD_TEXT or (a.get_attributes() or {}).get('text-input-type') == 'password'
@@ -377,6 +392,7 @@ class Dump:
         self.refs, self.every, self.depth = refs, every, depth
         self.lines, self.seen, self.until, self.cut = [], 0, time.time() + BUDGET, None
         self.empty_web = False
+        self.more = False  # something is out of view
         self.found = []  # what each line is about: (element, role, words, window, offset)
 
     def walk(self, a, level, clip, win, off, parent_name='', deep=0):
@@ -401,6 +417,8 @@ class Dump:
             kids = 0
         if not self.every:
             # Hidden, or out of view. A box of no size can still hold things that show (a web page's wrappers, a menu's list).
+            if b and not part and r != 'ScrollBar' and (seen or s.contains(ST.VISIBLE)):
+                self.more = True
             if not seen and r != 'Application':
                 return
             if b and not part:
@@ -455,6 +473,7 @@ class Dump:
                 any_seen = any_seen or bool(b and cross(b, clip))
                 below = below + 1 if any_seen and (not b or b[1] >= clip[3]) else 0
                 if below > 60:
+                    self.more = True
                     return
             yield c
 
@@ -471,7 +490,9 @@ class Dump:
             n = text(a).replace('\ufffc', '').strip() if r == 'StaticText' or not kids else ''
         field = r == 'TextField' or (edit and r not in ('WebArea', 'Window') and s.contains(ST.FOCUSABLE))
         wants = field or r in CONTROLS
-        desc = ''
+        desc, hint = '', ''
+        if field:
+            hint = placeholder(a)
         if not self.every:
             if not wants and not n:
                 return None
@@ -501,9 +522,11 @@ class Dump:
         out.append(f'[ref={self.refs.of(a, win, off)}]')
         if b:
             out.append(bounds(b))
-        v = self.value(a, r, t, n)
+        v = '•••' if secret(a) else self.value(a, r, t, n)
         if v is not None:
             out.append(f'value={quote(v)}')
+        if hint and hint != n:
+            out.append(f'hint={quote(hint)}')
         if field:
             out.append('edit')
         elif r in CLICKS:
@@ -513,7 +536,7 @@ class Dump:
         if s.contains(ST.FOCUSED) and r != 'Window':
             out.append('focused')
         if r in CHECKS or s.contains(ST.CHECKABLE):
-            out.append('checked' if s.contains(ST.CHECKED) else 'unchecked')
+            out.append('mixed' if s.contains(ST.INDETERMINATE) else 'checked' if s.contains(ST.CHECKED) else 'unchecked')
         elif s.contains(ST.PRESSED) or (r == 'Button' and s.contains(ST.CHECKED)):
             out.append('pressed')
         if s.contains(ST.SELECTED):
@@ -524,7 +547,7 @@ class Dump:
             out.append('disabled')
         if self.every and not (s.contains(ST.SHOWING) and s.contains(ST.VISIBLE)):
             out.append('hidden')
-        return ' '.join(out), more, desc or n
+        return ' '.join(out), more, desc or n or hint
 
     def value(self, a, r, t, n):
         if t.replace('\ufffc', '').strip():
@@ -545,6 +568,8 @@ class Dump:
 
 
 def ui(refs, args):
+    if args.get('menu'):
+        raise Refused("--menu is the Mac's: here an app's menus are in its window")
     return look(refs, args)[0]
 
 
@@ -557,18 +582,18 @@ def look(refs, args):
     depth = int(depth) if depth is not None else None
     full = screen()
     for attempt in range(6):
-        out, found, web, cut = [], [], False, None
+        out, found, web, cut, more = [], [], False, None, False
         at = tops()
         taken = [t for t in (top_of(w, at) for w in wins) if t]
         done = set()
         for w in chosen:
             out.append(f'# window {app_of(w)} {wid(w)} {quote(w["title"])} {bounds(w["bounds"])}' + (' active' if w['active'] else '') + (' minimized' if w['hidden'] else ''))
             if w['hidden']:
-                out.append(f'  (minimized: otto desktop front --window {wid(w)} shows it)')
+                out.append(f'  (minimized: otto desktop focus {wid(w)} shows it)')
                 continue
             top = top_of(w, at)
             if not top:
-                out.append("  (this app doesn't say what it shows: it was started without QT_ACCESSIBILITY=1, or can't. Use otto desktop screenshot, and tap <x> <y>)")
+                out.append("  (this app doesn't say what it shows: it was started without QT_ACCESSIBILITY=1, or can't. Use otto desktop screenshot, and click <x> <y>)")
                 continue
             d = Dump(refs, every, depth)
             clip = cross(w['bounds'], full) or full
@@ -579,7 +604,7 @@ def look(refs, args):
                     d.walk(c, 0, clip, w, off)
             out += d.lines
             found += d.found
-            web, cut = web or d.empty_web, cut or d.cut
+            web, cut, more = web or d.empty_web, cut or d.cut, more or d.more
             if w['pid'] not in done:
                 done.add(w['pid'])
                 for p in popups(w['pid'], at, taken, wins):
@@ -597,6 +622,8 @@ def look(refs, args):
         settle()
     if cut:
         out.append(f'({cut})')
+    elif more and not every:
+        out.append('(more is out of view: scroll to it, or --all for it too)')
     return '\n'.join(out), found
 
 
@@ -610,7 +637,7 @@ def front(win, wait=True):
         raise Refused('that window is gone', 404)
     if active() == win['id']:
         return
-    sh('wmctrl', '-i', '-a', wid(win))
+    sh('wmctrl', '-i', '-a', hex(win['id']))
     for _ in range(20):
         if active() == win['id']:
             time.sleep(0.05)
@@ -713,6 +740,16 @@ def element(refs, args, fields=False):
 
 def click(refs, args):
     button = '3' if args.get('right') else '1'
+    if args.get('x') is not None:  # a point: whatever is there, or with app or window, that one brought to the front
+        x, y = point(args)
+        if args.get('app') or args.get('window'):
+            w = pick(args, windows())[0]
+            front(w)
+            b = geometry(w['id'])
+            if not (b and b[0] <= x < b[2] and b[1] <= y < b[3]):
+                raise Refused(f"{x},{y} isn't in {quote(w['title'])} {bounds(b) if b else ''}", 409)
+        mouse(x, y, button, args.get('double'))
+        return f'clicked {x},{y}'
     a, win, off = element(refs, args)
     enabled(a)
     what = describe(a)
@@ -725,29 +762,14 @@ def click(refs, args):
     return f'{verb} {what} at {x},{y}'
 
 
-def tap(_refs, args):
-    """A click at a point, with the mouse, on whatever is there (with app or window: that one, brought to the front)."""
-    x, y = point(args)
-    if args.get('app') or args.get('window'):
-        w = pick(args, windows())[0]
-        front(w)
-        b = geometry(w['id'])
-        if not (b and b[0] <= x < b[2] and b[1] <= y < b[3]):
-            raise Refused(f"{x},{y} isn't in {quote(w['title'])} {bounds(b) if b else ''}", 409)
-    mouse(x, y, '3' if args.get('right') else '1', args.get('double'))
-    return f'tapped {x},{y}'
-
-
-def front_(_refs, args):
-    if not args.get('app') and not args.get('window'):
-        raise Refused('--app or --window')
-    hit = pick(args, windows())
-    w = next((x for x in hit if x['active']), None) or next((x for x in hit if not x['shell']), hit[0])
-    front(w)
-    return f"in front: {app_of(w)} {wid(w)} {quote(w['title'])}"
-
-
 def focus(refs, args):
+    if not args.get('ref') and not args.get('text'):
+        if not args.get('app') and not args.get('window'):
+            raise Refused('a ref, --text, a window or --app')
+        hit = pick(args, windows())
+        w = next((x for x in hit if x['active']), None) or next((x for x in hit if not x['shell']), hit[0])
+        front(w)
+        return f"in front: {app_of(w)} {wid(w)} {quote(w['title'])}"
     a, win, off = element(refs, args)
     enabled(a)
     take(a, win, off)
@@ -755,11 +777,28 @@ def focus(refs, args):
 
 
 def list_(_refs, _args):
-    out = []
+    apps = {}
     for w in windows():
         if not w['shell']:
-            out.append(f"{wid(w)} {app_of(w)} {quote(w['title'])} {bounds(w['bounds'])}" + (' active' if w['active'] else '') + (' minimized' if w['hidden'] else ''))
+            apps.setdefault(w['pid'], []).append(w)
+    out = []
+    for pid, wins in apps.items():
+        w = wins[0]
+        out.append(f"{app_of(w)} {w['class'].split(' ')[0] or '?'} pid={pid}" + (' front' if any(x['active'] for x in wins) else '') + (' hidden' if all(x['hidden'] for x in wins) else ''))
+        out += [f"  {wid(x)} {quote(x['title'])} {bounds(x['bounds'])}" + (' active' if x['active'] else '') + (' minimized' if x['hidden'] else '') for x in wins]
     return '\n'.join(out) or 'no windows'
+
+
+def close(_refs, args):
+    if not args.get('app') and not args.get('window'):
+        raise Refused('which window: its id, or part of its title')
+    w = pick(args, windows())[0]
+    sh('wmctrl', '-i', '-c', hex(w['id']))
+    for _ in range(10):
+        if not any(x['id'] == w['id'] for x in windows()):
+            return f"closed {quote(w['title'])}"
+        time.sleep(0.1)
+    return f"asked {quote(w['title'])} to close, and it's still there: it may be asking something"
 
 
 def screenshot(refs, args):
@@ -768,7 +807,7 @@ def screenshot(refs, args):
     if args.get('app') or args.get('window'):
         w = pick(args, windows())[0]
         if w['hidden']:
-            raise Refused(f"{quote(w['title'])} is minimized: otto desktop front --window {wid(w)} shows it", 409)
+            raise Refused(f"{quote(w['title'])} is minimized: otto desktop focus {wid(w)} shows it", 409)
         at, what = w['bounds'], f"{app_of(w)} {wid(w)} {quote(w['title'])} {bounds(w['bounds'])}"
     size = (args.get('max') if isinstance(args.get('max'), int) else 0) or 0
     if size:
@@ -785,16 +824,16 @@ def mouse(x, y, button, double=False):
 
 
 def scroll(refs, args):
-    if not args.get('direction'):  # into view
+    if not args.get('dir'):  # into view
         a, win, off = element(refs, args)
         x, y = where(a, win, off)
         return f'{describe(a)} is in view, at {x},{y}'
-    way = {'up': '4', 'down': '5', 'left': '6', 'right': '7'}.get(args.get('direction'))
+    way = {'up': '4', 'down': '5', 'left': '6', 'right': '7'}.get(args.get('dir'))
     if not way:
         raise Refused('scroll: up, down, left or right')
-    n = min(max(1, int(args.get('amount') or 5)), 100)
-    if args.get('ref'):
-        a, win, off = refs.get(args['ref'])
+    n = min(max(1, int(args.get('n') or 5)), 100)
+    if args.get('ref') or args.get('text'):
+        a, win, off = element(refs, args)
         front(win)
         x, y = where(a, win, off)
     elif args.get('x') is not None:
@@ -805,7 +844,7 @@ def scroll(refs, args):
         b = cross(w['bounds'], screen()) or screen()
         x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
     sh('xdotool', 'mousemove', str(x), str(y), 'click', '--repeat', str(n), '--delay', '20', way)
-    return f"scrolled {args['direction']} {n} at {x},{y}"
+    return f"scrolled {args['dir']} {n} at {x},{y}"
 
 
 def focused(a):
@@ -964,8 +1003,8 @@ def key(_refs, args):
     return f'pressed {combo}'
 
 
-CMDS = {'windows': list_, 'ui': ui, 'click': click, 'type': type_, 'key': key, 'scroll': scroll, 'focus': focus, 'tap': tap, 'front': front_,
-        'screenshot': screenshot}
+OPS = {'windows': list_, 'ui': ui, 'click': click, 'type': type_, 'key': key, 'scroll': scroll, 'focus': focus,
+       'close': close, 'screenshot': screenshot}
 
 
 def main():
@@ -974,9 +1013,9 @@ def main():
         req = {}
         try:
             req = json.loads(line)
-            do = CMDS.get(req.get('cmd'))
+            do = OPS.get(req.get('op'))
             if not do:
-                raise Refused(f"cmd: {', '.join(CMDS)}")
+                raise Refused(f"op: {', '.join(OPS)}")
             settle()
             ans = do(refs, req)
             ans = ans if isinstance(ans, dict) else {'text': ans}
