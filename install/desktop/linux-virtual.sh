@@ -31,11 +31,11 @@ if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null && ! systemctl is-activ
   exit 1
 fi
 
-echo "packages: TigerVNC, XFCE, and the tools desktop-refit uses"
+echo "packages: TigerVNC, XFCE, and the tools desktop-refit and desktop-control use"
 # Without recommends: XFCE's would bring a display manager (lightdm), which asks to take over the machine's own screen.
 sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends tigervnc-standalone-server \
   xfce4 xfce4-terminal xfce4-notifyd dbus-x11 at-spi2-core adwaita-icon-theme fonts-dejavu-core wmctrl x11-utils \
-  python3 >/dev/null
+  python3 python3-gi gir1.2-atspi-2.0 xdotool x11-xserver-utils imagemagick >/dev/null
 
 unit() { sudo tee "/etc/systemd/system/$1.service" >/dev/null; }
 
@@ -65,6 +65,8 @@ User=$USER_NAME
 RuntimeDirectory=otto-desktop
 RuntimeDirectoryMode=0700
 Environment=DISPLAY=:$N HOME=$HOME_DIR XDG_RUNTIME_DIR=/run/otto-desktop
+# Chrome, Electron and Qt apps started here say what's in their windows (otto desktop ui); GTK's do anyway. Firefox's: the second.
+Environment=QT_ACCESSIBILITY=1 GNOME_ACCESSIBILITY=1
 ExecStart=/usr/bin/dbus-run-session -- /usr/bin/startxfce4
 Restart=on-failure
 

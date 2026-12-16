@@ -1,0 +1,1053 @@
+#!/usr/bin/env python3
+"""What's on a Linux desktop as text, and acting on it: the Linux half of `otto desktop ui|click|type|…`
+(box/device/src/control-linux.ts runs it; docs/device-components.md).
+
+  desktop-control :1 [N]                     one JSON request per line on stdin, one answer per line on stdout:
+  {"id": 1, "op": "ui", …} -> {"id": 1, "text": "…", "next": N}, or {"id": 1, "error": "…", "status": 404, "next": N}
+
+It stays running because a ref (e12) is a live element of an app. Elements come from AT-SPI, the accessibility bus of
+the display's own session, whose address is on the root window (otto-device runs in another session). Acting is the
+element's own action where it has one that means "press it"; else the mouse and keyboard, with xdotool. N is the next
+ref's number: a restarted helper goes on from there, so an old ref is never another element.
+"""
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import warnings
+
+warnings.simplefilter('ignore', DeprecationWarning)  # libatspi's older names, which every version has
+
+CUT = 300           # characters of a name or value shown
+TERMINAL_CUT = 6000  # of a terminal's text
+MAX_LINES = 1500    # of a dump
+MAX_NODES = 12000   # looked at for a dump
+BUDGET = 20         # seconds for a dump
+KEEP_REFS = 20000
+OFF = -2147483648   # GTK's position for what isn't shown
+
+
+class Refused(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def sh(*args, stdin=None, check=True, timeout=15):
+    r = subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=timeout)
+    if check and r.returncode:
+        raise Refused(f'{args[0]}: {(r.stderr or r.stdout).strip() or f"exit {r.returncode}"}', 500)
+    return r.stdout
+
+
+def bus_address():
+    m = re.search(r'"([^"]+)"', sh('xprop', '-root', 'AT_SPI_BUS', check=False))
+    return m and m[1]
+
+
+if len(sys.argv) > 1:
+    os.environ['DISPLAY'] = sys.argv[1]
+os.environ.pop('WAYLAND_DISPLAY', None)  # another session's: this one is X11
+
+
+def cannot(why):
+    """Nothing can be done here: the first request is answered with why, and that's all."""
+    try:
+        i = json.loads(sys.stdin.readline() or '{}').get('id')
+    except ValueError:
+        i = None
+    print(json.dumps({'id': i, 'error': why, 'status': 503}), flush=True)
+    sys.exit(3)
+
+
+BUS = bus_address()
+if not BUS:
+    cannot(f"no accessibility bus on display {os.environ.get('DISPLAY')}: is its desktop session up, with at-spi2-core installed?")
+os.environ['AT_SPI_BUS_ADDRESS'] = BUS
+
+try:
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi, GLib
+except (ImportError, ValueError) as e:
+    cannot(f'AT-SPI for Python is missing here: sudo apt install python3-gi gir1.2-atspi-2.0 ({e})')
+
+Atspi.init()
+Atspi.set_timeout(1500, 5000)  # an app that hangs doesn't hang us
+ST = Atspi.StateType
+R = Atspi.Role
+
+# Roles by the names the Mac's accessibility gives them, so a dump reads the same on both.
+NAMES = {
+    'push button': 'Button', 'button': 'Button', 'toggle button': 'Button', 'push button menu': 'MenuButton',
+    'text': 'TextField', 'entry': 'TextField', 'password text': 'TextField', 'editbar': 'TextField', 'spin button': 'TextField',
+    'label': 'StaticText', 'static': 'StaticText', 'caption': 'StaticText', 'paragraph': 'Paragraph',
+    'combo box': 'PopUpButton', 'check box': 'CheckBox', 'switch': 'Switch', 'radio button': 'RadioButton',
+    'page tab': 'Tab', 'page tab list': 'TabGroup', 'scroll pane': 'ScrollArea', 'icon': 'Image', 'image': 'Image',
+    'table cell': 'Cell', 'table row': 'Row', 'table column header': 'ColumnHeader', 'document web': 'WebArea',
+    'document frame': 'WebArea', 'tree item': 'TreeItem', 'list item': 'ListItem', 'tool bar': 'Toolbar',
+    'panel': 'Group', 'filler': 'Group', 'section': 'Group', 'split pane': 'SplitGroup', 'block quote': 'Group',
+    'check menu item': 'MenuItem', 'radio menu item': 'MenuItem', 'frame': 'Window', 'window': 'Window',
+}
+CONTROLS = {'Button', 'MenuButton', 'TextField', 'PopUpButton', 'CheckBox', 'Switch', 'RadioButton', 'Tab', 'Link',
+            'MenuItem', 'Menu', 'Slider', 'ListItem', 'TreeItem', 'Cell', 'ColumnHeader', 'Terminal', 'ScrollBar', 'Combobox'}
+CLICKS = CONTROLS - {'TextField', 'Terminal', 'ScrollBar', 'Slider'}
+SAYS = CLICKS | {'Heading', 'StaticText', 'TextField'}  # whose name is the words within it, shown again as text of its own
+CHECKS = {'CheckBox', 'Switch', 'RadioButton'}
+# Actions that press a thing, as a click would. Not "activate": on a text field that's Enter, on a list's row a double click.
+PRESS = {'click', 'press', 'toggle', 'check', 'uncheck', 'jump', 'open', 'select', 'push'}
+
+
+def role(a):
+    try:
+        n = a.get_role_name() or 'unknown'
+    except GLib.Error:
+        return 'Unknown'
+    return NAMES.get(n) or ''.join(w.capitalize() for w in re.split(r'[\s_-]+', n))
+
+
+def quote(s, cut=CUT):
+    s = s.replace('\ufffc', '').strip()
+    s = s if len(s) <= cut else s[:cut] + '…'
+    return '"' + s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\t', ' ') + '"'
+
+
+def bounds(b):
+    return f'[{b[0]},{b[1]}][{b[2]},{b[3]}]'
+
+
+def cross(a, b):
+    r = (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
+    return r if r[2] > r[0] and r[3] > r[1] else None
+
+
+# ---- refs
+
+class Refs:
+    def __init__(self, n):
+        self.n = n
+        self.by_key, self.by_ref = {}, {}
+
+    def key(self, a):
+        return (a.app.bus_name if a.app else None, a.path)
+
+    def of(self, a, win, off):
+        k = self.key(a)
+        r = self.by_key.get(k)
+        if r is None:
+            r = f'e{self.n}'
+            self.n += 1
+            self.by_key[k] = r
+            if len(self.by_ref) >= KEEP_REFS:
+                old = next(iter(self.by_ref))
+                self.by_key.pop(self.key(self.by_ref.pop(old)[0]), None)
+        self.by_ref[r] = (a, win, off)
+        return r
+
+    def get(self, r):
+        gone = Refused(f'{r} is gone: run otto desktop ui again', 404)
+        if not re.fullmatch(r'e\d+', str(r)):
+            raise Refused(f'{r!r} is not a ref (e12, from otto desktop ui)')
+        hit = self.by_ref.get(r)
+        if not hit:
+            raise gone
+        try:
+            hit[0].clear_cache_single()
+            s = hit[0].get_state_set()
+            # a dead element answers with no states at all
+            if s.contains(ST.DEFUNCT) or not s.get_states():
+                raise gone
+        except GLib.Error:
+            raise gone from None
+        return hit
+
+
+# ---- windows (the window manager's, by X id) and their elements
+
+def windows():
+    """Every window of the window manager's list: id, pid, class, title, bounds, active, minimized; docks and the desktop marked."""
+    m = re.search(r'#\s*(0x[0-9a-f]+)', sh('xprop', '-root', '_NET_ACTIVE_WINDOW', check=False))
+    active = int(m[1], 16) if m else 0
+    out = []
+    for line in sh('wmctrl', '-lp', check=False).splitlines():  # it fails when there are none
+        m = re.match(r'(0x[0-9a-f]+)\s+(-?\d+)\s+(\d+)\s+\S+\s?(.*)', line)
+        if not m:
+            continue
+        wid = int(m[1], 16)
+        b = geometry(wid)
+        if not b:
+            continue
+        p = sh('xprop', '-id', str(wid), 'WM_CLASS', '_NET_WM_STATE', '_NET_WM_PID', check=False)
+        c = re.search(r'WM_CLASS\(STRING\) = (.*)', p)
+        pid = re.search(r'_NET_WM_PID\(CARDINAL\) = (\d+)', p)
+        out.append({'id': wid, 'pid': int(pid[1]) if pid else int(m[3]), 'title': m[4].strip(), 'bounds': b,
+                    'class': ' '.join(re.findall(r'"([^"]*)"', c[1])) if c else '', 'active': wid == active,
+                    'hidden': '_NET_WM_STATE_HIDDEN' in p, 'shell': m[2] == '-1'})
+    return out
+
+
+def geometry(wid):
+    # xwininfo's, not xdotool's: that one counts a window's title bar and border twice
+    t = sh('xwininfo', '-id', str(wid), check=False)
+    g = [re.search(k + r':\s+(-?\d+)', t) for k in ('Absolute upper-left X', 'Absolute upper-left Y', 'Width', 'Height')]
+    if not all(g):
+        return None
+    x, y, w, h = (int(m[1]) for m in g)
+    return (x, y, x + w, y + h)
+
+
+def screen():
+    w, h = sh('xdotool', 'getdisplaygeometry').split()
+    return (0, 0, int(w), int(h))
+
+
+def settle():
+    """The bus's news since the last request, so nothing here is out of date."""
+    c = GLib.MainContext.default()
+    for _ in range(2000):
+        if not c.iteration(False):
+            break
+
+
+def tops():
+    """Each app's own windows on the accessibility bus: (app name, pid, element)."""
+    d = Atspi.get_desktop(0)
+    d.clear_cache()
+    out = []
+    for i in range(d.get_child_count()):
+        try:
+            a = d.get_child_at_index(i)
+            if not a:
+                continue
+            for j in range(a.get_child_count()):
+                w = a.get_child_at_index(j)
+                if w:
+                    out.append((a.get_name() or '', a.get_process_id(), w))
+        except GLib.Error:
+            continue
+    return out
+
+
+def box(a, off=(0, 0, None)):
+    """An element's bounds on the screen, or None. GTK 4 only knows places within its window: off is where that is."""
+    try:
+        if not a.get_component_iface():
+            return None
+        e = a.get_extents(Atspi.CoordType.WINDOW if off[2] else Atspi.CoordType.SCREEN)
+    except GLib.Error:
+        return None
+    if e.x == OFF or e.width <= 0 or e.height <= 0:
+        return None
+    return (e.x + off[0], e.y + off[1], e.x + off[0] + e.width, e.y + off[1] + e.height)
+
+
+def offset(a, win):
+    """How to get an app's elements' places on the screen: as they say (most), or within the window (GTK 4)."""
+    try:
+        app = a.get_application()
+        gtk4 = (app.get_toolkit_name() or '').lower() == 'gtk' and (app.get_toolkit_version() or '').startswith('4')
+    except GLib.Error:
+        gtk4 = False
+    if not gtk4 or not win:
+        return (0, 0, None)
+    # its own shadow is part of the X window, but not of what it calls the window
+    m = re.search(r'= (\d+), \d+, (\d+),', sh('xprop', '-id', str(win['id']), '_GTK_FRAME_EXTENTS', check=False))
+    return (win['bounds'][0] + (int(m[1]) if m else 0), win['bounds'][1] + (int(m[2]) if m else 0), True)
+
+
+def top_of(win, all_tops):
+    """The element that is this window: its app's, with its title; of several, the one in its place."""
+    mine = [t for t in all_tops if t[1] == win['pid']]
+    named = [t for t in mine if (name(t[2]) or '') == win['title']] or \
+            [t for t in mine if name(t[2]) and (name(t[2]) in win['title'] or win['title'] in name(t[2]))]
+    pool = named or [t for t in mine if box(t[2])]
+
+    def far(t):
+        b = box(t[2])
+        return sum(abs(x - y) for x, y in zip(b, win['bounds'])) if b else 10 ** 9
+    return min(pool, key=far)[2] if pool else None
+
+
+def popups(pid, all_tops, taken, managed):
+    """An app's open menus and the like: windows of its own the window manager doesn't list."""
+    out = []
+    for n, p, w in all_tops:
+        if p != pid or any(w is t for t in taken):
+            continue
+        try:
+            s = w.get_state_set()
+            b = box(w)
+            if not (b and s.contains(ST.SHOWING)) or (name(w) and any(name(w) == m['title'] for m in managed if m['pid'] == pid)):
+                continue
+            if b[2] - b[0] < 4 or b[3] - b[1] < 4:
+                continue
+        except GLib.Error:
+            continue
+        out.append(w)
+    return out
+
+
+# As the app's Desktop bar calls them (box/device/src/windows.ts)
+APPS = {'xfce4-terminal': 'Terminal', 'thunar': 'Files', 'xfce4-settings-manager': 'Settings', 'code': 'VS Code',
+        'com.microsoft.vscode': 'VS Code', 'xfdesktop': 'Desktop', 'xfce4-panel': 'Panel'}
+
+
+def app_of(win):
+    words = win['class'].split(' ')
+    if not words[-1]:
+        return win['title']
+    return next((APPS[w.lower()] for w in words if w.lower() in APPS), None) or \
+        re.sub(r'\b\w', lambda m: m[0].upper(), re.sub(r'[-_]+', ' ', words[-1]))
+
+
+def wid(win):
+    return 'w%x' % win['id']
+
+
+def pick(args, wins):
+    """The window a request is about: --window (an id, or part of a title), --app, else the active one."""
+    w, app = args.get('window'), args.get('app')
+    real = [x for x in wins if not x['shell']]
+    if w:
+        q = str(w).lower()
+        hit = [x for x in wins if wid(x) == q]
+        if not hit:
+            hit = [x for x in wins if x['title'].lower() == q] or [x for x in wins if q in x['title'].lower()]
+        if app:
+            hit = [x for x in hit if matches_app(x, app)]
+        if not hit:
+            raise Refused(f'no window {w!r} (otto desktop windows)', 404)
+        if len({x['id'] for x in hit}) > 1:
+            front = [x for x in hit if x['active']]
+            if not front:
+                raise Refused('several windows match; give one\'s id:\n' + '\n'.join(f'  {wid(x)} {app_of(x)} {quote(x["title"])}' for x in hit), 409)
+            hit = front
+        return hit[:1]
+    if app:
+        hit = [x for x in wins if matches_app(x, app)]
+        if not hit:
+            raise Refused(f'no window of an app {app!r} (otto desktop windows)', 404)
+        return hit
+    hit = [x for x in wins if x['active']]
+    if not hit:
+        raise Refused('no window is active: name one with --window or --app' + (' (otto desktop windows)' if real else ''), 404)
+    return hit
+
+
+def flat(s):
+    return re.sub(r'[\s._-]+', '', s.lower())
+
+
+def matches_app(win, app):
+    q = flat(app)
+    try:
+        comm = os.path.basename(os.readlink(f'/proc/{win["pid"]}/exe'))
+    except OSError:
+        comm = ''
+    return str(win['pid']) == str(app) or q in flat(app_of(win)) or q in flat(win['class']) or (bool(comm) and q in flat(comm))
+
+
+# ---- reading elements
+
+def name(a):
+    try:
+        return (a.get_name() or '').strip()
+    except GLib.Error:
+        return ''
+
+
+def text(a, last=None):
+    """What a text element holds (the last N characters, for a terminal)."""
+    try:
+        t = a.get_text_iface()
+        if not t:
+            return ''
+        n = Atspi.Text.get_character_count(t)
+        start = max(0, n - last) if last else 0
+        return Atspi.Text.get_text(t, start, n if last else min(n, 2000)) or ''
+    except GLib.Error:
+        return ''
+
+
+def placeholder(a):
+    try:
+        at = a.get_attributes() or {}
+        return (at.get('placeholder') or at.get('placeholder-text') or '').strip()
+    except GLib.Error:
+        return ''
+
+
+def secret(a):
+    try:
+        return a.get_role() == R.PASSWORD_TEXT or (a.get_attributes() or {}).get('text-input-type') == 'password'
+    except GLib.Error:
+        return False
+
+
+def describe(a, r=None):
+    n = name(a)
+    return f'{r or role(a)}' + (f' {quote(n, 80)}' if n else '')
+
+
+class Dump:
+    def __init__(self, refs, every, depth):
+        self.refs, self.every, self.depth = refs, every, depth
+        self.lines, self.seen, self.until, self.cut = [], 0, time.time() + BUDGET, None
+        self.empty_web = False
+        self.more = False  # something is out of view
+        self.found = []  # what each line is about: (element, role, words, window, offset)
+
+    def walk(self, a, level, clip, win, off, parent_name='', deep=0):
+        if self.cut:
+            return
+        self.seen += 1
+        if self.seen > MAX_NODES or time.time() > self.until or len(self.lines) >= MAX_LINES:
+            self.cut = 'this is only the first part: look at one window with --window, or less deep with --depth'
+            return
+        try:
+            s = a.get_state_set()
+        except GLib.Error:
+            return
+        if s.contains(ST.DEFUNCT) or s.contains(ST.STALE):
+            return
+        r, b = role(a), box(a, off)
+        seen = s.contains(ST.SHOWING) and s.contains(ST.VISIBLE)
+        part = b and cross(b, clip)
+        try:
+            kids = a.get_child_count()
+        except GLib.Error:
+            kids = 0
+        if not self.every:
+            # Hidden, or out of view. A box of no size can still hold things that show (a web page's wrappers, a menu's list).
+            if b and not part and r != 'ScrollBar' and (seen or s.contains(ST.VISIBLE)):
+                self.more = True
+            if not seen and r != 'Application':
+                return
+            if b and not part:
+                return
+            if not b and not kids:
+                return
+        n = name(a)
+        line = self.line(a, r, n, s, part or b, win, off, parent_name, kids)
+        if line:
+            self.lines.append('  ' * level + line[0])
+            self.found.append((a, r, n or line[2], win, off))
+            self.lines += ['  ' * (level + 1) + x for x in line[1]]
+        if r == 'WebArea' and not kids:
+            self.empty_web = True
+        if self.depth is not None and deep >= self.depth:
+            return
+        if r in ('Terminal',) or (r == 'PopUpButton' and not self.every and not s.contains(ST.EXPANDED)):
+            return  # a closed list's options aren't on screen
+        inner = part if part and r in ('ScrollArea', 'WebArea', 'Table', 'TreeTable', 'List', 'Window', 'Viewport') else clip
+        label = (n if r in SAYS else '') if line else parent_name
+        at, about = len(self.lines), len(self.found)
+        for c in self.children(a, s, kids, inner, off):
+            self.walk(c, level + (1 if line else 0), inner, win, off, label, deep + 1)
+        if line and r == 'Group' and n and not self.every and len(self.found) > about and self.found[about][2] == n:
+            # a wrapper named as the one thing in it: that says it
+            self.lines[at - 1:] = [x[2:] for x in self.lines[at:]]
+            del self.found[about - 1]
+
+    def children(self, a, s, kids, clip, off):
+        first, rows = 0, kids
+        if kids > 200 and not self.every and s.contains(ST.MANAGES_DESCENDANTS):
+            # A long list: only its rows in view, from the one at the top of it
+            try:
+                at = (clip[0] + 3, clip[1] + 3)
+                for dy in range(0, 60, 10):
+                    c = a.get_accessible_at_point(at[0] - off[0], at[1] + dy - off[1], Atspi.CoordType.WINDOW if off[2] else Atspi.CoordType.SCREEN)
+                    if c and role(c) != 'ColumnHeader' and c.get_index_in_parent() > 0:
+                        first = max(0, c.get_index_in_parent() - 10)
+                        break
+            except GLib.Error:
+                pass
+        below, any_seen = 0, False
+        for i in range(first, rows):
+            try:
+                c = a.get_child_at_index(i)
+            except GLib.Error:
+                continue
+            if not c:
+                continue
+            if kids > 200 and not self.every:
+                b = box(c, off)
+                any_seen = any_seen or bool(b and cross(b, clip))
+                below = below + 1 if any_seen and (not b or b[1] >= clip[3]) else 0
+                if below > 60:
+                    self.more = True
+                    return
+            yield c
+
+    def line(self, a, r, n, s, b, win, off, parent_name, kids):
+        """An element's line (and lines of text under it), or None for one that only holds others."""
+        t, more = '', []
+        edit = s.contains(ST.EDITABLE)
+        if r == 'Terminal':
+            shown = text(a, TERMINAL_CUT).rstrip()
+            more = ['| ' + x.rstrip() for x in shown.splitlines()[-80:]]
+        elif r == 'TextField' or (edit and r not in ('StaticText', 'WebArea', 'Link', 'Paragraph', 'Heading')):
+            t = '' if secret(a) else text(a)
+        elif not n and r in ('StaticText', 'Paragraph', 'Heading', 'Statusbar', 'Alert', 'Notification'):
+            n = text(a).replace('\ufffc', '').strip() if r == 'StaticText' or not kids else ''
+        field = r == 'TextField' or (edit and r not in ('WebArea', 'Window') and s.contains(ST.FOCUSABLE))
+        wants = field or r in CONTROLS
+        desc, hint = '', ''
+        if field:
+            hint = placeholder(a)
+        if not self.every:
+            if not wants and not n:
+                return None
+            if r in ('ListItem', 'TreeItem', 'Cell') and not n and not field and not s.contains(ST.FOCUSABLE):
+                return None  # its contents say it
+            if r == 'Cell' and not n and not field and not s.contains(ST.FOCUSED):
+                return None
+            # Icon fonts' glyphs, and a control's own words again inside it
+            if r == 'Image' and n.endswith('-symbolic'):  # an icon's file name
+                return None
+            if r in ('StaticText', 'Image') and (not re.sub(r'[\ue000-\uf8ff\s•◦▪]', '', n) or (parent_name and n in parent_name)):
+                return None
+            if r == 'Group' and n == parent_name:
+                return None
+            if r == 'ScrollBar' or (r == 'ColumnHeader' and not n):
+                return None
+        if not n and wants:
+            try:
+                desc = (a.get_description() or '').strip()
+            except GLib.Error:
+                pass
+        out = [r]
+        if n:
+            out.append(quote(n))
+        if desc:
+            out.append(f'desc={quote(desc)}')
+        out.append(f'[ref={self.refs.of(a, win, off)}]')
+        if b:
+            out.append(bounds(b))
+        v = '•••' if secret(a) else self.value(a, r, t, n)
+        if v is not None:
+            out.append(f'value={quote(v)}')
+        if hint and hint != n:
+            out.append(f'hint={quote(hint)}')
+        if field:
+            out.append('edit')
+        elif r in CLICKS:
+            out.append('click')
+        if secret(a):
+            out.append('password')
+        if s.contains(ST.FOCUSED) and r != 'Window':
+            out.append('focused')
+        if r in CHECKS or s.contains(ST.CHECKABLE):
+            out.append('mixed' if s.contains(ST.INDETERMINATE) else 'checked' if s.contains(ST.CHECKED) else 'unchecked')
+        elif s.contains(ST.PRESSED) or (r == 'Button' and s.contains(ST.CHECKED)):
+            out.append('pressed')
+        if s.contains(ST.SELECTED):
+            out.append('selected')
+        if s.contains(ST.EXPANDABLE):
+            out.append('expanded' if s.contains(ST.EXPANDED) else 'collapsed')
+        if wants and not s.contains(ST.ENABLED) and not s.contains(ST.SENSITIVE):
+            out.append('disabled')
+        if self.every and not (s.contains(ST.SHOWING) and s.contains(ST.VISIBLE)):
+            out.append('hidden')
+        return ' '.join(out), more, desc or n or hint
+
+    def value(self, a, r, t, n):
+        if t.replace('\ufffc', '').strip():
+            return t
+        try:
+            if r == 'PopUpButton':
+                # what's chosen: its text, else its one selected option
+                sel = a.get_selection_iface()
+                if sel and Atspi.Selection.get_n_selected_children(sel) == 1:
+                    c = Atspi.Selection.get_selected_child(sel, 0)
+                    if c and name(c) and name(c) != n:
+                        return name(c)
+            if r in ('Slider', 'ProgressBar', 'LevelBar') and a.get_value_iface():
+                return f'{Atspi.Value.get_current_value(a.get_value_iface()):g}'
+        except GLib.Error:
+            pass
+        return None
+
+
+def ui(refs, args):
+    if args.get('menu'):
+        raise Refused("--menu is the Mac's: here an app's menus are in its window")
+    return look(refs, args)[0]
+
+
+def look(refs, args):
+    """The dump, and what its lines are about."""
+    wins = windows()
+    chosen = pick(args, wins)
+    every = bool(args.get('all'))
+    depth = args.get('depth')
+    depth = int(depth) if depth is not None else None
+    full = screen()
+    for attempt in range(6):
+        out, found, web, cut, more = [], [], False, None, False
+        at = tops()
+        taken = [t for t in (top_of(w, at) for w in wins) if t]
+        done = set()
+        for w in chosen:
+            out.append(f'# window {app_of(w)} {wid(w)} {quote(w["title"])} {bounds(w["bounds"])}' + (' active' if w['active'] else '') + (' minimized' if w['hidden'] else ''))
+            if w['hidden']:
+                out.append(f'  (minimized: otto desktop focus {wid(w)} shows it)')
+                continue
+            top = top_of(w, at)
+            if not top:
+                out.append("  (this app doesn't say what it shows: it was started without QT_ACCESSIBILITY=1 or from another session, or can't. Use otto desktop screenshot, and click <x> <y>)")
+                continue
+            d = Dump(refs, every, depth)
+            clip = cross(w['bounds'], full) or full
+            off = offset(top, w)
+            for i in range(top.get_child_count()):
+                c = top.get_child_at_index(i)
+                if c:
+                    d.walk(c, 0, clip, w, off)
+            out += d.lines
+            found += d.found
+            web, cut, more = web or d.empty_web, cut or d.cut, more or d.more
+            if w['pid'] not in done:
+                done.add(w['pid'])
+                for p in popups(w['pid'], at, taken, wins):
+                    b = box(p)
+                    d = Dump(refs, every, depth)
+                    d.walk(p, 0, full, None, (0, 0, None))
+                    if d.lines and not {id(f[0]) for f in d.found} <= {id(f[0]) for f in found}:  # Chrome's are in its window too
+                        out.append(f'# menu of {app_of(w)} {bounds(b)}')
+                        out += d.lines
+                        found += d.found
+        # Chrome and Electron make a page's elements only once someone asks: ask again in a moment
+        if not web or attempt == 5:
+            break
+        time.sleep(0.4)
+        settle()
+    if cut:
+        out.append(f'({cut})')
+    elif more and not every:
+        out.append('(more is out of view: scroll to it, or --all for it too)')
+    return '\n'.join(out), found
+
+
+# ---- acting
+
+def front(win, wait=True):
+    """The window to the front, and the keyboard with it."""
+    if not win:
+        return
+    if geometry(win['id']) is None:
+        raise Refused('that window is gone', 404)
+    if active() == win['id']:
+        return
+    sh('wmctrl', '-i', '-a', hex(win['id']))
+    for _ in range(20):
+        if active() == win['id']:
+            time.sleep(0.05)
+            return
+        time.sleep(0.05)
+    if not win['shell']:
+        raise Refused(f"{quote(win['title'])} didn't come to the front", 409)
+
+
+def active():
+    m = re.search(r'#\s*(0x[0-9a-f]+)', sh('xprop', '-root', '_NET_ACTIVE_WINDOW', check=False))
+    return int(m[1], 16) if m else 0
+
+
+def where(a, win, off):
+    """The middle of an element's part in view, brought into view first when it isn't."""
+    full = screen()
+    for attempt in range(3):
+        clip = cross(geometry(win['id']) or full, full) if win else full
+        b = box(a, off)
+        p = a
+        # what its scrolling ancestors leave of it
+        for _ in range(60):
+            try:
+                p = p.get_parent()
+            except GLib.Error:
+                p = None
+            if not p or not b:
+                break
+            if role(p) in ('ScrollArea', 'WebArea', 'Viewport'):
+                o = box(p, off)
+                b = cross(b, o) if o else b
+        b = b and clip and cross(b, clip)
+        if b:
+            return ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+        if attempt == 0:
+            try:
+                a.scroll_to(Atspi.ScrollType.ANYWHERE)
+            except GLib.Error:
+                pass
+            time.sleep(0.3)
+        elif role(a) in ('Cell', 'ListItem', 'TreeItem'):  # GTK's lists don't scroll to a row, but follow the keyboard to it
+            try:
+                a.grab_focus()
+            except GLib.Error:
+                pass
+            time.sleep(0.3)
+        else:
+            break
+    raise Refused(f"{describe(a)} isn't in view, and won't scroll there: scroll to it, then look again", 409)
+
+
+def point(args):
+    x, y = args.get('x'), args.get('y')
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (x, y)):
+        raise Refused('a ref, or x and y')
+    w, h = screen()[2:]
+    if not (0 <= x < w and 0 <= y < h):
+        raise Refused(f'{x:g},{y:g} is off the screen ({w}x{h})')
+    return int(x), int(y)
+
+
+def enabled(a):
+    s = a.get_state_set()
+    if role(a) in CONTROLS and not s.contains(ST.ENABLED) and not s.contains(ST.SENSITIVE):
+        raise Refused(f'{describe(a)} is disabled', 409)
+
+
+def press(a):
+    """Presses an element by its own action, when it has one that means that; whether it did."""
+    if role(a) in ('TextField', 'Terminal') or a.get_state_set().contains(ST.EDITABLE) or not a.get_action_iface():
+        return False
+    try:
+        for i in range(a.get_n_actions()):
+            if (a.get_action_name(i) or '').lower() in PRESS:
+                return bool(a.do_action(i))
+    except GLib.Error:
+        pass
+    return False
+
+
+def element(refs, args, fields=False):
+    """The element a request names: by its ref, or by what it says (--text; a control before plain text, all of it before a part)."""
+    if args.get('ref'):
+        return refs.get(args['ref'])
+    q = str(args.get('text') or '').strip().lower()
+    if not q:
+        raise Refused('a ref, or --text')
+    for every in (False, True):  # what's in view, else what's scrolled out of it
+        hits = [f for f in look(refs, {**args, 'all': every, 'depth': None})[1] if q in f[2].lower() and (not fields or takes_text(f[0]))]
+        if hits:
+            break
+    hits.sort(key=lambda f: (f[2].lower() != q, f[1] not in CONTROLS))
+    i = int(args.get('index') or 0)
+    if not 0 <= i < len(hits):
+        raise Refused(f'no {"field" if fields else "element"} here says {args["text"]!r}' + (f' {i + 1} times' if i else '') + ': otto desktop ui shows what does', 404)
+    a, _, _, win, off = hits[i]
+    return a, win, off
+
+
+def click(refs, args):
+    button = '3' if args.get('right') else '1'
+    if args.get('x') is not None:  # a point: whatever is there, or with app or window, that one brought to the front
+        x, y = point(args)
+        if args.get('app') or args.get('window'):
+            w = pick(args, windows())[0]
+            front(w)
+            b = geometry(w['id'])
+            if not (b and b[0] <= x < b[2] and b[1] <= y < b[3]):
+                raise Refused(f"{x},{y} isn't in {quote(w['title'])} {bounds(b) if b else ''}", 409)
+        there = under(x, y)
+        mouse(x, y, button, args.get('double'))
+        return f"{'double-clicked' if args.get('double') else 'right-clicked' if args.get('right') else 'clicked'} {x},{y}: {there}"
+    a, win, off = element(refs, args)
+    enabled(a)
+    what = describe(a)
+    if not args.get('right') and not args.get('double') and press(a):
+        return f'clicked {what}'
+    front(win)
+    x, y = where(a, win, off)
+    mouse(x, y, button, args.get('double'))
+    verb = 'right-clicked' if args.get('right') else 'double-clicked' if args.get('double') else 'clicked'
+    return f'{verb} {what} at {x},{y}'
+
+
+def under(x, y):
+    """The window at a point, the topmost."""
+    order = [int(i, 16) for i in re.findall(r'0x[0-9a-f]+', sh('xprop', '-root', '_NET_CLIENT_LIST_STACKING', check=False))]
+    at = [w for w in windows() if not w['hidden'] and w['bounds'][0] <= x < w['bounds'][2] and w['bounds'][1] <= y < w['bounds'][3]]
+    top = max(at, key=lambda w: order.index(w['id']) if w['id'] in order else -1, default=None)
+    return f"{app_of(top)} {quote(top['title'])}" if top else 'the desktop'
+
+
+def focus(refs, args):
+    if not args.get('ref') and not args.get('text'):
+        if not args.get('app') and not args.get('window'):
+            raise Refused('a ref, --text, a window or --app')
+        hit = pick(args, windows())
+        w = next((x for x in hit if x['active']), None) or next((x for x in hit if not x['shell']), hit[0])
+        front(w)
+        return f"in front: {app_of(w)} {wid(w)} {quote(w['title'])}"
+    a, win, off = element(refs, args)
+    enabled(a)
+    take(a, win, off)
+    return f'focused {describe(a)}'
+
+
+def list_(_refs, _args):
+    apps = {}
+    for w in windows():
+        if not w['shell']:
+            apps.setdefault(w['pid'], []).append(w)
+    out = []
+    for pid, wins in apps.items():
+        w = wins[0]
+        out.append(f"{app_of(w)} {w['class'].split(' ')[0] or '?'} pid={pid}" + (' front' if any(x['active'] for x in wins) else '') + (' hidden' if all(x['hidden'] for x in wins) else ''))
+        out += [f"  {wid(x)} {quote(x['title'])} {bounds(x['bounds'])}" + (' active' if x['active'] else '') + (' minimized' if x['hidden'] else '') for x in wins]
+    return '\n'.join(out) or 'no windows'
+
+
+def close(_refs, args):
+    if not args.get('app') and not args.get('window'):
+        raise Refused('which window: its id, or part of its title')
+    w = pick(args, windows())[0]
+    sh('wmctrl', '-i', '-c', hex(w['id']))
+    for _ in range(10):
+        if not any(x['id'] == w['id'] for x in windows()):
+            return f"closed {quote(w['title'])}"
+        time.sleep(0.1)
+    return f"asked {quote(w['title'])} to close, and it's still there: it may be asking something"
+
+
+def screenshot(refs, args):
+    """The screen, or a window (covered too: the window manager composites each on its own), as a PNG."""
+    cut, at, what = [], None, 'the screen'
+    if args.get('app') or args.get('window'):
+        w = pick(args, windows())[0]
+        if w['hidden']:
+            raise Refused(f"{quote(w['title'])} is minimized: otto desktop focus {wid(w)} shows it", 409)
+        at, what = w['bounds'], f"{app_of(w)} {wid(w)} {quote(w['title'])} {bounds(w['bounds'])}"
+    size = (args.get('max') if isinstance(args.get('max'), int) else 0) or 0
+    if size:
+        cut = ['-resize', f'{size}x{size}>']
+    r = subprocess.run(['import', '-silent', '-window', str(w['id']) if at else 'root', *cut, 'png:-'], capture_output=True, timeout=30)
+    if r.returncode:
+        raise Refused(f"can't capture it: {r.stderr.decode(errors='replace').strip()}", 500)
+    return {'text': what + (f'. A point in the picture is at {at[0]},{at[1]} plus it on the screen' if at and not cut else ''),
+            'png': base64.b64encode(r.stdout).decode()}
+
+
+def mouse(x, y, button, double=False):
+    sh('xdotool', 'mousemove', str(x), str(y), 'click', *(['--repeat', '2', '--delay', '80'] if double else []), button)
+
+
+def scroll(refs, args):
+    if not args.get('dir'):  # into view
+        a, win, off = element(refs, args)
+        x, y = where(a, win, off)
+        return f'{describe(a)} is in view, at {x},{y}'
+    way = {'up': '4', 'down': '5', 'left': '6', 'right': '7'}.get(args.get('dir'))
+    if not way:
+        raise Refused('scroll: up, down, left or right')
+    n = min(max(1, int(args.get('n') or 5)), 100)
+    if args.get('ref') or args.get('text'):
+        a, win, off = element(refs, args)
+        front(win)
+        x, y = where(a, win, off)
+    elif args.get('x') is not None:
+        x, y = point(args)
+    else:
+        w = pick(args, windows())[0]
+        front(w)
+        b = cross(w['bounds'], screen()) or screen()
+        x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+    sh('xdotool', 'mousemove', str(x), str(y), 'click', '--repeat', str(n), '--delay', '20', way)
+    return f"scrolled {args['dir']} {n} at {x},{y}"
+
+
+def focused(a):
+    try:
+        return a.get_state_set().contains(ST.FOCUSED)
+    except GLib.Error:
+        return False
+
+
+def take(a, win, off):
+    """The keyboard to an element, its window in front."""
+    front(win)
+    if focused(a):
+        return
+    try:
+        a.grab_focus()
+    except GLib.Error:
+        pass
+    for _ in range(10):
+        if focused(a):
+            return
+        time.sleep(0.03)
+    x, y = where(a, win, off)  # as a person would
+    mouse(x, y, '1')
+    time.sleep(0.15)
+
+
+def keys(*combo):
+    r = subprocess.run(['xdotool', 'key', '--clearmodifiers', *combo], capture_output=True, text=True, timeout=10)
+    if r.returncode or 'No such key' in r.stderr + r.stdout:
+        raise Refused(f'no key {combo[0]!r}: like Return, Escape, ctrl+s, alt+Tab, F5')
+
+
+def takes_text(a):
+    try:
+        return role(a) in ('TextField', 'Terminal') or a.get_state_set().contains(ST.EDITABLE)
+    except GLib.Error:
+        return False
+
+
+def keymap():
+    """Each keycode's keysyms, as the display has them."""
+    out = {}
+    for line in sh('xmodmap', '-pke').splitlines():
+        m = re.match(r'keycode\s+(\d+) =\s*(.*)', line)
+        if m:
+            out[int(m[1])] = m[2].split()
+    return out
+
+
+OURS = []  # keycodes given a character here, oldest first
+
+
+def send(t):
+    """Types text. xdotool gives a character the keyboard doesn't have (é, ✓) a key for the moment it's pressed, and an
+    app that looks a little later types nothing: so those get keys of their own first, which they keep."""
+    extra = []
+    for ch in t:
+        if ord(ch) > 126 and ch not in extra:
+            extra.append(ch)
+    while True:
+        # as many at a time as there are keys to give
+        m = keymap()
+        free = [c for c, k in m.items() if not k]
+        chunk, names = t, {k.lower() for ks in m.values() for k in ks}
+        new = [ch for ch in extra if ch in t and f'u{ord(ch):04x}' not in names]
+        if len(new) > 8:  # the rest in a later go
+            at = t.index(new[8])
+            chunk, new = t[:at], new[:8]
+        binds = []
+        for ch in new:
+            if free:
+                code = free.pop()
+            elif OURS:
+                code = OURS.pop(0)
+            else:
+                break  # xdotool's own way, then
+            OURS.append(code)
+            u = f'U{ord(ch):04X}'
+            binds += ['-e', f'keycode {code} = {u} {u}']
+        if binds:
+            sh('xmodmap', *binds)
+            time.sleep(0.25)  # the apps hear of it
+        # on stdin, so it's in no process list. A newline in it is Enter.
+        sh('xdotool', 'type', '--clearmodifiers', '--delay', '8', '--file', '-', stdin=chunk, timeout=20 + len(chunk) // 20)
+        t = t[len(chunk):]
+        if not t:
+            return
+        time.sleep(0.3)  # what was typed is taken before its keys change
+
+
+def type_(refs, args):
+    t = args.get('value')
+    if not isinstance(t, str):
+        raise Refused('the text')
+    a = None
+    if args.get('ref') or args.get('text'):
+        a, win, off = element(refs, args, fields=True)
+        enabled(a)
+        if not takes_text(a):
+            raise Refused(f"{describe(a)} doesn't take text", 409)
+        take(a, win, off)
+    elif args.get('app') or args.get('window'):
+        front(pick(args, windows())[0])
+    terminal = a is not None and role(a) == 'Terminal'
+    if a is not None and not terminal and not args.get('append'):
+        keys('ctrl+a', 'BackSpace')  # what it holds, replaced
+    elif a is not None and not terminal:
+        keys('ctrl+End')
+    if t:
+        send(t)
+    if args.get('submit'):
+        keys('Return')
+    if a is None:
+        return f'typed {len(t)} characters into what has the keyboard'
+    what = describe(a)
+    if secret(a) or terminal or args.get('submit') or '\n' in t:
+        return f'typed into {what}'
+    now = ''
+    for _ in range(15):  # it reads back once the app has taken the keys
+        time.sleep(0.08)
+        now = text(a)
+        if t.strip() in now:
+            return f'typed into {what}; it now reads {quote(now)}'
+    return f'typed into {what}, but it reads {quote(now)}: look before going on' if now else f'typed into {what}'
+
+
+KEYS = {'enter': 'Return', 'return': 'Return', 'esc': 'Escape', 'escape': 'Escape', 'tab': 'Tab', 'space': 'space',
+        'backspace': 'BackSpace', 'delete': 'Delete', 'del': 'Delete', 'insert': 'Insert', 'home': 'Home', 'end': 'End',
+        'pageup': 'Page_Up', 'pagedown': 'Page_Down', 'up': 'Up', 'down': 'Down', 'left': 'Left', 'right': 'Right',
+        'arrowup': 'Up', 'arrowdown': 'Down', 'arrowleft': 'Left', 'arrowright': 'Right', 'plus': 'plus', 'minus': 'minus',
+        'ctrl': 'ctrl', 'control': 'ctrl', 'alt': 'alt', 'option': 'alt', 'shift': 'shift', 'super': 'super', 'meta': 'super',
+        'cmd': 'super', 'command': 'super', 'win': 'super', 'menu': 'Menu', 'printscreen': 'Print'}
+
+
+def keysym(k):
+    if k.lower() in KEYS:
+        return KEYS[k.lower()]
+    if re.fullmatch(r'[fF]\d{1,2}', k):
+        return k.upper()
+    if len(k) == 1 and not k.isalnum():
+        return f'U{ord(k):04X}' if ord(k) > 126 else {
+            '-': 'minus', '=': 'equal', ',': 'comma', '.': 'period', '/': 'slash', '\\': 'backslash', ';': 'semicolon',
+            "'": 'apostrophe', '[': 'bracketleft', ']': 'bracketright', '`': 'grave'}.get(k, f'U{ord(k):04X}')
+    return k
+
+
+def key(_refs, args):
+    combo = str(args.get('key') or '')
+    if not re.fullmatch(r'\S{1,60}', combo):
+        raise Refused('a key: Return, Escape, ctrl+s, alt+Tab')
+    parts = ['+'] if combo == '+' else combo[:-2].split('+') + ['plus'] if combo.endswith('++') else combo.split('+')
+    if args.get('window') or args.get('app'):
+        front(pick(args, windows())[0])
+    keys('+'.join(keysym(p) for p in parts))
+    return f'pressed {combo}'
+
+
+OPS = {'windows': list_, 'ui': ui, 'click': click, 'type': type_, 'key': key, 'scroll': scroll, 'focus': focus,
+       'close': close, 'screenshot': screenshot}
+
+
+def main():
+    refs = Refs(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    for line in sys.stdin:
+        req = {}
+        try:
+            req = json.loads(line)
+            if bus_address() != BUS:  # what's held here is all gone; the next request gets a new helper
+                print(json.dumps({'id': req.get('id'), 'error': 'the desktop has restarted: ask again', 'status': 503}), flush=True)
+                return
+            do = OPS.get(req.get('op'))
+            if not do:
+                raise Refused(f"op: {', '.join(OPS)}")
+            for k in ('ref', 'text', 'app', 'window'):
+                if req.get(k) == '':  # meant to name something: never "whatever has the focus" instead
+                    raise Refused(f'{k} is empty')
+            settle()
+            ans = do(refs, req)
+            ans = ans if isinstance(ans, dict) else {'text': ans}
+        except Refused as e:
+            ans = {'error': str(e), 'status': e.status}
+        except subprocess.TimeoutExpired as e:
+            ans = {'error': f'{e.cmd[0]} took too long', 'status': 504}
+        except FileNotFoundError as e:
+            ans = {'error': f'{e.filename} is missing here (sudo apt install xdotool wmctrl x11-utils x11-xserver-utils imagemagick)', 'status': 503}
+        except Exception as e:  # one bad request doesn't take the refs down
+            ans = {'error': f'{type(e).__name__}: {e}', 'status': 500}
+        print(json.dumps({'id': req.get('id') if isinstance(req, dict) else None, **ans, 'next': refs.n}), flush=True)
+
+
+main()

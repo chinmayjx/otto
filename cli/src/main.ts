@@ -72,7 +72,8 @@ Desktop (a machine's windows, read and used; --device D: that machine's, else th
                                            what a field holds, replaced (--append: added to; --submit: then Enter);
                                            -: as keys, to what has the focus (--app A: in that app)
   otto desktop key <key> [--app A]         e.g. enter, escape, ctrl+s, cmd+s
-  otto desktop scroll <ref> | (<ref> | <x> <y>) up|down|left|right [N]     into view; or the wheel there
+  otto desktop scroll <ref> | [<ref> | <x> <y>] up|down|left|right [N]     into view; or the wheel there (Linux:
+                                           with no place, in the window in front, or --app's)
   otto desktop focus <ref> | <window> | --app A    the keyboard to an element; a window or app to the front
   otto desktop close <window>
   otto desktop screenshot [--app A | --window W] [--full]
@@ -81,6 +82,8 @@ Desktop (a machine's windows, read and used; --device D: that machine's, else th
                                            the user's windows. Places, the wheel and keys without --app are their own
                                            pointer and keyboard, and focus on a window takes their screen: only when
                                            an app's elements say nothing, and not while they're using the Mac
+                                           On Linux, typing, keys, the wheel and places are the desktop's one pointer
+                                           and keyboard, and bring the window to the front
 
 The second screen and status:
   otto show <url>                          open a page in the phone's second screen

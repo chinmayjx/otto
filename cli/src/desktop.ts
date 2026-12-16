@@ -34,7 +34,7 @@ export function desktopRequest(op: string | undefined, a: Args): Record<string, 
       const rest = a._.slice(atPoint ? 2 : isRef(a._[0]) ? 1 : 0), dir = rest[0];
       if (dir !== undefined && !DIRS.includes(dir)) throw atPoint || isRef(a._[0]) ? new OttoError(`which way: ${DIRS.join(', ')}`) : notRef();
       if (atPoint) need(dir, `which way: ${DIRS.join(', ')}`);
-      return { op, ...(atPoint ? point() : isRef(a._[0]) ? { ref: a._[0] } : said()), dir, n: num(rest[1]) };
+      return { op, ...(atPoint ? point() : isRef(a._[0]) ? { ref: a._[0] } : dir && a.text === undefined ? where : said()), dir, n: num(rest[1]) };
     }
     case 'type': {
       const first = a._[0], ref = isRef(first) ? first : undefined;
