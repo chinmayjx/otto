@@ -1,5 +1,5 @@
 // Keys and the pointer as VNC messages, for what the device types and clicks itself: a Mac's lock screen (unlock.ts),
-// and `otto mac` where an app has no elements to act on (mac.ts).
+// and `otto desktop` on a Mac where an app has no elements to act on (control-mac.ts).
 export const KEY = { shift: 0xffe1, enter: 0xff0d, backspace: 0xff08 };
 
 // macOS Screen Sharing's reading of the modifiers: Alt is Command, Meta is Option
