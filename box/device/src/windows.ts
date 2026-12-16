@@ -144,7 +144,10 @@ async function launch(desk: Desk, id: string): Promise<void> {
     return;
   }
   // Chrome, Electron, Qt and Firefox show what's in their windows (otto desktop ui) only when started so
-  const env = { DISPLAY: xDisplay(desk), QT_ACCESSIBILITY: '1', GNOME_ACCESSIBILITY: '1' };
+  const env: Record<string, string> = { DISPLAY: xDisplay(desk), QT_ACCESSIBILITY: '1', GNOME_ACCESSIBILITY: '1' };
+  // and on the desktop's accessibility bus: GTK 4 would take this process's session's
+  const bus = (await run('xprop', ['-root', 'AT_SPI_BUS'], env).catch(() => '')).match(/"([^"]+)"/)?.[1];
+  if (bus) env.AT_SPI_BUS_ADDRESS = bus;
   const ids = async () => new Set((await run('wmctrl', ['-l'], env)).split('\n').map(l => l.split(/\s+/)[0]).filter(Boolean).map(hex));
   const before = await ids();
   // gtk-launch starts it as the menu does (its terminal, its D-Bus activation); else its Exec line

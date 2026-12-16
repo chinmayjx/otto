@@ -598,7 +598,7 @@ def look(refs, args):
                 continue
             top = top_of(w, at)
             if not top:
-                out.append("  (this app doesn't say what it shows: it was started without QT_ACCESSIBILITY=1, or can't. Use otto desktop screenshot, and click <x> <y>)")
+                out.append("  (this app doesn't say what it shows: it was started without QT_ACCESSIBILITY=1 or from another session, or can't. Use otto desktop screenshot, and click <x> <y>)")
                 continue
             d = Dump(refs, every, depth)
             clip = cross(w['bounds'], full) or full
@@ -1033,6 +1033,9 @@ def main():
             do = OPS.get(req.get('op'))
             if not do:
                 raise Refused(f"op: {', '.join(OPS)}")
+            for k in ('ref', 'text', 'app', 'window'):
+                if req.get(k) == '':  # meant to name something: never "whatever has the focus" instead
+                    raise Refused(f'{k} is empty')
             settle()
             ans = do(refs, req)
             ans = ans if isinstance(ans, dict) else {'text': ans}

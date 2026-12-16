@@ -201,7 +201,8 @@ A machine's CLI asks its own otto-device, which answers without the hub. `contro
 
 - **Reading** is AT-SPI, the accessibility bus. The desktop has a D-Bus session of its own, which otto-device isn't in;
   the bus's address is on the display's root window (`xprop -root AT_SPI_BUS`), and the helper connects to it there. An
-  app started in another session but on this display (Chrome with the login session's D-Bus) is on the same bus.
+  app started from another session onto this display is on the same bus if it's Chrome; a GTK 4 app takes its own
+  session's, and can't be read, unless `AT_SPI_BUS_ADDRESS` is set to the display's (otto-device does, for apps it starts).
 - **Apps that say nothing until asked**: Chrome, Electron and Qt do when started with `QT_ACCESSIBILITY=1` (Chromium
   reads it too; `--force-renderer-accessibility` alone isn't enough), Firefox with `GNOME_ACCESSIBILITY=1`, and GTK apps
   always do. `linux-virtual.sh` sets both for the desktop's session, and otto-device for apps it starts. An app started

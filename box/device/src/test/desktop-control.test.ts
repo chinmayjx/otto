@@ -200,6 +200,7 @@ test('says what is wrong with a request', { skip }, async () => {
   assert.equal((await ask('click', { x: 9000, y: 5 })).status, 400);
   assert.equal((await ask('click', {})).status, 400);
   assert.equal((await ask('fly')).status, 400);
+  assert.equal((await ask('type', { ref: '', value: 'x' })).status, 400, 'an empty ref is not "what has the focus"');
 });
 
 test('takes a picture of a window', { skip }, async () => {
