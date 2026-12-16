@@ -13,11 +13,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 /** Otto's files: the installed copy's, or the checkout's (this file is cli/dist/main.js). */
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 import { exec } from './exec.js';
+import { mac } from './mac.js';
 import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
 import { expose, unexpose } from './expose.js';
 import { link, terminalFill, doorBase, goLink } from './links.js';
-import { loadConfig, session, relay, browser, phone, saveShot, desktopShot, pairing, pairingLink, OttoError } from './lib.js';
+import { loadConfig, session, relay, browser, phone, saveShot, desktopScreenshot, pairing, pairingLink, OttoError } from './lib.js';
 
 const HELP = `otto: the phone, its browser and the box's desktop, for agents and people
 
@@ -60,8 +61,29 @@ Phone:
   otto phone forcestop <package>
   otto phone logcat [--package P] [--level W] [--grep RE] [--lines N] [--since CURSOR]
 
-Desktop (the box's VNC desktop):
-  otto desktop screenshot
+Desktop (this machine's: the box's VNC desktop, or a Mac's main screen):
+  otto desktop screenshot [--device D]     saves a PNG, prints its path
+
+Mac (a Mac's windows, used where they are: behind the user's, without taking their screen; --device D: on that Mac):
+  otto mac windows                         the apps open and their windows (w123), which is in front
+  otto mac ui [--app A] [--window W] [--menu] [--all] [--depth N]
+                                           what's in the windows: one line per element, with [ref=eN] and bounds (the
+                                           app in front, unless named: a name, bundle id or pid; a window by w123 or
+                                           title; --menu: the app's menus; --all: what's scrolled out of view too)
+  otto mac click <ref> | --text T [--app A] [--index N] [--right]
+  otto mac type <ref> | --text T [--app A] "text" [--append] [--submit]
+                                           what a field holds, replaced (--append: added to; --submit: then Enter)
+  otto mac focus|scroll <ref> | --text T   the app's keyboard to it; into view
+  otto mac key <key> --app A               e.g. enter, escape, cmd+s: to that app alone, wherever it is (a menu's
+                                           shortcut needs it in front: click the item, from ui --menu, instead)
+  otto mac screenshot [--app A | --window W] [--full]
+                                           saves a PNG, a window's even when it's covered, in the same points as the
+                                           bounds (--full: every pixel)
+ When an app's elements say nothing, as a person would, with the user's own pointer and keyboard (look first: they may be
+ using them):
+  otto mac front --app A | --window W      brings it to the front, over what the user is doing
+  otto mac tap <x> <y> [--app A] [--right | --double]   --app: only if that app is what's there
+  otto mac type "text" [--submit] · otto mac key <key>   to whatever is in front
 
 The second screen and status:
   otto show <url>                          open a page in the phone's second screen
@@ -255,7 +277,7 @@ interface Args { _: string[]; [k: string]: any }
 /** What agents used to Playwright's tools tend to type. */
 const ALIASES: Record<string, string> = { navigate: 'open', goto: 'open', go: 'open', fill: 'type', key: 'press', press_key: 'press', shot: 'screenshot', take_screenshot: 'screenshot', evaluate: 'eval', tab: 'tabs', navigate_back: 'back' };
 
-const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force', 'empty', 'trust', 'require-response', 'logs', 'sign-ins', 'live', 'no-schedules', 'no-memory', 'start', 'replace-sign-ins']);
+const BOOLEAN = new Set(['no-wake', 'no-service', 'no-agents', 'is-hub', 'send', 'qr', 'new', 'full', 'submit', 'append', 'all', 'xml', 'replace', 'gone', 'third-party', 'labels', 'json', 'reset', 'follow', 'off', 'key', 'navigate', 'list', 'force', 'empty', 'trust', 'require-response', 'logs', 'sign-ins', 'live', 'no-schedules', 'no-memory', 'menu', 'right', 'double', 'start', 'replace-sign-ins']);
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { _: [] };
@@ -387,8 +409,11 @@ async function main(argv: string[]) {
       break;
 
     case 'desktop':
-      if (cmd === 'screenshot') return out(saveShot(config, 'desktop', desktopShot(config), 'png'));
+      if (cmd === 'screenshot') return out(saveShot(config, 'desktop', await desktopScreenshot(config, 0, a.device), 'png'));
       break;
+
+    case 'mac':
+      return mac(config, cmd, a, out);
 
     case 'show':
       await relay(config, 'POST', `/show?url=${encodeURIComponent(need(cmd, 'a URL'))}`);

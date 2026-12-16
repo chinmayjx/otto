@@ -99,7 +99,7 @@ if (config.chats) {
     }).catch(() => {});
   }, 5 * 60_000).unref();
 }
-if (config.localPort) proxy(config, link);
+if (config.localPort) proxy(config, link, chats);
 
 const stop = () => { link.stop(); setTimeout(() => process.exit(0), 300); };
 process.on('SIGTERM', stop);

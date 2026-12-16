@@ -5,7 +5,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { loadConfig, session, browser, phone, phoneScale, desktopShot } from '@otto/cli';
+import { loadConfig, session, browser, phone, phoneScale, desktopScreenshot } from '@otto/cli';
 
 const MAX = 1500;
 const config = loadConfig();
@@ -38,11 +38,11 @@ server.registerTool('browser_screenshot', {
 });
 
 server.registerTool('desktop_screenshot', {
-  description: "Screenshot of the box's desktop (the VNC display), inline. Same as `otto desktop screenshot`. Scaled to about 1500px on its long side unless full=true.",
-  inputSchema: { full: z.boolean().optional().describe('Full resolution') },
-}, async ({ full }) => {
+  description: "Screenshot of this machine's desktop (the box's VNC display, or a Mac's main screen), or another machine's with device, inline. Same as `otto desktop screenshot`. Scaled to about 1500px on its long side unless full=true.",
+  inputSchema: { full: z.boolean().optional().describe('Full resolution'), device: z.string().optional().describe('Another machine on the hub (otto devices)') },
+}, async ({ full, device }) => {
   try {
-    return image(desktopShot(config, full ? 0 : MAX), 'image/png', `desktop ${config.display}`);
+    return image(await desktopScreenshot(config, full ? 0 : MAX, device), 'image/png', `desktop${device ? ` of ${device}` : ''}`);
   } catch (e) { return failed(e); }
 });
 

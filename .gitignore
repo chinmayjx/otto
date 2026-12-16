@@ -13,3 +13,5 @@ __pycache__/
 *.pyc
 .venv/
 dist-packages/
+install/macos/otto-mac
+install/macos/otto-mac.new

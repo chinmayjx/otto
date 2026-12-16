@@ -323,6 +323,31 @@ test('exec: the command goes to the device, with who asked and a time limit', as
   await wait(300);
 });
 
+test('a machine\'s screen: otto mac and its desktop\'s picture go to the device, with who asked', async () => {
+  const got: any[] = [];
+  const d = new FakeDevice((req, res) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      got.push([req.method, req.url, req.headers['x-otto-from'], body]);
+      res.writeHead(req.url === '/mac' ? 409 : 200, { 'content-type': req.url === '/mac' ? 'text/plain' : 'image/png' });
+      res.end('answer');
+    });
+  });
+  assert.equal(await d.link('alpha', alpha), 'ok');
+  await wait(200);
+  const r = await fetch(api + '/devices/alpha/mac', { method: 'POST', body: '{"cmd":"windows"}' });
+  assert.equal(r.status, 409); // the device's own answer, as it is
+  assert.equal(await r.text(), 'answer');
+  const shot = await fetch(api + '/devices/alpha/desktop/screenshot?max=100');
+  assert.equal(shot.headers.get('content-type'), 'image/png');
+  assert.deepEqual(got, [['POST', '/mac', 'hub', '{"cmd":"windows"}'], ['GET', '/desktop/screenshot?max=100', 'hub', '']]);
+  assert.equal((await fetch(api + '/devices/alpha/mac')).status, 405);
+  assert.equal((await fetch(api + '/devices/nobody/mac', { method: 'POST', body: '{}' })).status, 404);
+  d.close();
+  await wait(300);
+});
+
 test('servers: listed, started and stopped on the device', async () => {
   const got: any[] = [];
   const d = new FakeDevice((req, res) => {

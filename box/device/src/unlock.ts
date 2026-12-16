@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { configPath, expand } from './config.js';
 import { session, type DesktopConfig } from './desktop.js';
+import { KEY, keysym, tap as tapKey } from './vnc-input.js';
 
 /**
  * Where the phone's unlock key is kept: beside the device's config, one for each (a machine on a dev hub as well as the
@@ -97,14 +98,7 @@ export async function unlock(c: DesktopConfig, log: (s: string) => void, waitMs 
   if (!c.passwordFile) throw status(409, 'no password to type: set [device.desktop] password_file');
   const password = fs.readFileSync(expand(c.passwordFile), 'utf8').replace(/\r?\n$/, '');
   const s = await session(c, log);
-  const key = (sym: number, down: boolean) => {
-    const m = Buffer.alloc(8);
-    m[0] = 4; // KeyEvent
-    m[1] = down ? 1 : 0;
-    m.writeUInt32BE(sym, 4);
-    s.up.write(m);
-  };
-  const tap = (sym: number) => { key(sym, true); key(sym, false); };
+  const tap = (sym: number) => { for (const m of tapKey(sym)) s.up.write(m); };
   for (const [n, wake] of WAKE_MS.entries()) {
     if (n > 0) {
       if ((await locked()) !== true) return true;
@@ -112,12 +106,12 @@ export async function unlock(c: DesktopConfig, log: (s: string) => void, waitMs 
     }
     // A key first, to wake the display and bring up the password field; the field emptied; then the password, as
     // the app types text.
-    tap(SHIFT);
+    tap(KEY.shift);
     await sleep(wake);
-    for (let i = 0; i < CLEAR; i++) tap(BACKSPACE);
+    for (let i = 0; i < CLEAR; i++) tap(KEY.backspace);
     await sleep(150);
-    for (const ch of password) tap(keysym(ch.codePointAt(0)!));
-    tap(RETURN);
+    for (const ch of password) tap(keysym(ch));
+    tap(KEY.enter);
     s.keepWarm();
     for (const until = Date.now() + waitMs; Date.now() < until;) {
       await sleep(400);
@@ -130,13 +124,6 @@ export async function unlock(c: DesktopConfig, log: (s: string) => void, waitMs 
 // How long each try gives the screen to wake and show the field, by the test's clock when it sets one
 const WAKE_MS = process.env.OTTO_UNLOCK_WAKE_MS ? process.env.OTTO_UNLOCK_WAKE_MS.split(',').map(Number) : [1200, 3000];
 const CLEAR = 48;
-
-const SHIFT = 0xffe1, RETURN = 0xff0d, BACKSPACE = 0xff08;
-
-/** X11 keysym for a character: Latin-1 as itself, the rest as Unicode keysyms (what noVNC sends for them). */
-function keysym(cp: number): number {
-  return cp < 0x100 ? cp : 0x01000000 + cp;
-}
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
 

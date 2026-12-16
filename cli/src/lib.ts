@@ -221,6 +221,16 @@ export function desktopShot(config: Config, max = 0): Buffer {
   }
 }
 
+/**
+ * A machine's desktop as a PNG: the one named, or this one's. A Mac's own comes through its otto-device, which is what
+ * macOS lets see the screen; a Linux box's VNC desktop is captured right here.
+ */
+export async function desktopScreenshot(config: Config, max = 0, device?: string): Promise<Buffer> {
+  const name = device ?? (process.platform === 'darwin' ? config.machine : null);
+  if (!name || (name === config.machine && process.platform !== 'darwin')) return desktopShot(config, max);
+  return Buffer.from(await (await relay(config, 'GET', `/devices/${encodeURIComponent(name)}/desktop/screenshot${max ? `?max=${max}` : ''}`)).arrayBuffer());
+}
+
 /** The phone's screenshot scale that makes its long side about `max` pixels. */
 export async function phoneScale(config: Config, max: number): Promise<number> {
   const { result } = await phone(config, 'info');

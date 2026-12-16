@@ -158,6 +158,38 @@ vnc = "127.0.0.1:5901"
   ```
 - `none`.
 
+## A Mac's windows, for agents
+
+`otto mac` is to a Mac what `otto phone` is to the phone: its windows as text, an element a line with a ref, and acts
+on a ref. `box/device/src/mac.ts` serves it (`POST /mac`), over a helper, `install/macos/otto-mac.swift`, that uses the
+Accessibility API. It's for machines, through the relay's `/devices/<name>/mac` as `otto exec` goes (the app is refused;
+`exec = false` turns both off). On the Mac itself the CLI asks its own otto-device, which answers without the hub.
+
+- **Behind the user's windows.** Elements are pressed, set and typed into where they are: no window is raised, the
+  pointer doesn't move. Typing in a web page is keys sent to that app alone (`CGEvent.postToPid`), since a value set on a
+  rich text editor isn't noticed by its page; they go to the app's focused element, so that's checked first. They can
+  carry no emoji, and no menu shortcuts while the app is behind (`ui --menu` lists the menus' items, and those can be
+  clicked).
+- **Permissions are Otto.app's**: Accessibility, and Screen & System Audio Recording for pictures (System Settings,
+  Privacy & Security). macOS asks who is responsible for a process, which is the app that started it, so otto-device's
+  child has them and the same helper run from a terminal doesn't. The helper stays outside Otto.app: the app is signed
+  ad hoc, and anything changed in it would make it a new program to macOS, its permissions gone.
+- **Electron apps and Chrome** build their tree only when asked (`AXManualAccessibility`, `AXEnhancedUserInterface`),
+  which the helper does on first use. Chromium builds none for a window that's covered or hidden, so an app first asked
+  then shows its frame and no page, and the dump says so. Once built, some apps keep it when they're covered (Slack,
+  Obsidian) and some drop it (T3 Code 0.1.16). Chromium started with `--disable-features=MacWebContentsOcclusion
+  --disable-backgrounding-occluded-windows` always has it.
+- **Refs** are the helper's own (it stays up 30 minutes after the last request) and are never used twice, a restart
+  included (`~/.local/state/otto/mac-ref`): an old one is refused, not taken for something else.
+- **For an app whose elements say nothing**: `otto mac screenshot` (a window's even when it's covered, in the same
+  points as the bounds), `otto mac front`, then `otto mac tap` and, without `--app`, `type` and `key`. Those go through
+  the desktop's session with Screen Sharing, so they're the user's own pointer and keyboard: refused while the Mac is
+  locked, and with `--app`, unless that app is what's there.
+- Each act is in `~/.local/state/otto/mac.log`: when, who asked, on what; never what was typed.
+- The helper is built with box/device (`install/macos/otto-mac.sh`; needs swiftc) and ships built in the Mac's package.
+
+`otto desktop screenshot --device <name>` is `GET /desktop/screenshot`: a Mac's main screen, or a Linux box's VNC desktop.
+
 ## In the app
 
 The section menu's sheet shows, for each machine, the components it serves. Files, Terminal, Desktop and Status each

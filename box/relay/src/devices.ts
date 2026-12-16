@@ -54,6 +54,8 @@
 //   POST   /devices/<name>/exec               {command, cwd?, timeout?}: a command run there (box/device/src/exec.ts):
 //                                             {code, signal, timedOut, stdout, stderr, truncated, ms, cwd}. Not from
 //                                             the app: from this machine's CLI (local) and the devices' only
+//   POST   /devices/<name>/mac                {cmd, …}: a Mac's windows read and used (box/device/src/mac.ts), and
+//   GET    /devices/<name>/desktop/screenshot[?max=]   a machine's desktop, a PNG: as exec, not from the app
 // A device: {name, state: online | offline, since, lastSeen, address, info}. info is what the device says it is
 // (box/device/src/main.ts), as it says it: host, os, version, label, serves, starts ([{agent, label}]: the agents that
 // can start a chat there), and so on.
@@ -285,6 +287,15 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
+    const screen = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/mac|\/desktop\/screenshot)$/);
+    if (screen) {
+      const no = (code: number, text: string) => { res.writeHead(code, { 'content-type': 'text/plain' }); res.end(text + '\n'); return true; };
+      if (caller.kind === 'phone') return no(403, "a machine's screen is used from your machines here; the app has its desktop");
+      const want = screen[2] === '/mac' ? 'POST' : 'GET';
+      if (req.method !== want) return no(405, `${want} only`);
+      this.proxy(screen[1], req, res, screen[2] + u.search, { 'x-otto-from': caller.kind === 'device' ? caller.name : 'hub' }, 75_000);
+      return true;
+    }
     const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/stop|\/search|\/start|\/folders|\/messages)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?|\/runs(?:\/[\w-]{1,40}(?:\/stop)?)?)?)?\/?$/);
     if (!m) return false;
     const send = (code: number, body: unknown) => {
@@ -480,7 +491,7 @@ export class Devices implements DeviceCheck {
 
   /** One request to a device's API, passed through, its answer streamed back. */
   /** A request passed to a machine as it came (path p), its answer streamed back. */
-  proxy(name: string, req: http.IncomingMessage, res: http.ServerResponse, p: string, extra: Record<string, string> = {}) {
+  proxy(name: string, req: http.IncomingMessage, res: http.ServerResponse, p: string, extra: Record<string, string> = {}, timeoutMs = 30_000) {
     const agent = this.agents.get(name);
     if (!agent) {
       res.writeHead(this.registry[name] ? 503 : 404, { 'content-type': 'text/plain' });
@@ -494,7 +505,7 @@ export class Devices implements DeviceCheck {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
     });
-    up.setTimeout(30_000, () => up.destroy(new Error(`no answer from ${name} after 30 s`)));
+    up.setTimeout(timeoutMs, () => up.destroy(new Error(`no answer from ${name} after ${timeoutMs / 1000} s`)));
     up.on('error', e => {
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`${name}: ${e.message}\n`); } else res.destroy();
     });

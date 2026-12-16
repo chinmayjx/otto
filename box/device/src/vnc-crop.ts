@@ -272,6 +272,9 @@ export class Cropper {
     this.deflate = zlib.createDeflate({ level: 3 });
   }
 
+  /** The server's framebuffer: every display's pixels. */
+  get framebuffer() { return { ...this.fb }; }
+
   /** What's shown: the display's place in the framebuffer, its size to the app, the factor. */
   get view() { return { src: { ...this.src }, out: { ...this.out }, k: this.k, own: this.own }; }
 
