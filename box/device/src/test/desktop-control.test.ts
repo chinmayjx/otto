@@ -10,6 +10,10 @@ import readline from 'node:readline';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+const state = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-dc-'));
+process.env.OTTO_CONTROL_STATE = state; // before control.ts loads
+const { linuxControl } = await import('../control-linux.js');
+
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../install/desktop/desktop-control');
 const has = (cmd: string) => { try { execFileSync('/bin/sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore' }); return true; } catch { return false; } };
 const missing = process.platform !== 'linux' ? 'not Linux' : (() => {
@@ -51,7 +55,7 @@ w.add(box); w.set_default_size(420, 560); w.connect('destroy', Gtk.main_quit); w
 const dir = skip ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'otto-dc-')); // short: the buses' sockets are in it
 const procs: ChildProcess[] = [];
 const env: NodeJS.ProcessEnv = { ...process.env, XDG_RUNTIME_DIR: dir, NO_AT_BRIDGE: '0', GVFS_DISABLE_FUSE: '1', GIO_USE_VFS: 'local' };
-for (const k of ['WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS', 'XDG_SESSION_TYPE', 'GDK_BACKEND', 'OTTO_AT_SPI_BUS']) delete env[k];
+for (const k of ['WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'AT_SPI_BUS_ADDRESS', 'XDG_SESSION_TYPE', 'GDK_BACKEND']) delete env[k];
 const start = (cmd: string, args: string[]) => {
   const p = spawn(cmd, args, { env, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
   procs.push(p);
@@ -61,7 +65,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** The helper, as box/device runs it: a line in, a line out. */
 function helper(next = 1) {
-  const p = start(SCRIPT, [String(next)]);
+  const p = start(SCRIPT, [env.DISPLAY!, String(next)]);
   const waiting: ((r: any) => void)[] = [];
   readline.createInterface({ input: p.stdout! }).on('line', l => waiting.shift()?.(JSON.parse(l)));
   return (cmd: string, args: Record<string, unknown> = {}) => new Promise<any>((resolve, reject) => {
@@ -112,6 +116,7 @@ before(async () => {
 });
 
 after(() => {
+  fs.rmSync(state, { recursive: true, force: true });
   for (const p of procs.reverse()) try { process.kill(-p.pid!, 'SIGTERM'); } catch {}
   if (dir) setTimeout(() => fs.rmSync(dir, { recursive: true, force: true }), 300);
 });
@@ -170,6 +175,11 @@ test('clicks a row with the mouse, and one out of view once it is scrolled there
   assert.match((await ask('ui', { window: 'Otto test' })).text, /Cell "Row (2|3)\d\d"/);
 });
 
+test('clicks a place, and says what is there', { skip }, async () => {
+  const b = (await ask('ui', { window: 'Otto test' })).text.match(/"Agree" .*\[(\d+),(\d+)\]\[\d+,(\d+)\]/)!.slice(1).map(Number);
+  assert.match((await ask('click', { x: b[0] + 10, y: (b[1] + b[2]) >> 1 })).text, /: .+ "Otto test window"$/);
+});
+
 test('a ref whose element is gone says so, and is never another element', { skip }, async () => {
   const { text } = await ask('ui', { window: 'Otto test' });
   const r = ref(text, '"Short-lived"');
@@ -198,6 +208,14 @@ test('takes a picture of a window', { skip }, async () => {
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
   const [, x1, , x2] = r.text.match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/)!;
   assert.equal(png.readUInt32BE(16), x2 - x1);
+});
+
+test('the same through the device: control-linux.ts, from a VNC address', { skip }, async () => {
+  const b = linuxControl({ vnc: `127.0.0.1:${5900 + Number(env.DISPLAY!.slice(1))}` });
+  try {
+    assert.match((await b.run('windows', {})).text, /"Otto test window"/);
+    await assert.rejects(b.run('ui', { window: 'no such window' }), (e: any) => e.status === 404);
+  } finally { b.stop(); }
 });
 
 test('closes a window', { skip }, async () => {

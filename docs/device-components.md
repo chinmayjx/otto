@@ -194,6 +194,35 @@ A machine's CLI asks its own otto-device, which answers without the hub. `contro
   refused while the Mac is locked, and with `--app`, unless that app is what's there.
 - The helper is built with box/device (`install/macos/otto-mac.sh`; needs swiftc) and ships built in the Mac's package.
 
+### On Linux
+
+`box/device/src/control-linux.ts`, over a helper, `install/desktop/desktop-control` (Python), on the VNC desktop
+(`[device.desktop] vnc`: display `:N` for port 590N).
+
+- **Reading** is AT-SPI, the accessibility bus. The desktop has a D-Bus session of its own, which otto-device isn't in;
+  the bus's address is on the display's root window (`xprop -root AT_SPI_BUS`), and the helper connects to it there. An
+  app started in another session but on this display (Chrome with the login session's D-Bus) is on the same bus.
+- **Apps that say nothing until asked**: Chrome, Electron and Qt do when started with `QT_ACCESSIBILITY=1` (Chromium
+  reads it too; `--force-renderer-accessibility` alone isn't enough), Firefox with `GNOME_ACCESSIBILITY=1`, and GTK apps
+  always do. `linux-virtual.sh` sets both for the desktop's session, and otto-device for apps it starts. An app started
+  without them can't be turned on later: the dump says so, and it has to be started again. A desktop set up before this
+  gets them by running `linux-virtual.sh` again and restarting `otto-desktop-xfce`, which closes what's open there. VS
+  Code, seeing it, turns on its screen reader mode (`"editor.accessibilitySupport": "off"` undoes that).
+- **What a dump leaves out**: containers with no name, text that repeats its control's name, hidden things and what's out
+  of view (`--all` has everything). Of a long list, only the rows in view. A password shows as •••. A terminal's text is
+  its last 80 lines, under it.
+- **Acting** is the element's own action where it has one that means a click, which needs neither the pointer nor the
+  window in front. Otherwise (a row, a right or double click, typing, keys, the wheel) it's the display's one mouse and
+  keyboard, with xdotool, its window brought to the front first: someone using the desktop on the phone at that moment
+  sees it, and can get in its way. An element out of view is scrolled into it.
+- **Typing** is keys, so a newline is Enter. A character the keyboard hasn't got (é, ✓) is given a key first, and keeps
+  it. What the field then reads comes back in the answer.
+- **Can't be read**: Thunar's icon view and the XFCE desktop's icons (no accessibility in them; Thunar's list view has
+  it), and places in GTK 4 apps are a few pixels off, as GTK reports them. `screenshot` and `click <x> <y>` work on
+  anything, a window's picture even when it's covered.
+- It needs `python3-gi gir1.2-atspi-2.0 at-spi2-core xdotool wmctrl x11-utils x11-xserver-utils imagemagick`, which
+  `linux-virtual.sh` installs. Its test (`box/device/src/test/desktop-control.test.ts`) runs on a display of its own.
+
 ## In the app
 
 The section menu's sheet shows, for each machine, the components it serves. Files, Terminal, Desktop and Status each

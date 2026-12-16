@@ -27,6 +27,7 @@ test('scroll: into view, or the wheel at an element or a place', () => {
   assert.deepEqual(req('scroll', ['e3']), { op: 'scroll', ref: 'e3' });
   assert.deepEqual(req('scroll', ['e3', 'down', '5']), { op: 'scroll', ref: 'e3', dir: 'down', n: 5 });
   assert.deepEqual(req('scroll', ['10', '20', 'up']), { op: 'scroll', x: 10, y: 20, dir: 'up' });
+  assert.deepEqual(req('scroll', ['down'], { app: 'Files' }), { op: 'scroll', app: 'Files', dir: 'down' });
   assert.throws(() => req('scroll', ['10', '20']), /which way/);
   assert.throws(() => req('scroll', ['e3', 'sideways']), /which way/);
 });

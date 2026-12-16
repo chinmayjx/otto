@@ -2,7 +2,7 @@
 """What's on a Linux desktop as text, and acting on it: the Linux half of `otto desktop ui|click|type|…`
 (box/device/src/control-linux.ts runs it; docs/device-components.md).
 
-  DISPLAY=:1 desktop-control [N]             one JSON request per line on stdin, one answer per line on stdout:
+  desktop-control :1 [N]                     one JSON request per line on stdin, one answer per line on stdout:
   {"id": 1, "op": "ui", …} -> {"id": 1, "text": "…", "next": N}, or {"id": 1, "error": "…", "status": 404, "next": N}
 
 It stays running because a ref (e12) is a live element of an app. Elements come from AT-SPI, the accessibility bus of
@@ -48,6 +48,11 @@ def bus_address():
     return m and m[1]
 
 
+if len(sys.argv) > 1:
+    os.environ['DISPLAY'] = sys.argv[1]
+os.environ.pop('WAYLAND_DISPLAY', None)  # another session's: this one is X11
+
+
 def cannot(why):
     """Nothing can be done here: the first request is answered with why, and that's all."""
     try:
@@ -58,7 +63,7 @@ def cannot(why):
     sys.exit(3)
 
 
-BUS = os.environ.get('OTTO_AT_SPI_BUS') or bus_address()
+BUS = bus_address()
 if not BUS:
     cannot(f"no accessibility bus on display {os.environ.get('DISPLAY')}: is its desktop session up, with at-spi2-core installed?")
 os.environ['AT_SPI_BUS_ADDRESS'] = BUS
@@ -748,8 +753,9 @@ def click(refs, args):
             b = geometry(w['id'])
             if not (b and b[0] <= x < b[2] and b[1] <= y < b[3]):
                 raise Refused(f"{x},{y} isn't in {quote(w['title'])} {bounds(b) if b else ''}", 409)
+        there = under(x, y)
         mouse(x, y, button, args.get('double'))
-        return f'clicked {x},{y}'
+        return f"{'double-clicked' if args.get('double') else 'right-clicked' if args.get('right') else 'clicked'} {x},{y}: {there}"
     a, win, off = element(refs, args)
     enabled(a)
     what = describe(a)
@@ -760,6 +766,14 @@ def click(refs, args):
     mouse(x, y, button, args.get('double'))
     verb = 'right-clicked' if args.get('right') else 'double-clicked' if args.get('double') else 'clicked'
     return f'{verb} {what} at {x},{y}'
+
+
+def under(x, y):
+    """The window at a point, the topmost."""
+    order = [int(i, 16) for i in re.findall(r'0x[0-9a-f]+', sh('xprop', '-root', '_NET_CLIENT_LIST_STACKING', check=False))]
+    at = [w for w in windows() if not w['hidden'] and w['bounds'][0] <= x < w['bounds'][2] and w['bounds'][1] <= y < w['bounds'][3]]
+    top = max(at, key=lambda w: order.index(w['id']) if w['id'] in order else -1, default=None)
+    return f"{app_of(top)} {quote(top['title'])}" if top else 'the desktop'
 
 
 def focus(refs, args):
@@ -1008,11 +1022,14 @@ OPS = {'windows': list_, 'ui': ui, 'click': click, 'type': type_, 'key': key, 's
 
 
 def main():
-    refs = Refs(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
+    refs = Refs(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     for line in sys.stdin:
         req = {}
         try:
             req = json.loads(line)
+            if bus_address() != BUS:  # what's held here is all gone; the next request gets a new helper
+                print(json.dumps({'id': req.get('id'), 'error': 'the desktop has restarted: ask again', 'status': 503}), flush=True)
+                return
             do = OPS.get(req.get('op'))
             if not do:
                 raise Refused(f"op: {', '.join(OPS)}")
