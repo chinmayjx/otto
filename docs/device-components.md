@@ -192,6 +192,7 @@ A machine's CLI asks its own otto-device, which answers without the hub. `contro
   points as the bounds), `otto desktop focus <window>`, then `click <x> <y>`, the wheel, and `type -` and `key` without
   `--app`. Those go through the desktop's session with Screen Sharing, so they're the user's own pointer and keyboard:
   refused while the Mac is locked, and with `--app`, unless that app is what's there.
+  A locked Mac doesn't give what's in its windows either: `ui` says it's locked.
 - The helper is built with box/device (`install/macos/otto-mac.sh`; needs swiftc) and ships built in the Mac's package.
 
 ### On Linux

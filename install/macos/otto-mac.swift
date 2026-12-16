@@ -94,7 +94,7 @@ struct Node {
     enabled = b(7) ?? true
     focused = b(8) ?? false
     selected = b(9) ?? false
-    children = v[10] as? [AXUIElement] ?? []
+    children = (v[10] as? [AXUIElement] ?? []).filter { !isApp($0) }
     hint = s(12).trimmed
     expanded = b(13)
     id = s(14)
@@ -237,6 +237,17 @@ func axApp(_ a: NSRunningApplication) -> AXUIElement {
 /// An app's windows as elements. AXWindows leaves out those on another Space; the main and focused ones are asked for
 /// by name, which finds a full-screen app's.
 func axWindows(_ app: AXUIElement) -> [AXUIElement] {
+  allWindows(app).filter { !isApp($0) }
+}
+
+/// While the Mac is locked, macOS gives an app as its own window and its own child, without end.
+func isApp(_ e: AXUIElement) -> Bool { CFEqual(e, AXUIElementCreateApplication(pid(of: e))) }
+
+func screenLocked() -> Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
+
+func lockedFailure() -> Failure { fail("this Mac is locked: macOS doesn't give what's in its windows until it's unlocked", 409) }
+
+private func allWindows(_ app: AXUIElement) -> [AXUIElement] {
   var list = attr(app, "AXWindows") as? [AXUIElement] ?? []
   for k in ["AXFocusedWindow", "AXMainWindow"] {
     if let w = element(attr(app, k)), !list.contains(where: { CFEqual($0, w) }) { list.append(w) }
@@ -261,6 +272,7 @@ func target(_ q: [String: Any]) throws -> (NSRunningApplication, AXUIElement?) {
   if id == nil, hits.count > 1 { throw fail("\"\(want)\" could be any of these: " + hits.map { "w\($0.id) \"\($0.title.oneLine)\"" }.joined(separator: ", "), 409) }
   guard let w = hits.first, let a = NSRunningApplication(processIdentifier: w.pid) else { throw fail("no window \(want) (otto desktop windows)") }
   guard let e = axWindows(axApp(a)).first(where: { windowId($0) == w.id }) else {
+    if screenLocked() { throw lockedFailure() }
     throw fail("\(name(a))'s window w\(w.id) is on another Space, where macOS shows its picture but not its elements: otto desktop screenshot --window w\(w.id), or otto desktop focus w\(w.id) to go there", 409)
   }
   return (a, e)
@@ -375,6 +387,7 @@ func ui(_ q: [String: Any]) throws -> [String: Any] {
   } else {
     let list = win.map { [$0] } ?? axWindows(root)
     if list.isEmpty {
+      if screenLocked() { throw lockedFailure() }
       let other = windows().filter { $0.pid == app.processIdentifier && !$0.title.isEmpty }
       throw fail("\(name(app)) has no window " + (other.isEmpty ? "open" : "on this Space (it has \(other.map { "w\($0.id) \"\($0.title.oneLine)\"" }.joined(separator: ", ")) on another): otto desktop focus --app takes the user's screen there"))
     }
@@ -433,6 +446,7 @@ func pick(_ q: [String: Any]) throws -> Node {
   for w in win.map({ [$0] }) ?? axWindows(axApp(app)) { for c in Node(w)?.children ?? [] { look(c) } }
   // A button before the text in it
   let rank = { (n: Node) in n.role == "StaticText" ? 1 : 0 }
+  if exact.isEmpty, partial.isEmpty, screenLocked() { throw lockedFailure() }
   let hits = exact.filter { rank($0) == 0 } + exact.filter { rank($0) == 1 } + partial.filter { rank($0) == 0 } + partial.filter { rank($0) == 1 }
   let i = q["index"] as? Int ?? 0
   guard i >= 0, i < hits.count else { throw fail("nothing in \(name(app)) says \"\(q["text"] as? String ?? "")\"" + (hits.isEmpty ? "" : " \(i + 1) times")) }
