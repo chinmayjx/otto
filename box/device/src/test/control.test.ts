@@ -72,6 +72,18 @@ test('a point on a screen, in Screen Sharing\'s framebuffer', () => {
   assert.equal(onFramebuffer([own], { w: 999, h: 999 }, 100, 50), null); // a layout that doesn't explain the framebuffer
 });
 
+test('an empty name is refused, never taken as what the user has in front', async () => {
+  for (const q of [{ op: 'key', key: 'enter', app: '' }, { op: 'type', value: 'x', ref: '' }, { op: 'type', value: 'x', window: ' ' },
+                   { op: 'click', text: '' }, { op: 'ui', app: '' }, { op: 'key', key: '' }]) {
+    await assert.rejects(ask(q), (e: any) => e.status === 400 && /is empty/.test(e.message), JSON.stringify(q));
+  }
+  assert.equal(JSON.parse((await ask({ op: 'type', ref: 'e3', value: '' })).text).value, ''); // a field emptied
+});
+
+test('the wheel with no place is refused on a Mac', async () => {
+  await assert.rejects(ask({ op: 'scroll', dir: 'down', app: 'Files' }), (e: any) => e.status === 400 && /scroll where/.test(e.message));
+});
+
 test('a click waits for the pointer to get there, and is refused if it never does', async () => {
   let moves = 0;
   await arrive(() => { moves++; }, async () => (moves < 3 ? { x: 5, y: 5 } : { x: 100.4, y: 50 }), 100, 50);

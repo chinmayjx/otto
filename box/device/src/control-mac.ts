@@ -60,6 +60,7 @@ export function macControl(desk: DesktopConfig | null, log: (s: string) => void)
       if (op === 'scroll' && (point || a.dir)) {
         const button = WHEEL[String(a.dir)];
         if (!button) throw failed(400, 'which way: up, down, left or right');
+        if (!point && !element) throw failed(400, 'scroll where: on a Mac the wheel goes to a ref, --text or <x> <y>');
         let app = a.app;
         if (!point) ({ x, y, app } = JSON.parse((await helper.ask('where', a)).text));
         const { at, s } = await screen(app, x, y);

@@ -51,6 +51,10 @@ export function backend(config: DeviceConfig, log: (s: string) => void): Backend
 export async function control(b: Backend, body: Record<string, unknown>, from: string, log: (s: string) => void): Promise<Answer> {
   const { op, ...args } = body;
   if (typeof op !== 'string' || !(READS.has(op) || ACTS.has(op))) throw failed(400, `op: ${[...READS, ...ACTS].join(', ')}`);
+  // An unset variable in someone's script: taken as left out, it would act on whatever the user has in front
+  for (const k of ['ref', 'text', 'app', 'window', 'key']) {
+    if (args[k] !== undefined && (typeof args[k] !== 'string' || !args[k].trim())) throw failed(400, `${k} is empty`);
+  }
   if (READS.has(op)) return b.run(op, args);
   const done = (how: string) => {
     log(`control: ${op} from ${from}: ${how}`);
