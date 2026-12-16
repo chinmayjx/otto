@@ -143,7 +143,8 @@ async function launch(desk: Desk, id: string): Promise<void> {
     if (was) void macMaximizeNew(app.name, was).catch(() => {});
     return;
   }
-  const env = { DISPLAY: xDisplay(desk) };
+  // Chrome, Electron, Qt and Firefox show what's in their windows (otto desktop ui) only when started so
+  const env = { DISPLAY: xDisplay(desk), QT_ACCESSIBILITY: '1', GNOME_ACCESSIBILITY: '1' };
   const ids = async () => new Set((await run('wmctrl', ['-l'], env)).split('\n').map(l => l.split(/\s+/)[0]).filter(Boolean).map(hex));
   const before = await ids();
   // gtk-launch starts it as the menu does (its terminal, its D-Bus activation); else its Exec line
@@ -191,7 +192,7 @@ async function macMaximizeNew(name: string, was: Record<string, number>): Promis
 // Linux: wmctrl and xprop on the VNC display.
 
 /** The X display the VNC server serves: :N for port 590N. */
-function xDisplay(desk: Desk): string {
+export function xDisplay(desk: Desk): string {
   const port = Number(desk.vnc.split(':').pop());
   return `:${port >= 5900 && port < 6000 ? port - 5900 : 0}`;
 }
