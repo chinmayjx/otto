@@ -211,6 +211,16 @@ function ago(ms: number): string {
 const AGENT: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 /** A chat's name, as the app's Chats shows it: the one it was given, else what it's about. */
 const titleOf = (s: any) => s.name || s.title || '';
+/**
+ * A chat's address, taken apart: /c/… (its page) or /api/chat/… (its data, /send, /stop). The id arrives as the
+ * list wrote it (chatPath: percent-encoded, so a T3 Code chat's "mcp:…" is "mcp%3A…") or plain.
+ */
+export function chatRoute(pathname: string): RegExpMatchArray | null {
+  let p: string;
+  try { p = decodeURIComponent(pathname); } catch { return null; }
+  return p.match(/^\/(api\/chat|c)\/([\w.-]{1,64})\/([\w.-]{1,64})\/([\w.:-]{1,200})(\/send|\/stop)?$/);
+}
+
 const chatPath = (machine: string, s: { agent: string; id: string }) => `/c/${encodeURIComponent(machine)}/${encodeURIComponent(s.agent)}/${encodeURIComponent(s.id)}`;
 
 export class Ink {
@@ -373,7 +383,7 @@ export class Ink {
       const d = await this.artifact(art[1], art[2]);
       return d ? send(200, d) : send(404, 'no such artifact\n', 'text/plain');
     }
-    const c = u.pathname.match(/^\/(api\/chat|c)\/([\w.-]{1,64})\/([\w.-]{1,64})\/([\w.:-]{1,200})(\/send|\/stop)?$/);
+    const c = chatRoute(u.pathname);
     if (!c) return send(404, 'not found\n', 'text/plain');
     const [, kind, machine, agent, id, sending] = c;
     if (kind === 'c') {

@@ -2,7 +2,7 @@
 // and a chat's items are dumbed down (what was said in full; a tool call one line; results and thinking not at all).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { itemHtml, markdown } from '../ink.js';
+import { chatRoute, itemHtml, markdown } from '../ink.js';
 
 test('Markdown: escaped first, then bold, code, links, lists, code blocks', () => {
   assert.equal(markdown('a <b>&</b> **bold** `x<y`'), '<p>a &lt;b&gt;&amp;&lt;/b&gt; <b>bold</b> <code>x&lt;y</code></p>');
@@ -34,4 +34,13 @@ test("a chat's items: said things in full, a tool call as one line, the rest lef
   assert.equal(itemHtml({ type: 'tool_result', output: 'lots' }), null);
   assert.equal(itemHtml({ type: 'thinking', text: 'hm' }), null);
   assert.equal(itemHtml({ type: 'something-new' }), null);
+});
+
+test("a chat's address: ids with a colon (T3 Code's mcp:…), encoded as the list writes them or plain", () => {
+  const id = 'mcp:de774642-b8b9-4735-86af-eff0fce30a74';
+  assert.deepEqual(chatRoute(`/c/clpt2401/t3code/${encodeURIComponent(id)}`)!.slice(1, 5), ['c', 'clpt2401', 't3code', id]);
+  assert.deepEqual(chatRoute(`/api/chat/clpt2401/t3code/${id}/send`)!.slice(1), ['api/chat', 'clpt2401', 't3code', id, '/send']);
+  assert.equal(chatRoute('/c/lenovo/claude/session_01Wgi9NZ')![4], 'session_01Wgi9NZ');
+  assert.equal(chatRoute('/c/lenovo/claude/a%2Fb'), null);
+  assert.equal(chatRoute('/c/lenovo/claude/%E0%A4%A'), null);
 });
