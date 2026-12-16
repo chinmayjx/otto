@@ -34,8 +34,7 @@ export function macControl(desk: DesktopConfig | null, log: (s: string) => void)
   const place = async (s: Session, x: number, y: number) => {
     const p = onFramebuffer(await macScreens() ?? [], s.crop.framebuffer, x, y);
     if (!p) throw failed(400, `${x},${y} is on none of this Mac's screens`);
-    s.up.write(pointerEvent(0, p.x, p.y));
-    await sleep(60);
+    await arrive(() => s.up.write(pointerEvent(0, p.x, p.y)), async () => JSON.parse((await helper.ask('pointer', {})).text), x, y);
     return p;
   };
 
@@ -94,6 +93,21 @@ export function onFramebuffer(screens: Screen[], fb: { w: number; h: number }, x
   if (!at || i < 0) return null;
   const s = screens[i];
   return { x: Math.round(at[i].x + ((x - s.x) * s.pw) / s.w), y: Math.round(at[i].y + ((y - s.y) * s.ph) / s.h) };
+}
+
+/**
+ * Moves the pointer and waits until macOS has it there. Screen Sharing says nothing about what it does with a message,
+ * and clicks have been lost that way; nor may a click land where the user's own hand has moved the pointer meanwhile.
+ */
+export async function arrive(move: () => void, where: () => Promise<{ x: number; y: number }>, x: number, y: number, waitMs = 3000): Promise<void> {
+  const until = Date.now() + waitMs;
+  do {
+    move();
+    await sleep(60);
+    const p = await where();
+    if (Math.abs(p.x - x) <= 1 && Math.abs(p.y - y) <= 1) return;
+  } while (Date.now() < until);
+  throw failed(409, `the pointer didn't get to ${x},${y}, so nothing was clicked or scrolled: someone may be using the mouse, or Screen Sharing isn't taking input`);
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));

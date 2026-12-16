@@ -701,6 +701,9 @@ func handle(_ q: [String: Any]) throws -> [String: Any] {
     return ["text": String(data: d, encoding: .utf8) ?? ""]
   case "scroll": return try scroll(q)
   case "at": return try at(q)
+  case "pointer":
+    guard let p = CGEvent(source: nil)?.location else { throw fail("macOS doesn't say where the pointer is") }
+    return ["text": "{\"x\":\(p.x),\"y\":\(p.y)}"]
   case "key":
     let app = try keysTo(q)
     try press(q["key"] as? String ?? "", app.processIdentifier)

@@ -24,7 +24,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', l 
 process.env.OTTO_MAC_HELPER = fake;
 process.env.OTTO_CONTROL_STATE = dir;
 const { control } = await import('../control.js');
-const { macControl, onFramebuffer } = await import('../control-mac.js');
+const { arrive, macControl, onFramebuffer } = await import('../control-mac.js');
 const { chatsServer } = await import('../chats.js');
 
 const quiet = () => {};
@@ -70,6 +70,13 @@ test('a point on a screen, in Screen Sharing\'s framebuffer', () => {
   assert.deepEqual(onFramebuffer([own, otto], { w: 4104, h: 2160 }, 1522, 20), { x: 3034, y: 20 });
   assert.equal(onFramebuffer([own], { w: 3024, h: 1964 }, 2000, 50), null);
   assert.equal(onFramebuffer([own], { w: 999, h: 999 }, 100, 50), null); // a layout that doesn't explain the framebuffer
+});
+
+test('a click waits for the pointer to get there, and is refused if it never does', async () => {
+  let moves = 0;
+  await arrive(() => { moves++; }, async () => (moves < 3 ? { x: 5, y: 5 } : { x: 100.4, y: 50 }), 100, 50);
+  assert.equal(moves, 3);
+  await assert.rejects(arrive(() => {}, async () => ({ x: 5, y: 5 }), 100, 50, 100), (e: any) => e.status === 409 && /nothing was clicked/.test(e.message));
 });
 
 test('keys as VNC sends them', () => {
