@@ -19,6 +19,7 @@
 //                (install/desktop/); without it, no desktop. password_file: its VNC password, for a server that asks
 //                for one (macOS Screen Sharing); the device logs in with it. user: log in as that Mac user (Apple's
 //                own login, into that user's session), the password being that user's
+//                control: false: the other machines can't use its windows (otto desktop); on by default, and off with exec
 //   serve_bots   true: otto-bots runs here ([voice] port), and the relay reaches it through this link (the hub's
 //                assistant: its voice, schedules, otto send)
 //   [device.dictation] engine = "bots": otto-bots here does the hub's dictation ([voice] port, its /transcribe: OpenAI on the Codex
@@ -55,6 +56,8 @@ export interface DeviceConfig {
   status: boolean;
   /** The VNC server the app's desktop is bridged to, or null for no desktop. */
   desktopVnc: string | null;
+  /** false: machines may not use this one's desktop (control.ts). */
+  desktopControl?: boolean;
   /** The VNC server's password (a file), when it asks for one. */
   desktopPasswordFile: string | null;
   /** The Mac user the device logs in to Screen Sharing as (with password_file), when set. */
@@ -70,7 +73,7 @@ export interface DeviceConfig {
 }
 
 // What a machine serves already: a forward can't take one of these names.
-const TAKEN = new Set(['sessions', 'exec', 'files', 'terminal', 'desktop', 'status', 'bots', 'rtc', 'dictation']);
+const TAKEN = new Set(['sessions', 'exec', 'files', 'terminal', 'desktop', 'status', 'bots', 'rtc', 'dictation', 'control']);
 
 const home = os.homedir();
 export const expand = (p: string) => p.replace(/^~(?=\/|$)/, home);
@@ -106,6 +109,7 @@ export function loadConfig(file = configPath()): DeviceConfig {
     terminalSession: d.terminal_session ?? 'phone',
     status: d.status ?? true,
     desktopVnc: d.desktop?.vnc ?? null,
+    desktopControl: d.desktop?.control ?? true,
     desktopPasswordFile: d.desktop?.password_file ?? null,
     desktopUser: d.desktop?.user ?? null,
     desktopDisplay: size(d.desktop?.display),

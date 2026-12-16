@@ -54,8 +54,8 @@
 //   POST   /devices/<name>/exec               {command, cwd?, timeout?}: a command run there (box/device/src/exec.ts):
 //                                             {code, signal, timedOut, stdout, stderr, truncated, ms, cwd}. Not from
 //                                             the app: from this machine's CLI (local) and the devices' only
-//   POST   /devices/<name>/mac                {cmd, …}: a Mac's windows read and used (box/device/src/mac.ts), and
-//   GET    /devices/<name>/desktop/screenshot[?max=]   a machine's desktop, a PNG: as exec, not from the app
+//   POST   /devices/<name>/desktop/control    {op, …}: its windows read and used (box/device/src/control.ts): {text,
+//                                             png?}. As exec, not from the app
 // A device: {name, state: online | offline, since, lastSeen, address, info}. info is what the device says it is
 // (box/device/src/main.ts), as it says it: host, os, version, label, serves, starts ([{agent, label}]: the agents that
 // can start a chat there), and so on.
@@ -287,13 +287,12 @@ export class Devices implements DeviceCheck {
   async serve(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller): Promise<boolean> {
     const u = new URL(req.url ?? '/', 'http://x');
     if (/^\/(joins|invites)(\/|$)/.test(u.pathname)) return this.serveJoins(req, res, caller, u.pathname);
-    const screen = u.pathname.match(/^\/devices\/([\w.-]{1,64})(\/mac|\/desktop\/screenshot)$/);
-    if (screen) {
+    const used = u.pathname.match(/^\/devices\/([\w.-]{1,64})\/desktop\/control$/);
+    if (used) {
       const no = (code: number, text: string) => { res.writeHead(code, { 'content-type': 'text/plain' }); res.end(text + '\n'); return true; };
-      if (caller.kind === 'phone') return no(403, "a machine's screen is used from your machines here; the app has its desktop");
-      const want = screen[2] === '/mac' ? 'POST' : 'GET';
-      if (req.method !== want) return no(405, `${want} only`);
-      this.proxy(screen[1], req, res, screen[2] + u.search, { 'x-otto-from': caller.kind === 'device' ? caller.name : 'hub' }, 75_000);
+      if (caller.kind === 'phone') return no(403, "a machine's windows are used this way from your machines; the app has its desktop");
+      if (req.method !== 'POST') return no(405, 'POST only');
+      this.proxy(used[1], req, res, '/desktop/control', { 'x-otto-from': caller.kind === 'device' ? caller.name : 'hub' }, 75_000);
       return true;
     }
     const m = u.pathname.match(/^\/devices(?:\/([\w.-]{1,64})(\/sessions(\/send|\/open|\/stop|\/search|\/start|\/folders|\/messages)?|\/exec|\/memory(?:\/(?:show|search|changes))?|\/servers(?:\/(?:start|stop))?|\/runs(?:\/[\w-]{1,40}(?:\/stop)?)?)?)?\/?$/);

@@ -1,5 +1,5 @@
-// otto mac on the device (mac.ts): who may ask, the helper's requests and refs, and what goes through the screen. The
-// helper here is a stand-in that answers with what it was asked; the real one needs a Mac's screen and permissions.
+// otto desktop on the device (control.ts, and its Mac backend): who may ask, the helper's requests and refs, and what
+// goes through the screen. The helper here is a stand-in that answers with what it was asked; the real one needs a Mac's screen and permissions.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -17,48 +17,49 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', l 
   const q = JSON.parse(l);
   if (q.app === 'crash') process.exit(3);
   if (q.app === 'nobody') return console.log(JSON.stringify({ id: q.id, error: 'no app "nobody" is open', status: 404 }));
-  if (q.cmd === 'ui') n += 10;
-  console.log(JSON.stringify({ id: q.id, text: JSON.stringify(q), ...(q.cmd === 'ui' ? { next: n } : {}) }));
+  if (q.op === 'ui') n += 10;
+  console.log(JSON.stringify({ id: q.id, text: JSON.stringify(q), ...(q.op === 'ui' ? { next: n } : {}) }));
 });
 `, { mode: 0o755 });
 process.env.OTTO_MAC_HELPER = fake;
-process.env.OTTO_MAC_REF_FILE = path.join(dir, 'ref');
-process.env.OTTO_MAC_LOG = path.join(dir, 'mac.log');
-const { endHelper, mac, onFramebuffer } = await import('../mac.js');
+process.env.OTTO_CONTROL_STATE = dir;
+const { control } = await import('../control.js');
+const { macControl, onFramebuffer } = await import('../control-mac.js');
 const { chatsServer } = await import('../chats.js');
-after(() => endHelper());
 
 const quiet = () => {};
-const ask = (q: any) => mac(q, null, 'lenovo', quiet);
+const backend = macControl(null, quiet);
+after(() => backend.stop());
+const ask = (q: any) => control(backend, q, 'lenovo', quiet);
 
 test('a request reaches the helper, and its refusal comes back with its status', async () => {
-  assert.deepEqual(JSON.parse((await ask({ cmd: 'click', ref: 'e3' })).text), { cmd: 'click', ref: 'e3', id: 1 });
-  await assert.rejects(ask({ cmd: 'ui', app: 'nobody' }), (e: any) => e.status === 404 && /no app/.test(e.message));
-  await assert.rejects(ask({ cmd: 'rm' }), (e: any) => e.status === 400);
+  assert.deepEqual(JSON.parse((await ask({ op: 'click', ref: 'e3' })).text), { ref: 'e3', op: 'click', id: 1 });
+  await assert.rejects(ask({ op: 'ui', app: 'nobody' }), (e: any) => e.status === 404 && /no app/.test(e.message));
+  await assert.rejects(ask({ op: 'rm' }), (e: any) => e.status === 400);
 });
 
 test('a helper that dies is an error, and the next request starts another, its refs numbered on', async () => {
-  await ask({ cmd: 'ui' });
-  const next = Number(fs.readFileSync(path.join(dir, 'ref'), 'utf8'));
+  await ask({ op: 'ui' });
+  const next = Number(fs.readFileSync(path.join(dir, 'control-ref'), 'utf8'));
   assert.equal(next, 11);
-  await assert.rejects(ask({ cmd: 'ui', app: 'crash' }), (e: any) => e.status === 502);
-  await ask({ cmd: 'ui' });
-  assert.equal(Number(fs.readFileSync(path.join(dir, 'ref'), 'utf8')), next + 10);
+  await assert.rejects(ask({ op: 'ui', app: 'crash' }), (e: any) => e.status === 502);
+  await ask({ op: 'ui' });
+  assert.equal(Number(fs.readFileSync(path.join(dir, 'control-ref'), 'utf8')), next + 10);
 });
 
 test('acts are logged with who asked, never with what was typed', async () => {
-  await ask({ cmd: 'type', ref: 'e1', value: 'hunter2' });
-  const log = fs.readFileSync(path.join(dir, 'mac.log'), 'utf8');
-  assert.match(log, /"from":"lenovo","cmd":"type","ref":"e1"/);
+  await ask({ op: 'type', ref: 'e1', value: 'hunter2' });
+  const log = fs.readFileSync(path.join(dir, 'control.log'), 'utf8');
+  assert.match(log, /"from":"lenovo","op":"type","ref":"e1"/);
   assert.doesNotMatch(log, /hunter2/);
 });
 
 test('what goes through the screen needs Screen Sharing set up, and a place', async () => {
-  await assert.rejects(ask({ cmd: 'tap', x: 1, y: 2 }), (e: any) => e.status === 501);
-  await assert.rejects(ask({ cmd: 'tap', app: 'Slack' }), (e: any) => e.status === 400);
-  await assert.rejects(ask({ cmd: 'type', value: 'x' }), (e: any) => e.status === 501);
-  await assert.rejects(ask({ cmd: 'key', key: 'hyper+x' }), (e: any) => e.status === 400);
-  assert.match((await ask({ cmd: 'key', key: 'enter', app: 'Slack' })).text, /"app":"Slack"/); // to an app: the helper's
+  await assert.rejects(ask({ op: 'click', x: 1, y: 2 }), (e: any) => e.status === 501);
+  await assert.rejects(ask({ op: 'click', x: 1 }), (e: any) => e.status === 400);
+  await assert.rejects(ask({ op: 'type', value: 'x' }), (e: any) => e.status === 501);
+  await assert.rejects(ask({ op: 'key', key: 'hyper+x' }), (e: any) => e.status === 400);
+  assert.match((await ask({ op: 'key', key: 'enter', app: 'Slack' })).text, /"app":"Slack"/); // to an app: the helper's
 });
 
 const screen = (over: any) => ({ name: '', x: 0, y: 0, w: 1512, h: 982, pw: 3024, ph: 1964, builtin: true, otto: false, ...over });
@@ -93,16 +94,17 @@ async function post(c: DeviceConfig, from?: string) {
   const server = chatsServer(c, quiet);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
-    const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mac`, {
-      method: 'POST', headers: from ? { 'x-otto-from': from } : {}, body: JSON.stringify({ cmd: 'windows' }),
+    const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/desktop/control`, {
+      method: 'POST', headers: from ? { 'x-otto-from': from } : {}, body: JSON.stringify({ op: 'windows' }),
     });
     return r.status;
   } finally { server.close(); }
 }
 
-test('only a machine the relay names asks, and not with exec = false', async () => {
+test('only a machine the relay names asks, and not with exec or control = false', async () => {
   assert.equal(await post(config({})), 403);
   assert.equal(await post(config({}), 'phone'), 403);
   assert.equal(await post(config({ exec: false }), 'lenovo'), 403);
+  assert.equal(await post(config({ desktopControl: false }), 'lenovo'), 403);
   assert.equal(await post(config({}), 'lenovo'), process.platform === 'darwin' ? 200 : 404);
 });

@@ -162,8 +162,7 @@ A thin client: each command is one HTTP call to the relay or the hub. State live
 |---|---|
 | `otto browser open \| snapshot \| click \| type \| screenshot \| tabs \| eval` | snapshot-first, with element refs that click and type use |
 | `otto phone screenshot \| ui \| tap \| type \| key \| launch \| install \| logcat` | the device API |
-| `otto desktop screenshot [--device D]` | a machine's desktop: the box's VNC one, or a Mac's main screen |
-| `otto mac windows\|ui\|click\|type\|…` | a Mac's windows, read and used in place (docs/device-components.md) |
+| `otto desktop windows \| ui \| click \| type \| screenshot \| … [--device D]` | a machine's windows, read and used (docs/device-components.md) |
 | `otto show <url>` | open a page in the second screen |
 | `otto artifact publish \| list \| share` | the hub's artifact API |
 | `otto notify <text>` | a notification on the phone |

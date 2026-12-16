@@ -1,6 +1,6 @@
 // The otto CLI's way to the hub from this machine: an HTTP server on 127.0.0.1:[device] local_port that passes every
 // request to the relay's box API over a pipe of this device's link (kept alive and reused), and answers GET /link
-// itself, and what's asked of this machine's own screen (otto mac, mac.ts), which needs no hub. So on any device `otto devices`, `otto sessions --device`, `otto send` and `otto phone` work as on the hub.
+// itself, and what's asked of this machine's own screen (otto desktop, control.ts), which needs no hub. So on any device `otto devices`, `otto sessions --device`, `otto send` and `otto phone` work as on the hub.
 import http from 'node:http';
 import type net from 'node:net';
 import { ownerOnly } from '@otto/cli/peer';
@@ -25,7 +25,7 @@ export function proxy(config: DeviceConfig, link: Link, own: http.Server, log = 
       return void res.end(JSON.stringify({ name: config.name, relay: config.relay, state: link.state, since: new Date(link.since).toISOString(), why: link.why }) + '\n');
     }
     const path = req.url?.startsWith(here + '/') ? req.url.slice(here.length) : '';
-    if (/^\/(mac|desktop\/screenshot)(\?|$)/.test(path)) {
+    if (path === '/desktop/control') {
       req.url = path;
       req.headers['x-otto-from'] = config.name;
       return void own.emit('request', req, res);

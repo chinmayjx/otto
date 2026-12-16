@@ -1,5 +1,5 @@
-// otto-mac: this Mac's windows and what's in them, for `otto mac` (box/device/src/mac.ts), through the Accessibility
-// API. A child of otto-device: JSON requests a line each on stdin, {id, cmd, …}, an answer a line each on stdout,
+// otto-mac: this Mac's windows and what's in them, for `otto desktop` (box/device/src/control-mac.ts), through the Accessibility
+// API. A child of otto-device: JSON requests a line each on stdin, {id, op, …}, an answer a line each on stdout,
 // {id, text, …} or {id, error, status}. It stays up between requests because a ref (e12) is an AXUIElement it holds.
 //
 // The Accessibility and Screen Recording permissions are Otto.app's: macOS asks who is responsible for this process,
@@ -128,17 +128,27 @@ let KEPT = 20_000
 var refs: [Int: AXUIElement] = [:]
 var nextRef = max(1, CommandLine.arguments.dropFirst().first.flatMap { Int($0) } ?? 1)
 
+struct Key: Hashable {
+  let e: AXUIElement
+  static func == (a: Key, b: Key) -> Bool { CFEqual(a.e, b.e) }
+  func hash(into h: inout Hasher) { h.combine(CFHash(e)) }
+}
+var known: [Key: Int] = [:]
+
+/// An element keeps its ref from one dump to the next.
 func ref(_ e: AXUIElement) -> Int {
+  if let n = known[Key(e: e)] { return n }
   let n = nextRef
   nextRef += 1
   refs[n] = e
-  refs[n - KEPT] = nil
+  known[Key(e: e)] = n
+  if let old = refs.removeValue(forKey: n - KEPT) { known[Key(e: old)] = nil }
   return n
 }
 
 func resolve(_ r: String) throws -> Node {
-  guard r.hasPrefix("e"), let n = Int(r.dropFirst()) else { throw fail("\(r) is not a ref (e12, from otto mac ui)", 400) }
-  guard let e = refs[n], let node = Node(e) else { throw fail("\(r) is gone: the window changed, or it's from long ago. Run otto mac ui again") }
+  guard r.hasPrefix("e"), let n = Int(r.dropFirst()) else { throw fail("\(r) is not a ref (e12, from otto desktop ui)", 400) }
+  guard let e = refs[n], let node = Node(e) else { throw fail("\(r) is gone: the window changed, or it's from long ago. Run otto desktop ui again") }
   return node
 }
 
@@ -215,7 +225,7 @@ func findApp(_ q: String) throws -> NSRunningApplication {
       }.joined(separator: ", "), 409)
     }
   }
-  throw fail("no app \"\(q)\" is open (otto mac windows)")
+  throw fail("no app \"\(q)\" is open (otto desktop windows)")
 }
 
 func axApp(_ a: NSRunningApplication) -> AXUIElement {
@@ -249,9 +259,9 @@ func target(_ q: [String: Any]) throws -> (NSRunningApplication, AXUIElement?) {
     (app == nil || w.pid == app!.processIdentifier) && (id != nil ? w.id == id : w.title.lowercased().contains(want.lowercased()))
   }
   if id == nil, hits.count > 1 { throw fail("\"\(want)\" could be any of these: " + hits.map { "w\($0.id) \"\($0.title.oneLine)\"" }.joined(separator: ", "), 409) }
-  guard let w = hits.first, let a = NSRunningApplication(processIdentifier: w.pid) else { throw fail("no window \(want) (otto mac windows)") }
+  guard let w = hits.first, let a = NSRunningApplication(processIdentifier: w.pid) else { throw fail("no window \(want) (otto desktop windows)") }
   guard let e = axWindows(axApp(a)).first(where: { windowId($0) == w.id }) else {
-    throw fail("\(name(a))'s window w\(w.id) is on another Space, where macOS shows its picture but not its elements: otto mac screenshot --window w\(w.id), or otto mac front --window w\(w.id) to go there", 409)
+    throw fail("\(name(a))'s window w\(w.id) is on another Space, where macOS shows its picture but not its elements: otto desktop screenshot --window w\(w.id), or otto desktop focus w\(w.id) to go there", 409)
   }
   return (a, e)
 }
@@ -366,7 +376,7 @@ func ui(_ q: [String: Any]) throws -> [String: Any] {
     let list = win.map { [$0] } ?? axWindows(root)
     if list.isEmpty {
       let other = windows().filter { $0.pid == app.processIdentifier && !$0.title.isEmpty }
-      throw fail("\(name(app)) has no window " + (other.isEmpty ? "open" : "on this Space (it has \(other.map { "w\($0.id) \"\($0.title.oneLine)\"" }.joined(separator: ", ")) on another): otto mac front --app takes the user's screen there"))
+      throw fail("\(name(app)) has no window " + (other.isEmpty ? "open" : "on this Space (it has \(other.map { "w\($0.id) \"\($0.title.oneLine)\"" }.joined(separator: ", ")) on another): otto desktop focus --app takes the user's screen there"))
     }
     for w in list {
       let n = Node(w)
@@ -377,7 +387,7 @@ func ui(_ q: [String: Any]) throws -> [String: Any] {
     }
   }
   if chromium(app) != nil, !out.contains(where: { $0.contains("WebArea") }), q["menu"] as? Bool != true {
-    out.append("(its page isn't here: \(name(app)) has it only while some of the window shows on the screen, and this one is covered or hidden. otto mac screenshot still shows it; otto mac front brings it up, over what the user is doing)")
+    out.append("(its page isn't here: \(name(app)) has it only while some of the window shows on the screen, and this one is covered or hidden. otto desktop screenshot still shows it; otto desktop focus --app brings it up, over what the user is doing)")
   }
   if hidden > 0 { out.append("(\(hidden) more out of view: --all for them too)") }
   if cut { out.append("(cut short: a large tree. --window, or --depth N, for less)") }
@@ -409,7 +419,7 @@ func listWindows() -> [String: Any] {
 /// The element a request means: its ref, or the one with that text (or label) in an app's windows.
 func pick(_ q: [String: Any]) throws -> Node {
   if let r = q["ref"] as? String { return try resolve(r) }
-  guard let t = (q["text"] as? String)?.trimmed.lowercased(), !t.isEmpty else { throw fail("which element: a ref (e12, from otto mac ui), or --text", 400) }
+  guard let t = (q["text"] as? String)?.trimmed.lowercased(), !t.isEmpty else { throw fail("which element: a ref (e12, from otto desktop ui), or --text", 400) }
   let (app, win) = try target(q)
   wake(app)
   var exact: [Node] = [], partial: [Node] = []
@@ -459,7 +469,7 @@ func click(_ q: [String: Any]) throws -> [String: Any] {
     }
     at = element(attr(e, "AXParent"))
   }
-  let c = n.frame.map { " otto mac tap \(Int($0.midX)) \(Int($0.midY)) clicks there, with its window in front" } ?? ""
+  let c = n.frame.map { " otto desktop click \(Int($0.midX)) \(Int($0.midY)) clicks there, with its window in front" } ?? ""
   throw fail("it takes no click: \(line(n, nil, false)).\(c)", 409)
 }
 
@@ -595,7 +605,15 @@ func bringToFront(_ q: [String: Any]) throws -> [String: Any] {
   throw fail("\(name(app)) didn't come to the front", 502)
 }
 
-/// What a click at a point, or a key, would reach: checked before one goes through the screen (mac.ts).
+func close(_ q: [String: Any]) throws -> [String: Any] {
+  guard let win = try target(q).1 else { throw fail("which window: w123 (otto desktop windows), or part of its title", 400) }
+  guard let b = element(attr(win, "AXCloseButton")) else { throw fail("that window has no close button", 409) }
+  let title = Node(win)?.label.oneLine ?? ""
+  try does(b, "AXPress")
+  return ["text": "closed \"\(title)\" (its app may ask to save first)"]
+}
+
+/// What a click at a point, or a key, would reach: checked before one goes through the screen (control-mac.ts).
 func at(_ q: [String: Any]) throws -> [String: Any] {
   let want = try (q["app"] as? String).flatMap { $0.isEmpty ? nil : try findApp($0) }
   guard let x = q["x"] as? Double, let y = q["y"] as? Double else {
@@ -612,7 +630,7 @@ func at(_ q: [String: Any]) throws -> [String: Any] {
   }
   let owner = hit?[kCGWindowOwnerName as String] as? String ?? "the desktop", title = hit?[kCGWindowName as String] as? String ?? ""
   if let want, (hit?[kCGWindowOwnerPID as String] as? pid_t) != want.processIdentifier {
-    throw fail("\(owner) is at \(Int(x)),\(Int(y)), not \(name(want)): otto mac front --app \"\(name(want))\" first (it takes the user's screen)", 409)
+    throw fail("\(owner) is at \(Int(x)),\(Int(y)), not \(name(want)): otto desktop focus --app \"\(name(want))\" first (it takes the user's screen)", 409)
   }
   return ["text": owner + (title.isEmpty ? "" : " \"\(title.oneLine)\"")]
 }
@@ -620,7 +638,7 @@ func at(_ q: [String: Any]) throws -> [String: Any] {
 // Pictures
 
 /// The screen, or a window wherever it is (behind others too), at one pixel a point: a place in the picture, plus the
-/// origin given, is the place otto mac tap takes. full: every pixel.
+/// origin given, is the place otto desktop click takes. full: every pixel.
 func screenshot(_ q: [String: Any]) throws -> [String: Any] {
   guard CGPreflightScreenCaptureAccess() else { throw fail("Otto may not see this Mac's screen: turn on Otto in System Settings, Privacy & Security, Screen & System Audio Recording", 403) }
   let file = NSTemporaryDirectory() + "otto-mac-\(ProcessInfo.processInfo.processIdentifier).png"
@@ -633,7 +651,7 @@ func screenshot(_ q: [String: Any]) throws -> [String: Any] {
     let hits = wins.filter { w in
       (app == nil || w.pid == app!.processIdentifier) && (want.isEmpty ? !w.title.isEmpty && w.frame.height > 60 : id != nil ? w.id == id : w.title.lowercased().contains(want.lowercased()))
     }
-    guard let w = hits.first(where: \.onScreen) ?? hits.first else { throw fail("no such window (otto mac windows)") }
+    guard let w = hits.first(where: \.onScreen) ?? hits.first else { throw fail("no such window (otto desktop windows)") }
     args += ["-o", "-l", String(w.id)]
     frame = w.frame
     what = "w\(w.id) \"\(w.title.oneLine)\""
@@ -659,30 +677,35 @@ func screenshot(_ q: [String: Any]) throws -> [String: Any] {
   }
   guard let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { throw fail("the picture couldn't be made", 502) }
   let k = Double(img.width) / frame.width
-  return ["text": "\(img.width)x\(img.height) \(what) at \(Int(frame.minX)),\(Int(frame.minY))" + (abs(k - 1) < 0.01 ? "" : " (scaled by \(String(format: "%.2f", k)): divide by it for otto mac tap)"),
+  return ["text": "\(img.width)x\(img.height) \(what) at \(Int(frame.minX)),\(Int(frame.minY))" + (abs(k - 1) < 0.01 ? "" : " (scaled by \(String(format: "%.2f", k)): divide by it for otto desktop click)"),
           "png": png.base64EncodedString()]
 }
 
 func handle(_ q: [String: Any]) throws -> [String: Any] {
-  let cmd = q["cmd"] as? String ?? ""
-  if cmd == "screenshot" { return try screenshot(q) }
+  let op = q["op"] as? String ?? ""
+  if op == "screenshot" { return try screenshot(q) }
   guard AXIsProcessTrusted() else {
     throw fail("Otto may not control this Mac yet: turn on Otto in System Settings, Privacy & Security, Accessibility (a Mac managed by a company may not let you)", 403)
   }
-  switch cmd {
+  switch op {
   case "windows": return listWindows()
   case "ui": return try ui(q)
   case "click": return try click(q)
   case "type": return try type(q)
-  case "focus": return try focus(q)
+  case "focus": return try q["ref"] != nil || q["text"] != nil ? focus(q) : bringToFront(q)
+  case "close": return try close(q)
+  case "where":
+    let n = try pick(q)
+    guard let f = n.frame else { throw fail("it has no place on the screen: \(line(n, nil, false))", 409) }
+    let d = try JSONSerialization.data(withJSONObject: ["x": Int(f.midX), "y": Int(f.midY), "app": String(pid(of: n.e))])
+    return ["text": String(data: d, encoding: .utf8) ?? ""]
   case "scroll": return try scroll(q)
-  case "front": return try bringToFront(q)
   case "at": return try at(q)
   case "key":
     let app = try keysTo(q)
     try press(q["key"] as? String ?? "", app.processIdentifier)
     return ["text": "pressed \(q["key"] as? String ?? "") in \(name(app))"]
-  default: throw fail("no such command: \(cmd)", 400)
+  default: throw fail("no such op: \(op)", 400)
   }
 }
 

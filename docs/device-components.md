@@ -158,12 +158,21 @@ vnc = "127.0.0.1:5901"
   ```
 - `none`.
 
-## A Mac's windows, for agents
+## A desktop's windows, for agents
 
-`otto mac` is to a Mac what `otto phone` is to the phone: its windows as text, an element a line with a ref, and acts
-on a ref. `box/device/src/mac.ts` serves it (`POST /mac`), over a helper, `install/macos/otto-mac.swift`, that uses the
-Accessibility API. It's for machines, through the relay's `/devices/<name>/mac` as `otto exec` goes (the app is refused;
-`exec = false` turns both off). On the Mac itself the CLI asks its own otto-device, which answers without the hub.
+`otto desktop` is to a machine's desktop what `otto phone` is to the phone: its windows as text, an element a line with a
+ref, and acts on a ref. One set of commands, requests and output for every OS (`POST /desktop/control`,
+`box/device/src/control.ts`), each OS a backend. It's for machines, through the relay's `/devices/<name>/desktop/control`
+as `otto exec` goes (the app is refused); `[device.desktop] control = false` turns it off, and so does `exec = false`.
+A machine's CLI asks its own otto-device, which answers without the hub. `control` is in what a device serves.
+
+- **Refs** are never used twice, a restart included (`~/.local/state/otto/control-ref`): an old one is refused, not taken
+  for something else.
+- Each act is in `~/.local/state/otto/control.log`: when, who asked, on what; never what was typed.
+
+### On a Mac
+
+`box/device/src/control-mac.ts`, over a helper, `install/macos/otto-mac.swift`, that uses the Accessibility API.
 
 - **Behind the user's windows.** Elements are pressed, set and typed into where they are: no window is raised, the
   pointer doesn't move. Typing in a web page is keys sent to that app alone (`CGEvent.postToPid`), since a value set on a
@@ -179,16 +188,11 @@ Accessibility API. It's for machines, through the relay's `/devices/<name>/mac` 
   then shows its frame and no page, and the dump says so. Once built, some apps keep it when they're covered (Slack,
   Obsidian) and some drop it (T3 Code 0.1.16). Chromium started with `--disable-features=MacWebContentsOcclusion
   --disable-backgrounding-occluded-windows` always has it.
-- **Refs** are the helper's own (it stays up 30 minutes after the last request) and are never used twice, a restart
-  included (`~/.local/state/otto/mac-ref`): an old one is refused, not taken for something else.
-- **For an app whose elements say nothing**: `otto mac screenshot` (a window's even when it's covered, in the same
-  points as the bounds), `otto mac front`, then `otto mac tap` and, without `--app`, `type` and `key`. Those go through
-  the desktop's session with Screen Sharing, so they're the user's own pointer and keyboard: refused while the Mac is
-  locked, and with `--app`, unless that app is what's there.
-- Each act is in `~/.local/state/otto/mac.log`: when, who asked, on what; never what was typed.
+- **For an app whose elements say nothing**: `otto desktop screenshot` (a window's even when it's covered, in the same
+  points as the bounds), `otto desktop focus <window>`, then `click <x> <y>`, the wheel, and `type -` and `key` without
+  `--app`. Those go through the desktop's session with Screen Sharing, so they're the user's own pointer and keyboard:
+  refused while the Mac is locked, and with `--app`, unless that app is what's there.
 - The helper is built with box/device (`install/macos/otto-mac.sh`; needs swiftc) and ships built in the Mac's package.
-
-`otto desktop screenshot --device <name>` is `GET /desktop/screenshot`: a Mac's main screen, or a Linux box's VNC desktop.
 
 ## In the app
 

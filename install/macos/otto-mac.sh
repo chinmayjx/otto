@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds otto-mac, the Mac helper behind `otto mac`, beside its source when that's newer. Part of box/device's build;
-# nothing to do off a Mac. Without swiftc (Xcode's command line tools) Otto works, but for `otto mac`.
+# Builds otto-mac, the Mac helper behind `otto desktop`, beside its source when that's newer. Part of box/device's build;
+# nothing to do off a Mac. Without swiftc (Xcode's command line tools) Otto works, but for `otto desktop`.
 set -eu
 [ "$(uname)" = Darwin ] || exit 0
 cd "$(dirname "$0")"

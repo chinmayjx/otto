@@ -13,12 +13,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 /** Otto's files: the installed copy's, or the checkout's (this file is cli/dist/main.js). */
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 import { exec } from './exec.js';
-import { mac } from './mac.js';
+import { desktop } from './desktop.js';
 import { artifact } from './artifacts.js';
 import { devices, setup } from './devices.js';
 import { expose, unexpose } from './expose.js';
 import { link, terminalFill, doorBase, goLink } from './links.js';
-import { loadConfig, session, relay, browser, phone, saveShot, desktopScreenshot, pairing, pairingLink, OttoError } from './lib.js';
+import { loadConfig, session, relay, browser, phone, saveShot, pairing, pairingLink, OttoError } from './lib.js';
 
 const HELP = `otto: the phone, its browser and the box's desktop, for agents and people
 
@@ -61,29 +61,26 @@ Phone:
   otto phone forcestop <package>
   otto phone logcat [--package P] [--level W] [--grep RE] [--lines N] [--since CURSOR]
 
-Desktop (this machine's: the box's VNC desktop, or a Mac's main screen):
-  otto desktop screenshot [--device D]     saves a PNG, prints its path
-
-Mac (a Mac's windows, used where they are: behind the user's, without taking their screen; --device D: on that Mac):
-  otto mac windows                         the apps open and their windows (w123), which is in front
-  otto mac ui [--app A] [--window W] [--menu] [--all] [--depth N]
+Desktop (a machine's windows, read and used; --device D: that machine's, else this one's):
+  otto desktop windows                     the apps open and their windows (w123), which is in front
+  otto desktop ui [--app A] [--window W] [--menu] [--all] [--depth N]
                                            what's in the windows: one line per element, with [ref=eN] and bounds (the
-                                           app in front, unless named: a name, bundle id or pid; a window by w123 or
-                                           title; --menu: the app's menus; --all: what's scrolled out of view too)
-  otto mac click <ref> | --text T [--app A] [--index N] [--right]
-  otto mac type <ref> | --text T [--app A] "text" [--append] [--submit]
-                                           what a field holds, replaced (--append: added to; --submit: then Enter)
-  otto mac focus|scroll <ref> | --text T   the app's keyboard to it; into view
-  otto mac key <key> --app A               e.g. enter, escape, cmd+s: to that app alone, wherever it is (a menu's
-                                           shortcut needs it in front: click the item, from ui --menu, instead)
-  otto mac screenshot [--app A | --window W] [--full]
-                                           saves a PNG, a window's even when it's covered, in the same points as the
-                                           bounds (--full: every pixel)
- When an app's elements say nothing, as a person would, with the user's own pointer and keyboard (look first: they may be
- using them):
-  otto mac front --app A | --window W      brings it to the front, over what the user is doing
-  otto mac tap <x> <y> [--app A] [--right | --double]   --app: only if that app is what's there
-  otto mac type "text" [--submit] · otto mac key <key>   to whatever is in front
+                                           one in front, unless named. A: a name, id or pid; W: w123, or part of its
+                                           title; --menu: a Mac app's menus; --all: what's out of view too)
+  otto desktop click <ref> | --text T [--app A] [--index N] | <x> <y> [--double]  [--right]
+  otto desktop type <ref>|--text T|- "text" [--append] [--submit]
+                                           what a field holds, replaced (--append: added to; --submit: then Enter);
+                                           -: as keys, to what has the focus (--app A: in that app)
+  otto desktop key <key> [--app A]         e.g. enter, escape, ctrl+s, cmd+s
+  otto desktop scroll <ref> | (<ref> | <x> <y>) up|down|left|right [N]     into view; or the wheel there
+  otto desktop focus <ref> | <window> | --app A    the keyboard to an element; a window or app to the front
+  otto desktop close <window>
+  otto desktop screenshot [--app A | --window W] [--full]
+                                           saves a PNG, prints its path
+                                           On a Mac, what's done to a ref (or with --app) happens where it is, behind
+                                           the user's windows. Places, the wheel and keys without --app are their own
+                                           pointer and keyboard, and focus on a window takes their screen: only when
+                                           an app's elements say nothing, and not while they're using the Mac
 
 The second screen and status:
   otto show <url>                          open a page in the phone's second screen
@@ -409,11 +406,7 @@ async function main(argv: string[]) {
       break;
 
     case 'desktop':
-      if (cmd === 'screenshot') return out(saveShot(config, 'desktop', await desktopScreenshot(config, 0, a.device), 'png'));
-      break;
-
-    case 'mac':
-      return mac(config, cmd, a, out);
+      return desktop(config, cmd, a, out);
 
     case 'show':
       await relay(config, 'POST', `/show?url=${encodeURIComponent(need(cmd, 'a URL'))}`);
