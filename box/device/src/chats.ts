@@ -46,6 +46,7 @@
 //   POST /servers/start|stop          {cwd}: starts or stops one; the server's row
 //   POST /runs, GET /runs/<id>, POST /runs/<id>/stop   a headless agent run here, for the hub's scheduler (runs.ts)
 //   POST /exec                        {command, cwd?, timeout?}: a command run here (exec.ts); x-otto-from says who
+//   POST /desktop/control             {op, …}: its windows read and used (control.ts), for machines; x-otto-from says who
 //   GET  /files/…                     this machine's files (files.ts)
 //   GET  /status                      how it's doing (status.ts)
 //   WebSocket /terminal, /desktop     a terminal (terminal.ts), its desktop (desktop.ts)
@@ -68,6 +69,7 @@ import { attachDesktop, refreshSession } from './desktop.js';
 import { answer } from './rtc.js';
 import { lockState, unlock, verify } from './unlock.js';
 import { run } from './exec.js';
+import { backend, control } from './control.js';
 import { Runs } from './runs.js';
 import { serveFiles } from './files.js';
 import { serveForward } from './forward.js';
@@ -85,6 +87,7 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
   // the assistant on the hub needs every machine anyway, and it can already start a chat on any of them, so a list
   // only made the machines ask each other's leave. A machine is cut off by revoking its key; exec = false turns it off here.
   const runs = new Runs(log);
+  const desktop = backend(config, log);
   const takesFrom = (from: string) => !!from;
   // Every chat (since 0), kept: a list is answered from it, filtered, and it's refreshed behind the answer when older
   // than CACHE_MS. Starting, sending to or opening a chat drops it (stale()), so the next list is the new state.
@@ -135,6 +138,15 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
       if (u.pathname === '/status' && config.status) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         return void res.end(JSON.stringify(await status()));
+      }
+      if (u.pathname === '/desktop/control') {
+        const from = String(req.headers['x-otto-from'] ?? '').toLowerCase();
+        if (!takesFrom(from) || from === 'phone') return send(403, `${config.name}'s desktop is used this way only by a machine the relay names`);
+        if (req.method !== 'POST') return send(405, 'POST only');
+        if (!desktop) return send(config.exec && config.desktopControl !== false ? 404 : 403, config.exec && config.desktopControl !== false ? `${config.name} has no desktop` : `${config.name}'s desktop isn't for other machines to use ([device.desktop] control, [device] exec)`);
+        try {
+          return send(200, await control(desktop, JSON.parse((await read(req)).toString('utf8') || '{}'), from, log));
+        } catch (e: any) { return send(e instanceof SyntaxError ? 400 : e.status ?? 502, e.message); }
       }
       if (u.pathname === '/desktop/windows') {
         if (!config.desktopVnc) return send(404, `${config.name} has no desktop`);
@@ -354,6 +366,7 @@ export function chatsServer(config: DeviceConfig, log = console.log, live = new 
       else attachDesktop(ws, config.desktopVnc!, config.desktopPasswordFile, config.desktopUser, config.desktopDisplay, log);
     });
   });
+  server.on('close', () => desktop?.stop());
   return server;
 }
 

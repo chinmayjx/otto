@@ -38,6 +38,8 @@ otto sessions stop --device lenovo <chat>      # stops its running turn, keeps t
 otto sessions start --device lenovo [--agent codex] --cwd ~/code/app "…"   # a new chat there, in the agent's app
                                                # (--trust: a folder Claude Code doesn't trust yet, on the user's say-so)
 otto exec --device lenovo -- 'ls ~/code'        # a command there: its output here, its exit code otto's
+otto desktop ui --device clpt2401 --app Slack   # its desktop's windows, read and used (docs/device-components.md)
+otto desktop screenshot --device clpt2401      # a picture of a machine's desktop
 ```
 
 `otto sessions stop` interrupts a chat's running turn the way its own app's stop does, and keeps the chat and its

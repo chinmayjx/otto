@@ -1,6 +1,6 @@
 // The otto CLI's way to the hub from this machine: an HTTP server on 127.0.0.1:[device] local_port that passes every
 // request to the relay's box API over a pipe of this device's link (kept alive and reused), and answers GET /link
-// itself. So on any device `otto devices`, `otto sessions --device`, `otto send` and `otto phone` work as on the hub.
+// itself, and what's asked of this machine's own screen (otto desktop, control.ts), which needs no hub. So on any device `otto devices`, `otto sessions --device`, `otto send` and `otto phone` work as on the hub.
 import http from 'node:http';
 import type net from 'node:net';
 import { ownerOnly } from '@otto/cli/peer';
@@ -16,12 +16,19 @@ class BoxAgent extends http.Agent {
   }
 }
 
-export function proxy(config: DeviceConfig, link: Link, log = console.log): http.Server {
+export function proxy(config: DeviceConfig, link: Link, own: http.Server, log = console.log): http.Server {
   const agent = new BoxAgent(link);
+  const here = `/devices/${config.name}`;
   const server = http.createServer((req, res) => {
     if (req.url === '/link') {
       res.writeHead(200, { 'content-type': 'application/json' });
       return void res.end(JSON.stringify({ name: config.name, relay: config.relay, state: link.state, since: new Date(link.since).toISOString(), why: link.why }) + '\n');
+    }
+    const path = req.url?.startsWith(here + '/') ? req.url.slice(here.length) : '';
+    if (path === '/desktop/control') {
+      req.url = path;
+      req.headers['x-otto-from'] = config.name;
+      return void own.emit('request', req, res);
     }
     if (link.state !== 'linked') {
       res.writeHead(502, { 'content-type': 'text/plain' });

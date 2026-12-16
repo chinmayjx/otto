@@ -56,7 +56,8 @@ const info = () => ({
   hub: !config.localPort || !!config.botsPort, // the relay's machine, or the assistant's container
   serves: [
     ...(config.chats ? ['sessions'] : []), ...(config.exec ? ['exec'] : []), ...(config.files ? ['files'] : []),
-    ...(terminal ? ['terminal'] : []), ...(config.desktopVnc ? ['desktop'] : []), ...(config.status ? ['status'] : []),
+    ...(terminal ? ['terminal'] : []), ...(config.desktopVnc ? ['desktop'] : []),
+    ...(config.exec && config.desktopControl !== false && (config.desktopVnc || process.platform === 'darwin') ? ['control'] : []), ...(config.status ? ['status'] : []),
     ...(config.botsPort ? ['bots'] : []), ...(config.dictationBots ? ['dictation'] : []), ...(config.desktopVnc && rtc ? ['rtc'] : []),
     ...Object.keys(config.forward), // services passed through to the app: artifacts, panel (forward.ts)
   ],
@@ -99,7 +100,7 @@ if (config.chats) {
     }).catch(() => {});
   }, 5 * 60_000).unref();
 }
-if (config.localPort) proxy(config, link);
+if (config.localPort) proxy(config, link, chats);
 
 const stop = () => { link.stop(); setTimeout(() => process.exit(0), 300); };
 process.on('SIGTERM', stop);

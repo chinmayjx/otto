@@ -158,6 +158,42 @@ vnc = "127.0.0.1:5901"
   ```
 - `none`.
 
+## A desktop's windows, for agents
+
+`otto desktop` is to a machine's desktop what `otto phone` is to the phone: its windows as text, an element a line with a
+ref, and acts on a ref. One set of commands, requests and output for every OS (`POST /desktop/control`,
+`box/device/src/control.ts`), each OS a backend. It's for machines, through the relay's `/devices/<name>/desktop/control`
+as `otto exec` goes (the app is refused); `[device.desktop] control = false` turns it off, and so does `exec = false`.
+A machine's CLI asks its own otto-device, which answers without the hub. `control` is in what a device serves.
+
+- **Refs** are never used twice, a restart included (`~/.local/state/otto/control-ref`): an old one is refused, not taken
+  for something else.
+- Each act is in `~/.local/state/otto/control.log`: when, who asked, on what; never what was typed.
+
+### On a Mac
+
+`box/device/src/control-mac.ts`, over a helper, `install/macos/otto-mac.swift`, that uses the Accessibility API.
+
+- **Behind the user's windows.** Elements are pressed, set and typed into where they are: no window is raised, the
+  pointer doesn't move. Typing in a web page is keys sent to that app alone (`CGEvent.postToPid`), since a value set on a
+  rich text editor isn't noticed by its page; they go to the app's focused element, so that's checked first. They can
+  carry no emoji, and no menu shortcuts while the app is behind (`ui --menu` lists the menus' items, and those can be
+  clicked).
+- **Permissions are Otto.app's**: Accessibility, and Screen & System Audio Recording for pictures (System Settings,
+  Privacy & Security). macOS asks who is responsible for a process, which is the app that started it, so otto-device's
+  child has them and the same helper run from a terminal doesn't. The helper stays outside Otto.app: the app is signed
+  ad hoc, and anything changed in it would make it a new program to macOS, its permissions gone.
+- **Electron apps and Chrome** build their tree only when asked (`AXManualAccessibility`, `AXEnhancedUserInterface`),
+  which the helper does on first use. Chromium builds none for a window that's covered or hidden, so an app first asked
+  then shows its frame and no page, and the dump says so. Once built, some apps keep it when they're covered (Slack,
+  Obsidian) and some drop it (T3 Code 0.1.16). Chromium started with `--disable-features=MacWebContentsOcclusion
+  --disable-backgrounding-occluded-windows` always has it.
+- **For an app whose elements say nothing**: `otto desktop screenshot` (a window's even when it's covered, in the same
+  points as the bounds), `otto desktop focus <window>`, then `click <x> <y>`, the wheel, and `type -` and `key` without
+  `--app`. Those go through the desktop's session with Screen Sharing, so they're the user's own pointer and keyboard:
+  refused while the Mac is locked, and with `--app`, unless that app is what's there.
+- The helper is built with box/device (`install/macos/otto-mac.sh`; needs swiftc) and ships built in the Mac's package.
+
 ## In the app
 
 The section menu's sheet shows, for each machine, the components it serves. Files, Terminal, Desktop and Status each

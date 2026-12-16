@@ -199,7 +199,7 @@ them holds everything.
 |---|---|---|---|
 | see machines and their chats; start or message a chat | yes | yes | yes |
 | a machine's files, terminal, desktop and status | yes | | |
-| `otto exec` on a machine | **no** | yes | yes |
+| `otto exec` on a machine; using its windows (`otto desktop`) | **no** | yes | yes |
 | the phone's browser and screen | | yes | yes |
 | approve or deny a joining machine | yes | | yes |
 | invite codes; remove a machine | | | yes |

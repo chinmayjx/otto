@@ -41,6 +41,7 @@ for (const w of ['cli', 'box/device', 'mcp']) { copy(`${w}/package.json`); copy(
 copy('adapters');
 copy('web/vendor/novnc/core');
 copy('install/desktop', f => !f.endsWith('/otto-display')); // the Mac's display helper is built there, from its .m
+if (process.platform === 'darwin' && !fs.existsSync(path.join(REPO, 'install/macos/otto-mac'))) throw new Error('install/macos/otto-mac was not built (swiftc: xcode-select --install)');
 copy('install/macos');
 copy('LICENSE');
 copy('package-lock.json');

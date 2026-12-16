@@ -221,6 +221,22 @@ export function desktopShot(config: Config, max = 0): Buffer {
   }
 }
 
+/** One request to a machine's desktop (box/device/src/control.ts): the device named, or this one. */
+export async function desktopControl(config: Config, device: string | undefined, body: Record<string, unknown>): Promise<{ text: string; png?: string }> {
+  const name = device ?? config.machine;
+  if (!name) throw new OttoError('otto desktop works through otto-device: make this machine a device (otto setup), or name one with --device');
+  return (await relay(config, 'POST', `/devices/${encodeURIComponent(name)}/desktop/control`, body)).json() as Promise<{ text: string; png?: string }>;
+}
+
+/**
+ * A machine's desktop as a PNG: the one named, or this one's. A Mac's own comes through its otto-device too, which is
+ * what macOS lets see the screen; a Linux box's own is captured right here.
+ */
+export async function desktopScreenshot(config: Config, max = 0, device?: string): Promise<Buffer> {
+  if (!device && process.platform !== 'darwin') return desktopShot(config, max);
+  return Buffer.from((await desktopControl(config, device, { op: 'screenshot', max, full: !max })).png!, 'base64');
+}
+
 /** The phone's screenshot scale that makes its long side about `max` pixels. */
 export async function phoneScale(config: Config, max: number): Promise<number> {
   const { result } = await phone(config, 'info');

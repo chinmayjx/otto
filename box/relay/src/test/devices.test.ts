@@ -323,6 +323,29 @@ test('exec: the command goes to the device, with who asked and a time limit', as
   await wait(300);
 });
 
+test('otto desktop: the request goes to the device with who asked, its answer back as it is', async () => {
+  const got: any[] = [];
+  const d = new FakeDevice((req, res) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      got.push([req.method, req.url, req.headers['x-otto-from'], body]);
+      res.writeHead(409, { 'content-type': 'text/plain' });
+      res.end('answer');
+    });
+  });
+  assert.equal(await d.link('alpha', alpha), 'ok');
+  await wait(200);
+  const r = await fetch(api + '/devices/alpha/desktop/control', { method: 'POST', body: '{"op":"windows"}' });
+  assert.equal(r.status, 409);
+  assert.equal(await r.text(), 'answer');
+  assert.deepEqual(got, [['POST', '/desktop/control', 'hub', '{"op":"windows"}']]);
+  assert.equal((await fetch(api + '/devices/alpha/desktop/control')).status, 405);
+  assert.equal((await fetch(api + '/devices/nobody/desktop/control', { method: 'POST', body: '{}' })).status, 404);
+  d.close();
+  await wait(300);
+});
+
 test('servers: listed, started and stopped on the device', async () => {
   const got: any[] = [];
   const d = new FakeDevice((req, res) => {

@@ -7,7 +7,7 @@
     "otto-device": "dist/main.js"
   },
   "scripts": {
-    "build": "tsc -p .",
+    "build": "tsc -p . && sh ../../install/macos/otto-mac.sh",
     "start": "node dist/main.js",
     "test": "npm run build && node --test dist/test/*.test.js"
   },
