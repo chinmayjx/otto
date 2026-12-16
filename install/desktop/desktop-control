@@ -572,6 +572,17 @@ class Dump:
         return None
 
 
+SILENT = ('this app names its window but says nothing about what is in it: Chrome does that when it was started without '
+          '--force-renderer-accessibility, which it needs as well as QT_ACCESSIBILITY=1. Only starting it again with both changes that.')
+
+
+def toolkit(a):
+    try:
+        return (a.get_application().get_toolkit_name() or '').lower()
+    except (GLib.Error, AttributeError):
+        return ''
+
+
 def ui(refs, args):
     if args.get('menu'):
         raise Refused("--menu is the Mac's: here an app's menus are in its window")
@@ -598,7 +609,7 @@ def look(refs, args):
                 continue
             top = top_of(w, at)
             if not top:
-                out.append("  (this app doesn't say what it shows: it was started without QT_ACCESSIBILITY=1 or from another session, or can't. Use otto desktop screenshot, and click <x> <y>)")
+                out.append("  (this app doesn't say what it shows: it was started without QT_ACCESSIBILITY=1 (Chrome: and --force-renderer-accessibility) or from another session, or can't. Use otto desktop screenshot, and click <x> <y>)")
                 continue
             d = Dump(refs, every, depth)
             clip = cross(w['bounds'], full) or full
@@ -607,6 +618,10 @@ def look(refs, args):
                 c = top.get_child_at_index(i)
                 if c:
                     d.walk(c, 0, clip, w, off)
+            if not d.seen:
+                # Chrome without its flag lists its window, and nothing in it. It can also be a moment late: ask again.
+                web = True
+                out.append(f"  ({SILENT if toolkit(top) == 'chromium' else 'this app says nothing about what is in this window.'} Use otto desktop screenshot, and click <x> <y>)")
             out += d.lines
             found += d.found
             web, cut, more = web or d.empty_web, cut or d.cut, more or d.more

@@ -112,8 +112,8 @@ vnc = "127.0.0.1:5901"
 
 - `linux-virtual` (`install/desktop/linux-virtual.sh [--display N]`): a desktop of its own, independent of the
   machine's screen: TigerVNC's virtual display, an XFCE session with its own D-Bus session, and the window-fit helper
-  (`install/desktop/desktop-refit`), as systemd units (`otto-desktop-xvnc`, `-xfce`, `-refit`). It installs packages
-  with sudo, and writes `[device.desktop] vnc`. It runs beside whatever desktop the machine's own screen has.
+  (`install/desktop/desktop-refit`), as systemd units (`otto-desktop-xvnc`, `-xfce`, `-refit`). It installs the packages
+  that are missing with sudo, and writes `[device.desktop] vnc`. It runs beside whatever desktop the machine's own screen has.
 - `macos-screen-sharing`: macOS's own VNC server (System Settings, General, Sharing, Screen Sharing); nothing to
   install. The device logs in as a Mac user with Apple's own authentication, as the Screen Sharing app does, straight
   into that user's session (`[device.desktop] user` and `password_file`, 0600); the app's side needs no login, and the
@@ -203,9 +203,12 @@ A machine's CLI asks its own otto-device, which answers without the hub. `contro
   the bus's address is on the display's root window (`xprop -root AT_SPI_BUS`), and the helper connects to it there. An
   app started from another session onto this display is on the same bus if it's Chrome; a GTK 4 app takes its own
   session's, and can't be read, unless `AT_SPI_BUS_ADDRESS` is set to the display's (otto-device does, for apps it starts).
-- **Apps that say nothing until asked**: Chrome, Electron and Qt do when started with `QT_ACCESSIBILITY=1` (Chromium
-  reads it too; `--force-renderer-accessibility` alone isn't enough), Firefox with `GNOME_ACCESSIBILITY=1`, and GTK apps
-  always do. `linux-virtual.sh` sets both for the desktop's session, and otto-device for apps it starts. An app started
+- **Apps that say nothing until asked**: Electron (VS Code) and Qt do when started with `QT_ACCESSIBILITY=1`, Chrome
+  with that and `--force-renderer-accessibility` (with the variable alone it names its window and nothing in it; with the
+  flag alone it isn't there at all), Firefox with `GNOME_ACCESSIBILITY=1`, and GTK apps
+  always do. `linux-virtual.sh` sets both variables for the desktop's session, and otto-device for apps it starts, a
+  Chromium browser with the flag too. Chrome started from the desktop's own menu hasn't got the flag, and one that's
+  already running keeps what it was started with. An app started
   without them can't be turned on later: the dump says so, and it has to be started again. A desktop set up before this
   gets them by running `linux-virtual.sh` again and restarting `otto-desktop-xfce`, which closes what's open there. VS
   Code, seeing it, turns on its screen reader mode (`"editor.accessibilitySupport": "off"` undoes that).

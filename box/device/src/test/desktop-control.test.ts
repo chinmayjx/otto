@@ -219,8 +219,56 @@ test('the same through the device: control-linux.ts, from a VNC address', { skip
   } finally { b.stop(); }
 });
 
+const chrome = ['google-chrome', 'chromium', 'chromium-browser'].find(has);
+const skipChrome = skip || (chrome ? false : 'needs Chrome');
+const PROFILE = ['--password-store=basic', '--no-first-run', '--no-default-browser-check'];
+test('Chrome started by the device (the app\'s Desktop bar) can be read', { skip: skipChrome }, async () => {
+  const { windowAction } = await import('../windows.js');
+  const apps = path.join(dir, 'apps'), page = path.join(dir, 'started.html');
+  fs.mkdirSync(path.join(apps, 'applications'), { recursive: true });
+  fs.writeFileSync(page, '<title>Otto started page</title><button>Started here</button>');
+  fs.writeFileSync(path.join(apps, 'applications', 'web.desktop'), `[Desktop Entry]\nType=Application\nName=Web\nExec=${chrome} --user-data-dir=${path.join(dir, 'started')} ${PROFILE.join(' ')} file://${page} %U\n`);
+  const was = { ...process.env };
+  for (const k of Object.keys(was)) if (!(k in env)) delete process.env[k]; // above all, another display's
+  Object.assign(process.env, env, { XDG_DATA_HOME: path.join(dir, 'none'), XDG_DATA_DIRS: apps });
+  try { await windowAction({ vnc: `127.0.0.1:${5900 + Number(env.DISPLAY!.slice(1))}` }, 'launch', 'web.desktop'); } finally {
+    for (const k of Object.keys(process.env)) if (!(k in was)) delete process.env[k];
+    Object.assign(process.env, was);
+  }
+  let text = '';
+  for (let i = 0; i < 40 && !text.includes('Button "Started here"'); i++) { text = (await ask('ui', { window: 'Otto started page' })).text ?? ''; await sleep(250); }
+  assert.match(text, /Button "Started here"/);
+  await ask('close', { window: 'Otto started page' });
+});
+
 test('closes a window', { skip }, async () => {
   assert.equal((await ask('close')).status, 400);
   assert.equal((await ask('close', { window: 'Otto test' })).text, 'closed "Otto test window"');
   assert.equal((await ask('windows')).text, 'no windows');
+});
+
+test('Chrome: read and used when started with its flag; without it, the dump says what is missing', { skip: skipChrome }, async () => {
+  fs.writeFileSync(path.join(dir, 'page.html'), `<title>Otto web page</title><label>Nickname <input id=n></label>
+    <button onclick="o.textContent='Saved '+n.value">Save it</button><p id=o>Nothing yet</p>`);
+  const bus = execFileSync('xprop', ['-root', 'AT_SPI_BUS'], { env, encoding: 'utf8' }).match(/"([^"]+)"/)![1];
+  const read = async (flags: string[], want: RegExp) => {
+    const p = spawn(chrome!, [...flags, `--user-data-dir=${path.join(dir, `chrome${flags.length}`)}`, ...PROFILE, `file://${path.join(dir, 'page.html')}`],
+      { env: { ...env, AT_SPI_BUS_ADDRESS: bus, QT_ACCESSIBILITY: '1' }, stdio: 'ignore', detached: true });
+    procs.push(p);
+    let r: any;
+    for (let i = 0; i < 40; i++) {
+      r = await ask('ui', { window: 'Otto web page' });
+      if (want.test(r.text ?? '')) return { p, text: r.text as string };
+      await sleep(250);
+    }
+    assert.fail(`never saw ${want}: ${JSON.stringify(r)}`);
+  };
+  const a = await read(['--force-renderer-accessibility'], /Button "Save it"/);
+  assert.match((await ask('type', { ref: ref(a.text, 'TextField "Nickname"'), value: 'café' })).text, /café/);
+  await ask('click', { ref: ref(a.text, 'Button "Save it"') });
+  await sleep(300);
+  assert.match((await ask('ui', { window: 'Otto web page' })).text, /Saved café/);
+  process.kill(-a.p.pid!, 'SIGTERM');
+  for (let i = 0; i < 40 && /Otto web page/.test((await ask('windows')).text); i++) await sleep(100);
+  await read([], /says nothing about what is in it.*--force-renderer-accessibility/);
 });

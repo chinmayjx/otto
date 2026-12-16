@@ -20,6 +20,9 @@ while [ $# -gt 0 ]; do
 done
 PORT=$((5900 + N))
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# The refit unit runs its helper from the installed Otto when there is one: a checkout, or one version's folder, can go.
+CURRENT="$HOME/.local/share/otto/current/install/desktop"
+if [ -f "$CURRENT/desktop-refit" ]; then HERE="$CURRENT"; fi
 USER_NAME="$(id -un)"
 HOME_DIR="$HOME"
 CONFIG="${OTTO_CONFIG:-$HOME/.config/otto/config.toml}"
@@ -32,8 +35,9 @@ if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null && ! systemctl is-activ
 fi
 
 echo "packages: TigerVNC, XFCE, and the tools desktop-refit and desktop-control use"
+# Only what's missing: --no-upgrade leaves the machine's own packages at their versions.
 # Without recommends: XFCE's would bring a display manager (lightdm), which asks to take over the machine's own screen.
-sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends tigervnc-standalone-server \
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-upgrade --no-install-recommends tigervnc-standalone-server \
   xfce4 xfce4-terminal xfce4-notifyd dbus-x11 at-spi2-core adwaita-icon-theme fonts-dejavu-core wmctrl x11-utils \
   python3 python3-gi gir1.2-atspi-2.0 xdotool x11-xserver-utils imagemagick >/dev/null
 
@@ -93,6 +97,7 @@ UNIT
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now otto-desktop-xvnc otto-desktop-xfce otto-desktop-refit
+sudo systemctl restart otto-desktop-refit # its unit may have changed; nothing on the desktop notices
 echo "desktop: display :$N, VNC on 127.0.0.1:$PORT"
 
 # This machine's otto-device bridges to it.

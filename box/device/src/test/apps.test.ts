@@ -33,3 +33,10 @@ test('lists what the menu shows: hidden, other desktops\' and overridden entries
   assert.deepEqual(apps.find(a => a.name === 'Mousepad'), { id: 'mousepad.desktop', name: 'Mousepad', also: 'Text Editor text editor' });
   assert.equal(apps.find(a => a.name === 'In a folder')?.id, 'vendor-sub.desktop');
 });
+
+test('a Chromium browser starts with the flag that lets its windows be read; nothing else does', async () => {
+  const { chromiumLine } = await import('../windows.js');
+  assert.equal(chromiumLine('/usr/bin/google-chrome-stable %U'), 'exec /usr/bin/google-chrome-stable --force-renderer-accessibility');
+  assert.equal(chromiumLine('"/opt/my apps/chromium" --incognito %u'), 'exec "/opt/my apps/chromium" --force-renderer-accessibility --incognito');
+  for (const other of ['firefox %u', '/usr/share/code/code %F', 'flatpak run com.google.Chrome @@u %U @@', 'chromedriver', 'env A=1 google-chrome']) assert.equal(chromiumLine(other), null, other);
+});

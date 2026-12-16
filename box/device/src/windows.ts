@@ -133,6 +133,14 @@ function execLine(exec: string): string {
   return exec.replace(/%[fFuUdDnNvmik]/g, '').replace(/%c/g, '').replace(/%%/g, '%').trim();
 }
 
+/** A Chromium browser's command line with the flag it needs to say what's in its windows (otto desktop ui), or null for
+ * any other app: QT_ACCESSIBILITY alone does for Electron, but leaves Chrome's windows empty. */
+export function chromiumLine(exec: string): string | null {
+  const m = execLine(exec).match(/^("[^"]+"|\S+)(.*)$/s);
+  if (!m || !/^(google-chrome|chrome|chromium|brave|microsoft-edge|vivaldi)(-browser|-stable|-beta|-unstable|-dev)*$/.test(m[1].replace(/"/g, '').split('/').pop()!)) return null;
+  return `exec ${m[1]} --force-renderer-accessibility${m[2]}`;
+}
+
 /** Starts an installed app (only one from its list), and maximizes its first new window, as one opened from the menu. */
 async function launch(desk: Desk, id: string): Promise<void> {
   const app = installed().find(a => a.id === id);
@@ -150,8 +158,10 @@ async function launch(desk: Desk, id: string): Promise<void> {
   if (bus) env.AT_SPI_BUS_ADDRESS = bus;
   const ids = async () => new Set((await run('wmctrl', ['-l'], env)).split('\n').map(l => l.split(/\s+/)[0]).filter(Boolean).map(hex));
   const before = await ids();
-  // gtk-launch starts it as the menu does (its terminal, its D-Bus activation); else its Exec line
-  const [cmd, args] = existsSync('/usr/bin/gtk-launch') ? ['gtk-launch', [id]] : ['sh', ['-c', execLine(app.exec!)]];
+  // gtk-launch starts it as the menu does (its terminal, its D-Bus activation); else its Exec line. It takes no flags for
+  // the app, so a Chromium browser is its Exec line too.
+  const chromium = app.exec ? chromiumLine(app.exec) : null;
+  const [cmd, args] = chromium ? ['sh', ['-c', chromium]] : existsSync('/usr/bin/gtk-launch') ? ['gtk-launch', [id]] : ['sh', ['-c', execLine(app.exec!)]];
   const child = spawn(cmd, args as string[], { env: { ...process.env, ...env }, detached: true, stdio: 'ignore' });
   child.on('error', () => {});
   child.unref();
