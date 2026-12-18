@@ -313,3 +313,44 @@ async function deepgram(key: string, on: Heard, log: (m: string) => void): Promi
 function redact(s: string): string {
   return s.replace(/(sk-[\w-]{6,}|ek_[\w-]{6,}|eyJ[\w-]{20,})/g, '[key]');
 }
+
+const FILE_URL = 'https://api.openai.com/v1/audio/transcriptions';
+/** How long one file transcription may take: 10 minutes of audio is written down in well under this. */
+const FILE_TIMEOUT_MS = 180_000;
+
+/** 16-bit mono PCM at RATE as a WAV file. */
+export function wav(pcm: Buffer): Buffer {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(RATE, 24);
+  h.writeUInt32LE(RATE * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+/** OpenAI said no to the sign-in for this call (not to the audio): worth trying the realtime way instead. */
+export class FileRefused extends Error {}
+
+/**
+ * A finished recording written down in one request (OpenAI's file transcription), with the whole of it in view: no
+ * speech detection cutting it into phrases at each pause, each written down without the rest. Same model and
+ * language as the realtime way.
+ */
+export async function transcribeFile(o: TranscribeOptions, pcm: Buffer, post: typeof fetch = fetch): Promise<string> {
+  const bearer = o.auth === 'codex' ? await codexAccessToken() : o.apiKey;
+  if (!bearer) throw new Error('no OpenAI API key');
+  const s = settings(o);
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(wav(pcm))], { type: 'audio/wav' }), 'dictation.wav');
+  form.append('model', String(s.model));
+  if (typeof s.language === 'string' && s.language) form.append('language', s.language);
+  if (typeof s.prompt === 'string' && s.prompt) form.append('prompt', s.prompt);
+  form.append('response_format', 'json');
+  const r = await post(FILE_URL, {
+    method: 'POST', headers: { authorization: `Bearer ${bearer}` }, body: form, signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
+  });
+  const text = await r.text();
+  if (r.status === 401 || r.status === 403) throw new FileRefused(`OpenAI refused the transcription (${r.status}): ${redact(text).slice(0, 200)}`);
+  if (!r.ok) throw new Error(`OpenAI couldn't write it down (${r.status}): ${redact(text).slice(0, 200)}`);
+  try { return String(JSON.parse(text).text ?? '').trim(); } catch { throw new Error('OpenAI answered with something other than text'); }
+}

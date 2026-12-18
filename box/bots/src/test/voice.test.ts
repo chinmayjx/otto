@@ -479,3 +479,30 @@ test('dictation finishing waits while text is still coming, up to a limit', asyn
   await new Promise(r => setTimeout(r, 60));
   assert.equal(called, false);
 });
+
+test('a finished recording is written down in one request: the WAV, the model and language, the text back', async () => {
+  const { transcribeFile, FileRefused, wav } = await import('../transcribe.js');
+  let sent: { url: string; auth: string; form: FormData } | null = null;
+  const answer = (status: number, body: string) => (async (url: any, init: any) => {
+    sent = { url: String(url), auth: init.headers.authorization, form: init.body };
+    return new Response(body, { status });
+  }) as typeof fetch;
+  const pcm = Buffer.alloc(48_000, 1); // a second
+  const o = { log: () => {}, auth: 'api-key', apiKey: 'sk-test' };
+  assert.equal(await transcribeFile(o, pcm, answer(200, JSON.stringify({ text: ' Hello there. ' }))), 'Hello there.');
+  assert.equal(sent!.url, 'https://api.openai.com/v1/audio/transcriptions');
+  assert.equal(sent!.auth, 'Bearer sk-test');
+  assert.equal(sent!.form.get('model'), 'gpt-4o-transcribe');
+  assert.equal(sent!.form.get('language'), 'en');
+  assert.match(String(sent!.form.get('prompt')), /Hindi/);
+  const file = sent!.form.get('file') as Blob;
+  const bytes = Buffer.from(await file.arrayBuffer());
+  assert.equal(bytes.length, 44 + pcm.length);
+  assert.equal(bytes.subarray(0, 4).toString(), 'RIFF');
+  assert.equal(bytes.readUInt32LE(24), 24_000);
+  assert.deepEqual(bytes, wav(pcm));
+  // The sign-in refused for this call: a FileRefused, so the realtime way is tried; anything else is plain failure
+  await assert.rejects(transcribeFile(o, pcm, answer(401, 'no')), (e: any) => e instanceof FileRefused);
+  await assert.rejects(transcribeFile(o, pcm, answer(500, 'boom')), (e: any) => !(e instanceof FileRefused) && /500/.test(e.message));
+  await assert.rejects(transcribeFile({ log: () => {}, auth: 'api-key' }, pcm, answer(200, '{}')), /no OpenAI API key/);
+});

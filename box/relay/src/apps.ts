@@ -15,6 +15,9 @@ import http from 'node:http';
 import type net from 'node:net';
 import WebSocket, { WebSocketServer } from 'ws';
 
+/** The most audio held for an engine that isn't up yet: 10 minutes of 24 kHz 16-bit mono, and a little over. */
+const EARLY_MAX_BYTES = 30 * 1024 * 1024;
+
 export interface AppsConfig {
   /** The tailnet listener's port (`tailscale serve` sends here); null: none. */
   port: number | null;
@@ -88,12 +91,14 @@ export class Apps {
 
   /** A dictation stream: the app's socket joined to the engine's, messages passed both ways. */
   dictation(req: http.IncomingMessage, sock: net.Socket, head: Buffer) {
-    // ?mic=near|far says where the mic is (the engine's hearing for it); near by default, the phone in hand
-    const mic = new URL(req.url ?? '/', 'http://x').searchParams.get('mic') === 'far' ? 'far' : 'near';
-    this.wss.handleUpgrade(req, sock, head, app => this.join(app, mic));
+    // ?mic=near|far says where the mic is (the engine's hearing for it); near by default, the phone in hand.
+    // ?whole=1: the app sends a finished recording, written down in one go rather than as it's spoken.
+    const q = new URL(req.url ?? '/', 'http://x').searchParams;
+    const mic = q.get('mic') === 'far' ? 'far' : 'near';
+    this.wss.handleUpgrade(req, sock, head, app => this.join(app, mic, q.get('whole') === '1'));
   }
 
-  private join(app: WebSocket, mic: 'near' | 'far') {
+  private join(app: WebSocket, mic: 'near' | 'far', whole = false) {
     const most = this.deps.maxStreams ?? 3;
     if (this.open >= most) {
       app.send(JSON.stringify({ type: 'error', message: `Dictation is busy: ${most} dictations are already going on the hub. Stop one and try again.` }));
@@ -106,7 +111,10 @@ export class Apps {
     const started = Date.now();
     let engine: WebSocket | null = null;
     let over = false, said = false, bytes = 0;
-    const early: [WebSocket.RawData, boolean][] = []; // what came before the engine was up
+    // What came before the engine was up. Capped by size, not count: an app sending a finished recording sends it
+    // all at once, and a cap of 600 frames dropped everything after its first 2 minutes.
+    const early: [WebSocket.RawData, boolean][] = [];
+    let earlyBytes = 0;
     const timers: NodeJS.Timeout[] = [];
     const out = (m: unknown) => { if (app.readyState === WebSocket.OPEN) app.send(JSON.stringify(m)); };
     // The end, once: a reason if it failed, then done (unless the engine already said it), and both closed
@@ -132,7 +140,8 @@ export class Apps {
     app.on('message', (d, binary) => {
       if (binary) bytes += (d as Buffer).length;
       if (engine?.readyState === WebSocket.OPEN) engine.send(d, { binary });
-      else if (early.length < 600) early.push([d, binary]);
+      else if (earlyBytes + (d as Buffer).length <= EARLY_MAX_BYTES) { early.push([d, binary]); earlyBytes += (d as Buffer).length; }
+      else end('The recording is longer than dictation takes (10 minutes)');
     });
     // The app went away: nobody reads what's heard
     app.on('close', () => { if (!over) { said = true; end(); } });
@@ -141,7 +150,7 @@ export class Apps {
     this.deps.enginePipe().then(pipe => {
       if (over) return void pipe.destroy();
       // The tunnel hands a pipe over paused (tunnel.ts): resumed, or nothing the engine says is read
-      const e = engine = new WebSocket(`ws://dictation/transcribe?mic=${mic}`, { createConnection: () => pipe.resume() });
+      const e = engine = new WebSocket(`ws://dictation/transcribe?mic=${mic}${whole ? '&whole=1' : ''}`, { createConnection: () => pipe.resume() });
       timers.push(setTimeout(() => { if (e.readyState !== WebSocket.OPEN) end("The hub's dictation didn't answer"); }, this.deps.openMs ?? 15_000));
       e.on('open', () => { for (const [d, binary] of early.splice(0)) e.send(d, { binary }); });
       e.on('message', (d, binary) => {
