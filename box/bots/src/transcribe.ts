@@ -16,8 +16,28 @@ export const RATE = 24_000;
 const OPENAI = 'wss://api.openai.com/v1/realtime?intent=transcription';
 const DEEPGRAM = `wss://api.deepgram.com/v1/listen?model=nova-3&encoding=linear16&sample_rate=${RATE}&channels=1`
   + '&interim_results=true&smart_format=true&endpointing=400';
-/** How long finishing waits for the last phrase's text. */
+/** How long finishing waits for the last phrase's text with nothing coming: each word that arrives starts it again. */
 const FLUSH_MS = 6000;
+/** The longest finishing waits in all, however the text keeps coming (a long recording sent whole takes a while). */
+const FLUSH_MAX_MS = 90_000;
+
+/**
+ * A wait that ends after `quiet` ms with no touch(), and after `max` ms whatever happens. For finishing a dictation:
+ * a recording sent whole and then stopped is committed at once, and its text takes longer to come than a flat wait
+ * (84 s of audio: 6 to 8 s), so the wait goes on while words are still arriving.
+ */
+export function quietWait(quiet: number, max: number, over: () => void): { touch(): void; stop(): void } {
+  const until = Date.now() + max;
+  let t: NodeJS.Timeout | null = null, ended = false;
+  const end = () => { if (ended) return; ended = true; if (t) clearTimeout(t); over(); };
+  const touch = () => {
+    if (ended) return;
+    if (t) clearTimeout(t);
+    t = setTimeout(end, Math.max(0, Math.min(quiet, until - Date.now())));
+  };
+  touch();
+  return { touch, stop: () => { ended = true; if (t) clearTimeout(t); } };
+}
 /** How long finishing waits for OpenAI's speech detection to end a phrase it's in (on the silence added at the end)
  * before committing the buffer itself. */
 const END_PHRASE_MS = 2500;
@@ -155,6 +175,8 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
   const text = new Map<string, string>();
   const done = new Set<string>();
   let settle: (() => void) | null = null;
+  // While finishing: told of each sign that text is still coming, so the wait for it goes on (quietWait)
+  let coming: (() => void) | null = null;
   // OpenAI's speech detection: in a phrase (speech started, not yet stopped), and a phrase it has stopped but not yet
   // committed. Committing the buffer by hand in the middle of a phrase transcribes only part of it, often wrongly: the
   // end goes on the silence added at the end instead (finish()).
@@ -189,16 +211,19 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
       case 'input_audio_buffer.committed':
         stopping = false;
         track(e.item_id);
+        coming?.();
         break;
       case 'conversation.item.input_audio_transcription.delta':
         track(e.item_id);
         text.set(e.item_id, (text.get(e.item_id) ?? '') + (e.delta ?? ''));
         draft();
+        coming?.();
         break;
       case 'conversation.item.input_audio_transcription.completed':
         track(e.item_id);
         text.set(e.item_id, String(e.transcript ?? ''));
         done.add(e.item_id);
+        coming?.();
         flush();
         break;
       case 'conversation.item.input_audio_transcription.failed':
@@ -233,9 +258,10 @@ async function openai(o: TranscribeOptions, on: Heard): Promise<Transcriber> {
     // is under way (whatever the detection didn't take as speech).
     finish() {
       return new Promise<void>(resolve => {
-        const t = setTimeout(() => resolve(), FLUSH_MS);
+        const wait = quietWait(FLUSH_MS, FLUSH_MAX_MS, () => { coming = null; resolve(); });
+        coming = wait.touch;
         let ended: NodeJS.Timeout | null = null;
-        settle = () => { clearTimeout(t); if (ended) clearTimeout(ended); resolve(); };
+        settle = () => { wait.stop(); coming = null; if (ended) clearTimeout(ended); resolve(); };
         if (ws.readyState !== WebSocket.OPEN) return settle();
         const commit = () => ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
         if (!speaking && !stopping) return commit();
