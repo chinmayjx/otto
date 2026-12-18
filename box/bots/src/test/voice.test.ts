@@ -452,3 +452,30 @@ test('message_chat names a device: the assistant may run on the hub, which has n
     assert.equal(await sessionTool('message_chat', { chat: 'x', text: 'hi', device }), 'Failed: say which device the chat is on, as list_chats names it');
   }
 });
+
+test('dictation finishing waits while text is still coming, up to a limit', async () => {
+  const { quietWait } = await import('../transcribe.js');
+  const at = Date.now(), took = () => Date.now() - at;
+  // Nothing comes: over after the quiet time
+  assert.ok(await new Promise<number>(r => { quietWait(40, 1000, () => r(took())); }) < 200);
+  // Words keep coming every 25 ms for 150 ms: the wait outlasts the quiet time, and ends 40 ms after the last
+  const start = Date.now();
+  const long = await new Promise<number>(r => {
+    const w = quietWait(40, 1000, () => r(Date.now() - start));
+    let n = 0;
+    const i = setInterval(() => { w.touch(); if (++n === 6) clearInterval(i); }, 25);
+  });
+  assert.ok(long >= 150 && long < 500, `waited ${long} ms`);
+  // They never stop: over at the limit all the same
+  const s2 = Date.now();
+  const capped = await new Promise<number>(r => {
+    const w = quietWait(40, 120, () => { clearInterval(i); r(Date.now() - s2); });
+    const i = setInterval(() => w.touch(), 10);
+  });
+  assert.ok(capped >= 110 && capped < 400, `capped at ${capped} ms`);
+  // Stopped (the text all came): over() isn't called
+  let called = false;
+  quietWait(20, 100, () => { called = true; }).stop();
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(called, false);
+});
