@@ -27,7 +27,7 @@
 import http from 'node:http';
 import { ownerOnly } from '@otto/cli/peer';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { transcriber, type Transcriber } from '../../transcribe.js';
+import { plain, RATE, transcribeWhole, transcriber, type TranscribeOptions, type Transcriber } from '../../transcribe.js';
 import { dictation, type Mic } from './settings.js';
 import { AndroidCall } from './android.js';
 import type { Voice } from './index.js';
@@ -163,13 +163,80 @@ export function serveVoice(port: number, d: ServerDeps): http.Server {
     const u = new URL(req.url ?? '/', 'http://x');
     if (u.pathname !== '/voice/transcribe' && u.pathname !== '/transcribe') return void sock.destroy();
     const mic: Mic = u.searchParams.get('mic') === 'far' ? 'far' : 'near';
-    wss.handleUpgrade(req, sock, head, ws => dictate(ws, d, mic));
+    // ?whole=1: a finished recording, written down in one request once it's all in (Transcribe's apps)
+    const whole = u.searchParams.get('whole') === '1';
+    wss.handleUpgrade(req, sock, head, ws => whole ? dictateWhole(ws, d, mic) : dictate(ws, d, mic));
   });
 
   ownerOnly(server, 'voice server', d.log);
   server.on('error', e => d.log(`voice server: ${e.message}`));
   server.listen(port, '127.0.0.1', () => d.log(`voice on 127.0.0.1:${port}`));
   return server;
+}
+
+/** The transcriber's options for a dictation: the assistant's OpenAI sign-in, or the Codex one when there's none. */
+function dictationOptions(d: ServerDeps, mic: Mic): TranscribeOptions {
+  const voice = d.assistant()?.voice.config;
+  return {
+    auth: voice ? String(voice.auth ?? 'api-key') : 'codex',
+    apiKey: typeof voice?.apiKey === 'string' ? voice.apiKey : undefined,
+    transcription: voice?.transcription && typeof voice.transcription === 'object' ? voice.transcription as Record<string, unknown> : undefined,
+    hearing: dictation(voice ?? {}, mic),
+    deepgramKeyFile: d.deepgramKeyFile,
+    language: d.dictationLanguage,
+    log: d.log,
+  };
+}
+
+/** The most audio a whole recording may be: 10 minutes, and a little over. */
+const WHOLE_MAX_BYTES = 30 * 1024 * 1024;
+
+/**
+ * A finished recording: its audio is gathered, and on stop written down as one phrase (transcribeWhole), then one
+ * final and done. Same contract as dictate() for the app.
+ */
+function dictateWhole(ws: WebSocket, d: ServerDeps, mic: Mic) {
+  const o = dictationOptions(d, mic);
+  const started = Date.now();
+  const parts: Buffer[] = [];
+  let bytes = 0, over = false, stopped = false;
+  const out = (m: unknown) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
+  const end = (how: string) => {
+    if (over) return;
+    over = true;
+    out({ type: 'done' });
+    ws.close();
+    d.log(`transcribe whole (${mic} mic): ${Math.round(bytes / 2 / RATE)} s of audio, ${how}, ${Math.round((Date.now() - started) / 1000)} s`);
+  };
+  const writeDown = async () => {
+    const pcm = Buffer.concat(parts);
+    parts.length = 0;
+    if (!pcm.length) return end('no audio');
+    try {
+      const text = await transcribeWhole(o, pcm);
+      if (text) out({ type: 'final', text });
+      end(`${text.length} chars`);
+    } catch (e: any) {
+      d.log(`transcribe whole: ${e.message}`);
+      out({ type: 'error', message: plain(e.message) });
+      end('failed');
+    }
+  };
+  out({ type: 'ready', engine: 'openai' });
+  ws.on('message', (data, binary) => {
+    if (over || stopped) return;
+    if (binary) {
+      const b = Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]);
+      if (bytes + b.length > WHOLE_MAX_BYTES) { out({ type: 'error', message: 'The recording is longer than dictation takes (10 minutes)' }); return end('too long'); }
+      bytes += b.length;
+      parts.push(b);
+      return;
+    }
+    let m: any;
+    try { m = JSON.parse(String(data)); } catch { return; }
+    if (m.type === 'stop' && !stopped) { stopped = true; void writeDown(); }
+  });
+  ws.on('close', () => { if (!over) { over = true; d.log(`transcribe whole (${mic} mic): the app went away`); } });
 }
 
 /** One dictation: the phone's audio to a transcriber (the assistant's OpenAI sign-in, or the Codex one when there's no

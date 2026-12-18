@@ -15,11 +15,13 @@ import { Exposures } from '../expose.js';
 let engine: http.Server;
 let heard = 0;
 let mics: (string | null)[] = []; // the mic each engine stream was asked for
+let wholes: (string | null)[] = []; // and whether it was a finished recording
 before(async () => {
   const wss = new WebSocketServer({ noServer: true });
   engine = http.createServer();
   engine.on('upgrade', (req, sock, head) => wss.handleUpgrade(req, sock, head, ws => {
     mics.push(new URL(req.url ?? '/', 'http://x').searchParams.get('mic'));
+    wholes.push(new URL(req.url ?? '/', 'http://x').searchParams.get('whole'));
     ws.send(JSON.stringify({ type: 'ready', engine: 'fake' }));
     let bytes = 0;
     ws.on('message', (d, binary) => {
@@ -160,5 +162,18 @@ test('streams side by side: a new one doesn\'t end the one going; past the most,
     assert.deepEqual(got.slice(-2), [{ type: 'final', text: 'heard 9600 bytes' }, { type: 'done' }]);
     third.close();
     assert.ok(refused.every(m => m.type !== 'error'), 'the third had a slot');
+  } finally { server.close(); }
+});
+
+test('a finished recording (?whole=1): said to the engine, and all of it gets there though sent before the engine is up', async () => {
+  const slowPipe = () => new Promise<void>(r => setTimeout(r, 300)).then(pipe);
+  const { server, port } = await listening(new Apps({ ...config, from: ['127.0.0.1'] }, { enginePipe: slowPipe, log: () => {} }));
+  try {
+    // 1000 frames of 200 ms (3 min 20 s), all sent at once: once more than the 600 frames held before
+    const r = await dictate(`ws://127.0.0.1:${port}/dictation/transcribe?whole=1`, { 'tailscale-user-login': 'owner@example.com' }, 1000) as { got: any[] };
+    assert.equal(r.got.find(m => m.type === 'final')?.text, `heard ${1000 * 9600} bytes`);
+    assert.equal(wholes.at(-1), '1');
+    await dictate(`ws://127.0.0.1:${port}/dictation/transcribe`, { 'tailscale-user-login': 'owner@example.com' }, 1);
+    assert.equal(wholes.at(-1), null);
   } finally { server.close(); }
 });

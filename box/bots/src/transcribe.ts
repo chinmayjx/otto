@@ -313,3 +313,122 @@ async function deepgram(key: string, on: Heard, log: (m: string) => void): Promi
 function redact(s: string): string {
   return s.replace(/(sk-[\w-]{6,}|ek_[\w-]{6,}|eyJ[\w-]{20,})/g, '[key]');
 }
+
+/** How long a whole recording's text may take to start, or to go on, with nothing coming (10 minutes of audio: the
+ * first words 3 s after the commit, all of it in 17 s). */
+const WHOLE_QUIET_MS = 30_000;
+/** The longest a whole recording's text is waited for in all. */
+const WHOLE_MAX_MS = 180_000;
+
+/** What transcribeWhole needs of OpenAI's realtime socket (a test gives its own). */
+export interface WholeSocket {
+  send(data: string): void;
+  close(): void;
+  on(event: 'message' | 'close' | 'error', f: (d: any) => void): unknown;
+}
+
+async function wholeSocket(o: TranscribeOptions, session: unknown): Promise<WholeSocket> {
+  const bearer = o.auth === 'codex' ? await codexAccessToken() : o.apiKey;
+  if (!bearer) throw new Error('no OpenAI API key');
+  return connect(OPENAI, { authorization: `Bearer ${await mintRealtimeKey(bearer, session)}` });
+}
+
+/** The most of a recording committed as one phrase. One commit of 10 minutes came back whole only some of the time
+ * (the hub's settings: the last 2 to 5 minutes silently missing, twice in three); up to 5 minutes, always. */
+const PIECE_MAX_S = 120;
+/** A longer recording is cut where it's quietest (over 0.3 s), no earlier than this into a piece. */
+const PIECE_MIN_S = 60;
+
+/** A recording as the pieces it's committed in: whole when it's short, else cut at its quietest moments. */
+export function pieces(pcm: Buffer, maxS = PIECE_MAX_S, minS = PIECE_MIN_S): Buffer[] {
+  const out: Buffer[] = [];
+  const max = maxS * RATE * 2, min = minS * RATE * 2;
+  const win = Math.round(RATE * 0.3) * 2, step = Math.round(RATE * 0.05) * 2;
+  let from = 0;
+  while (pcm.length - from > max) {
+    let cut = from + max, least = Infinity;
+    for (let w = from + min; w + win <= from + max; w += step) {
+      let e = 0;
+      for (let i = w; i < w + win; i += 2) e += Math.abs(pcm.readInt16LE(i));
+      if (e < least) { least = e; cut = w + win / 2; }
+    }
+    cut -= cut % 2;
+    out.push(pcm.subarray(from, cut));
+    from = cut;
+  }
+  out.push(pcm.subarray(from));
+  return out;
+}
+
+/**
+ * A finished recording written down with the whole of it in view: a realtime transcription session with no speech
+ * detection, the audio appended and committed by hand, and the text that comes back. (With speech detection it's cut
+ * into phrases at each pause, each written down without the rest.) A long recording is committed in a few pieces
+ * (pieces()), their texts joined in order. Same model and language as dictation as you speak. Not OpenAI's file
+ * transcription: that refuses the Codex sign-in (429 billing_not_active), which this takes.
+ */
+export async function transcribeWhole(o: TranscribeOptions, pcm: Buffer, open: (o: TranscribeOptions, session: unknown) => Promise<WholeSocket> = wholeSocket): Promise<string> {
+  const noise = o.hearing?.noise ?? 'off';
+  const parts = pieces(pcm);
+  const ws = await open(o, {
+    type: 'transcription',
+    audio: {
+      input: {
+        format: { type: 'audio/pcm', rate: RATE },
+        transcription: settings(o),
+        turn_detection: null,
+        noise_reduction: noise === 'off' ? null : { type: noise },
+      },
+    },
+  });
+  o.log(`transcribe: OpenAI session up (whole recording, ${parts.length} ${parts.length === 1 ? 'piece' : 'pieces'})`);
+  return new Promise<string>((resolve, reject) => {
+    // The pieces' items in the order they were committed, and each one's text once it's in
+    const order: string[] = [];
+    const text = new Map<string, string>();
+    let empty = 0, over = false;
+    const end = (why?: string) => {
+      if (over) return;
+      over = true;
+      wait.stop();
+      ws.close();
+      if (why) reject(new Error(why)); else resolve(order.map(id => text.get(id) ?? '').filter(Boolean).join(' '));
+    };
+    const got = () => { if (text.size + empty >= parts.length) end(); };
+    const wait = quietWait(WHOLE_QUIET_MS, WHOLE_MAX_MS, () => end('OpenAI took too long to write the recording down'));
+    ws.on('message', d => {
+      let e: any;
+      try { e = JSON.parse(String(d)); } catch { return; }
+      switch (e.type) {
+        case 'input_audio_buffer.committed':
+          if (!order.includes(e.item_id)) order.push(e.item_id);
+          wait.touch();
+          break;
+        case 'conversation.item.input_audio_transcription.delta':
+          wait.touch();
+          break;
+        case 'conversation.item.input_audio_transcription.completed':
+          if (!order.includes(e.item_id)) order.push(e.item_id);
+          text.set(e.item_id, String(e.transcript ?? '').trim());
+          wait.touch();
+          got();
+          break;
+        case 'conversation.item.input_audio_transcription.failed':
+          end(`OpenAI couldn't write it down: ${redact(String(e.error?.message ?? 'no reason given')).slice(0, 200)}`);
+          break;
+        case 'error':
+          // A piece too short to commit has nothing said in it.
+          if (/empty|too small/i.test(String(e.error?.message ?? '')) || e.error?.code === 'input_audio_buffer_commit_empty') { empty++; return got(); }
+          end(`OpenAI: ${redact(String(e.error?.message ?? 'failed')).slice(0, 200)}`);
+          break;
+      }
+    });
+    ws.on('close', () => end('OpenAI closed the session before the text came'));
+    ws.on('error', e => end(redact(String(e?.message ?? e))));
+    const frame = RATE * 2 / 5;
+    for (const part of parts) {
+      for (let i = 0; i < part.length; i += frame) ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: part.subarray(i, i + frame).toString('base64') }));
+      ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+    }
+  });
+}
