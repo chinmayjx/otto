@@ -27,7 +27,7 @@
 import http from 'node:http';
 import { ownerOnly } from '@otto/cli/peer';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { FileRefused, RATE, transcribeFile, transcriber, type TranscribeOptions, type Transcriber } from '../../transcribe.js';
+import { plain, RATE, transcribeWhole, transcriber, type TranscribeOptions, type Transcriber } from '../../transcribe.js';
 import { dictation, type Mic } from './settings.js';
 import { AndroidCall } from './android.js';
 import type { Voice } from './index.js';
@@ -174,8 +174,6 @@ export function serveVoice(port: number, d: ServerDeps): http.Server {
   return server;
 }
 
-/** One dictation: the phone's audio to a transcriber (the assistant's OpenAI sign-in, or the Codex one when there's no
- * assistant), its text back as it comes. Audio that arrives while the transcriber starts waits for it. */
 /** The transcriber's options for a dictation: the assistant's OpenAI sign-in, or the Codex one when there's none. */
 function dictationOptions(d: ServerDeps, mic: Mic): TranscribeOptions {
   const voice = d.assistant()?.voice.config;
@@ -194,15 +192,14 @@ function dictationOptions(d: ServerDeps, mic: Mic): TranscribeOptions {
 const WHOLE_MAX_BYTES = 30 * 1024 * 1024;
 
 /**
- * A finished recording: its audio is gathered, and on stop written down in one request (transcribeFile), then one
- * final and done. Same contract as dictate() for the app. If OpenAI won't take the sign-in for that request, the
- * same audio goes the realtime way instead.
+ * A finished recording: its audio is gathered, and on stop written down as one phrase (transcribeWhole), then one
+ * final and done. Same contract as dictate() for the app.
  */
 function dictateWhole(ws: WebSocket, d: ServerDeps, mic: Mic) {
   const o = dictationOptions(d, mic);
   const started = Date.now();
   const parts: Buffer[] = [];
-  let bytes = 0, over = false;
+  let bytes = 0, over = false, stopped = false;
   const out = (m: unknown) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
   const end = (how: string) => {
     if (over) return;
@@ -216,42 +213,18 @@ function dictateWhole(ws: WebSocket, d: ServerDeps, mic: Mic) {
     parts.length = 0;
     if (!pcm.length) return end('no audio');
     try {
-      const text = await transcribeFile(o, pcm);
+      const text = await transcribeWhole(o, pcm);
       if (text) out({ type: 'final', text });
-      end(`one request, ${text.length} chars`);
+      end(`${text.length} chars`);
     } catch (e: any) {
-      if (!(e instanceof FileRefused)) {
-        d.log(`transcribe whole: ${e.message}`);
-        out({ type: 'error', message: e.message });
-        return end('failed');
-      }
-      d.log(`transcribe whole: ${e.message}; the realtime way instead`);
-      await realtime(pcm);
-    }
-  };
-  // The fallback: the whole recording through the realtime transcriber, its finals passed on as they come.
-  const realtime = async (pcm: Buffer) => {
-    let n = 0;
-    try {
-      const t = await transcriber(o, {
-        draft: () => {},
-        final: text => { n++; out({ type: 'final', text }); },
-        error: message => out({ type: 'error', message }),
-      });
-      const frame = RATE * 2 / 5;
-      for (let i = 0; i < pcm.length; i += frame) t.append(pcm.subarray(i, i + frame));
-      t.append(Buffer.alloc(RATE)); // half a second of silence, so the last phrase is closed
-      await t.finish();
-      t.close();
-      end(`realtime, ${n} phrases`);
-    } catch (e: any) {
-      out({ type: 'error', message: e.message });
+      d.log(`transcribe whole: ${e.message}`);
+      out({ type: 'error', message: plain(e.message) });
       end('failed');
     }
   };
-  out({ type: 'ready', engine: 'openai-file' });
+  out({ type: 'ready', engine: 'openai' });
   ws.on('message', (data, binary) => {
-    if (over) return;
+    if (over || stopped) return;
     if (binary) {
       const b = Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]);
       if (bytes + b.length > WHOLE_MAX_BYTES) { out({ type: 'error', message: 'The recording is longer than dictation takes (10 minutes)' }); return end('too long'); }
@@ -261,11 +234,13 @@ function dictateWhole(ws: WebSocket, d: ServerDeps, mic: Mic) {
     }
     let m: any;
     try { m = JSON.parse(String(data)); } catch { return; }
-    if (m.type === 'stop') void writeDown();
+    if (m.type === 'stop' && !stopped) { stopped = true; void writeDown(); }
   });
   ws.on('close', () => { if (!over) { over = true; d.log(`transcribe whole (${mic} mic): the app went away`); } });
 }
 
+/** One dictation: the phone's audio to a transcriber (the assistant's OpenAI sign-in, or the Codex one when there's no
+ * assistant), its text back as it comes. Audio that arrives while the transcriber starts waits for it. */
 function dictate(ws: WebSocket, d: ServerDeps, mic: Mic) {
   const voice = d.assistant()?.voice.config;
   const started = Date.now();

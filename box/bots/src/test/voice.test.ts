@@ -480,29 +480,69 @@ test('dictation finishing waits while text is still coming, up to a limit', asyn
   assert.equal(called, false);
 });
 
-test('a finished recording is written down in one request: the WAV, the model and language, the text back', async () => {
-  const { transcribeFile, FileRefused, wav } = await import('../transcribe.js');
-  let sent: { url: string; auth: string; form: FormData } | null = null;
-  const answer = (status: number, body: string) => (async (url: any, init: any) => {
-    sent = { url: String(url), auth: init.headers.authorization, form: init.body };
-    return new Response(body, { status });
-  }) as typeof fetch;
+test('a finished recording is written down whole: no speech detection, all the audio, one commit, the text back', async () => {
+  const { transcribeWhole, pieces } = await import('../transcribe.js');
+  const { EventEmitter } = await import('node:events');
+  // OpenAI's side: answers the commit with what `answer` gives
+  const fake = (answer: (say: (e: unknown) => void, commit: number) => void) => {
+    const sent: any[] = [];
+    let session: any = null, closed = false, commits = 0;
+    const open = async (_o: unknown, s: unknown) => {
+      session = s;
+      const ws = new EventEmitter() as any;
+      ws.send = (data: string) => {
+        const m = JSON.parse(data);
+        sent.push(m);
+        if (m.type === 'input_audio_buffer.commit') { const n = ++commits; setImmediate(() => answer(e => ws.emit('message', JSON.stringify(e)), n)); }
+      };
+      ws.close = () => { closed = true; };
+      return ws;
+    };
+    return { open, sent, session: () => session, closed: () => closed };
+  };
   const pcm = Buffer.alloc(48_000, 1); // a second
-  const o = { log: () => {}, auth: 'api-key', apiKey: 'sk-test' };
-  assert.equal(await transcribeFile(o, pcm, answer(200, JSON.stringify({ text: ' Hello there. ' }))), 'Hello there.');
-  assert.equal(sent!.url, 'https://api.openai.com/v1/audio/transcriptions');
-  assert.equal(sent!.auth, 'Bearer sk-test');
-  assert.equal(sent!.form.get('model'), 'gpt-4o-transcribe');
-  assert.equal(sent!.form.get('language'), 'en');
-  assert.match(String(sent!.form.get('prompt')), /Hindi/);
-  const file = sent!.form.get('file') as Blob;
-  const bytes = Buffer.from(await file.arrayBuffer());
-  assert.equal(bytes.length, 44 + pcm.length);
-  assert.equal(bytes.subarray(0, 4).toString(), 'RIFF');
-  assert.equal(bytes.readUInt32LE(24), 24_000);
-  assert.deepEqual(bytes, wav(pcm));
-  // The sign-in refused for this call: a FileRefused, so the realtime way is tried; anything else is plain failure
-  await assert.rejects(transcribeFile(o, pcm, answer(401, 'no')), (e: any) => e instanceof FileRefused);
-  await assert.rejects(transcribeFile(o, pcm, answer(500, 'boom')), (e: any) => !(e instanceof FileRefused) && /500/.test(e.message));
-  await assert.rejects(transcribeFile({ log: () => {}, auth: 'api-key' }, pcm, answer(200, '{}')), /no OpenAI API key/);
+  const o = { log: () => {}, auth: 'api-key', apiKey: 'sk-test', hearing: { threshold: 0.3, silenceMs: 800, noise: 'far_field' } };
+  const f = fake(say => {
+    say({ type: 'input_audio_buffer.committed', item_id: 'a' });
+    say({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'a', delta: 'Hello' });
+    say({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'a', transcript: ' Hello there. ' });
+  });
+  assert.equal(await transcribeWhole(o, pcm, f.open), 'Hello there.');
+  const input = f.session().audio.input;
+  assert.equal(f.session().type, 'transcription');
+  assert.equal(input.turn_detection, null);
+  assert.deepEqual(input.noise_reduction, { type: 'far_field' });
+  assert.equal(input.transcription.model, 'gpt-4o-transcribe');
+  assert.equal(input.transcription.language, 'en');
+  // All the audio, in order, then one commit, and the session closed
+  const appended = f.sent.filter(m => m.type === 'input_audio_buffer.append');
+  assert.deepEqual(Buffer.concat(appended.map(m => Buffer.from(m.audio, 'base64'))), pcm);
+  assert.deepEqual(f.sent.filter(m => m.type !== 'input_audio_buffer.append'), [{ type: 'input_audio_buffer.commit' }]);
+  assert.equal(f.sent.at(-1).type, 'input_audio_buffer.commit');
+  assert.equal(f.closed(), true);
+  // Nothing said in it: no text, no failure
+  assert.equal(await transcribeWhole(o, pcm, fake(say => say({ type: 'error', error: { code: 'input_audio_buffer_commit_empty', message: 'buffer too small' } })).open), '');
+  // OpenAI failing is a failure, with no key in it
+  await assert.rejects(transcribeWhole(o, pcm, fake(say => say({ type: 'conversation.item.input_audio_transcription.failed', item_id: 'a', error: { message: 'bad sk-abcdefgh' } })).open),
+    (e: any) => /couldn't write it down: bad \[key\]/.test(e.message));
+  await assert.rejects(transcribeWhole(o, pcm, fake(say => say({ type: 'error', error: { message: 'boom' } })).open), /boom/);
+  await assert.rejects(transcribeWhole(o, pcm, async () => { throw new Error('no OpenAI API key'); }), /no OpenAI API key/);
+
+  // A long recording goes in pieces of at most 2 minutes, cut where it's quietest; nothing lost, nothing twice
+  const long = Buffer.alloc(300 * 48_000);
+  for (let i = 0; i < long.length; i += 2) long.writeInt16LE(1000, i);
+  long.fill(0, 100 * 48_000, 101 * 48_000);   // a second of silence at 100 s, and at 200 s
+  long.fill(0, 200 * 48_000, 201 * 48_000);
+  const cut = pieces(long);
+  assert.equal(cut.length, 3);
+  assert.deepEqual(Buffer.concat(cut), long);
+  for (const at of [cut[0].length, cut[0].length + cut[1].length]) assert.ok([100, 200].some(s => at >= s * 48_000 && at <= (s + 1) * 48_000), `cut in a silence (${at / 48_000} s)`);
+  assert.equal(pieces(pcm).length, 1);
+  // Their texts joined in the order committed, though the second's comes first
+  const g = fake((say, n) => {
+    say({ type: 'input_audio_buffer.committed', item_id: `i${n}` });
+    if (n === 3) for (const k of [2, 1, 3]) say({ type: 'conversation.item.input_audio_transcription.completed', item_id: `i${k}`, transcript: `part ${k}.` });
+  });
+  assert.equal(await transcribeWhole(o, long, g.open), 'part 1. part 2. part 3.');
+  assert.equal(g.sent.filter(m => m.type === 'input_audio_buffer.commit').length, 3);
 });
